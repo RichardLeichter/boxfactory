@@ -1,0 +1,2438 @@
+// Core model for BoxFactory — a top-down voxel factory builder.
+// All art is procedural (canvas), all simulation is local and lightweight;
+// the server only stores the autosaved world document.
+
+// Big world, light footprint: terrain/ore are procedural (nothing stored per
+// cell), rendering draws only the viewport and far machines simulate in
+// batches (see sim.ts), so 160x160 costs no more per frame than 48x32 did.
+export const GRID_W = 160;
+export const GRID_H = 160;
+
+export type Dir = 0 | 1 | 2 | 3; // 0 leste, 1 sul, 2 oeste, 3 norte
+export const DIR_VEC: ReadonlyArray<readonly [number, number]> = [
+  [1, 0],
+  [0, 1],
+  [-1, 0],
+  [0, -1],
+];
+export const DIR_NAMES = ["leste", "sul", "oeste", "norte"] as const;
+
+export type ItemId =
+  | "ironOre"
+  | "copperOre"
+  | "coal"
+  | "ironIngot"
+  | "copperIngot"
+  | "ironPlate"
+  | "copperWire"
+  | "screw"
+  | "reinforcedPlate"
+  | "cable"
+  | "modularFrame"
+  | "quartz"
+  | "goldOre"
+  | "goldIngot"
+  | "crystal"
+  | "plastic"
+  | "rubber"
+  | "circuit"
+  | "fuel"
+  | "advancedCircuit"
+  | "titaniumOre"
+  | "titaniumIngot"
+  | "titaniumAlloy"
+  | "uraniumOre"
+  | "uraniumCell"
+  | "nuclearWaste"
+  | "energyCrystal"
+  | "battery"
+  | "quantumComputer"
+  | "exoticMatter"
+  | "antimatterCell"
+  | "factoryCore";
+
+export const ITEM_LABEL: Record<ItemId, string> = {
+  ironOre: "Minério de ferro",
+  copperOre: "Minério de cobre",
+  coal: "Carvão",
+  ironIngot: "Lingote de ferro",
+  copperIngot: "Lingote de cobre",
+  ironPlate: "Placa de ferro",
+  copperWire: "Fio de cobre",
+  screw: "Parafuso",
+  reinforcedPlate: "Placa reforçada",
+  cable: "Cabo",
+  modularFrame: "Estrutura modular",
+  quartz: "Quartzo",
+  goldOre: "Minério de ouro",
+  goldIngot: "Lingote de ouro",
+  crystal: "Cristal de quartzo",
+  plastic: "Plástico",
+  rubber: "Borracha",
+  circuit: "Circuito",
+  fuel: "Combustível",
+  advancedCircuit: "Circuito avançado",
+  titaniumOre: "Minério de titânio",
+  titaniumIngot: "Lingote de titânio",
+  titaniumAlloy: "Liga de titânio",
+  uraniumOre: "Minério de urânio",
+  uraniumCell: "Célula de urânio",
+  nuclearWaste: "Resíduo nuclear",
+  energyCrystal: "Cristal de energia",
+  battery: "Bateria",
+  quantumComputer: "Computador quântico",
+  exoticMatter: "Matéria exótica",
+  antimatterCell: "Célula de antimatéria",
+  factoryCore: "Núcleo da Fábrica",
+};
+
+export const ITEM_SHORT: Record<ItemId, string> = {
+  ironOre: "ferro",
+  copperOre: "cobre",
+  coal: "carvão",
+  ironIngot: "ling. ferro",
+  copperIngot: "ling. cobre",
+  ironPlate: "placa",
+  copperWire: "fio",
+  screw: "parafuso",
+  reinforcedPlate: "placa ref.",
+  cable: "cabo",
+  modularFrame: "estrutura",
+  quartz: "quartzo",
+  goldOre: "ouro bruto",
+  goldIngot: "ling. ouro",
+  crystal: "cristal",
+  plastic: "plástico",
+  rubber: "borracha",
+  circuit: "circuito",
+  fuel: "combustível",
+  advancedCircuit: "circ. avançado",
+  titaniumOre: "titânio bruto",
+  titaniumIngot: "ling. titânio",
+  titaniumAlloy: "liga titânio",
+  uraniumOre: "urânio bruto",
+  uraniumCell: "célula urânio",
+  nuclearWaste: "resíduo",
+  energyCrystal: "cristal energia",
+  battery: "bateria",
+  quantumComputer: "comput. quântico",
+  exoticMatter: "matéria exótica",
+  antimatterCell: "antimatéria",
+  factoryCore: "NÚCLEO",
+};
+
+export const ITEM_COLOR: Record<ItemId, string> = {
+  ironOre: "#d8a077",
+  copperOre: "#e08a4c",
+  coal: "#2b2b30",
+  ironIngot: "#cfd4da",
+  copperIngot: "#e07b45",
+  ironPlate: "#aeb8c2",
+  copperWire: "#f0a35e",
+  screw: "#c8ccd2",
+  reinforcedPlate: "#8fa3b8",
+  cable: "#d97c3f",
+  modularFrame: "#7fb069",
+  quartz: "#e8e4f5",
+  goldOre: "#e8c33a",
+  goldIngot: "#ffd94a",
+  crystal: "#b8a8f0",
+  plastic: "#e8e8ec",
+  rubber: "#3a3a41",
+  circuit: "#3fae6a",
+  fuel: "#e5484d",
+  advancedCircuit: "#7a4fd0",
+  titaniumOre: "#b8c4cc",
+  titaniumIngot: "#dfe8ee",
+  titaniumAlloy: "#9fd8e8",
+  uraniumOre: "#7ee06a",
+  uraniumCell: "#4fd06a",
+  nuclearWaste: "#c8d63a",
+  energyCrystal: "#3ad6e8",
+  battery: "#e8b13c",
+  quantumComputer: "#b45ae8",
+  exoticMatter: "#e85ad0",
+  antimatterCell: "#5a2b8e",
+  factoryCore: "#ffd94a",
+};
+
+export type Cost = Partial<Record<ItemId, number>>;
+
+export type BuildingKind =
+  | "miner"
+  | "furnace"
+  | "constructor"
+  | "generator"
+  | "chest"
+  | "splitter"
+  | "merger"
+  | "extractor"
+  | "tank"
+  | "refinery"
+  | "fuelGenerator"
+  | "dronePad"
+  | "delivery"
+  | "lamp"
+  | "fence"
+  | "sign"
+  | "waterPump"
+  | "hydroGenerator"
+  | "oilGenerator"
+  | "assembler"
+  | "advancedAssembler"
+  | "nuclearReactor"
+  | "fusionReactor"
+  | "voidGenerator"
+  | "accumulator"
+  | "storageTerminal"
+  | "wasteStorage"
+  | "powerPole"
+  | "bigPowerPole"
+  | "silo"
+  | "bigTank";
+
+export const BUILDING_LABEL: Record<BuildingKind, string> = {
+  miner: "Mineradora",
+  furnace: "Fornalha",
+  constructor: "Construtora",
+  generator: "Gerador a carvão",
+  chest: "Baú de armazenamento",
+  splitter: "Divisor de esteira",
+  merger: "Misturador de esteira",
+  extractor: "Extrator de petróleo",
+  tank: "Tanque de petróleo",
+  refinery: "Refinaria",
+  fuelGenerator: "Gerador a combustível",
+  dronePad: "Estação de drone",
+  delivery: "Terminal de entregas",
+  lamp: "Poste de luz",
+  fence: "Cerca",
+  sign: "Placa",
+  waterPump: "Bomba d'água",
+  hydroGenerator: "Gerador a água (N1)",
+  oilGenerator: "Gerador a óleo (N3)",
+  assembler: "Montadora",
+  advancedAssembler: "Montadora avançada",
+  nuclearReactor: "Reator nuclear (N5)",
+  fusionReactor: "Reator de fusão (N6)",
+  voidGenerator: "Gerador do vazio (N7)",
+  accumulator: "Acumulador de energia",
+  storageTerminal: "Terminal de estoque",
+  wasteStorage: "Depósito de resíduo",
+  powerPole: "Poste de energia",
+  bigPowerPole: "Poste grande de energia",
+  silo: "Silo grande",
+  bigTank: "Tanque grande",
+};
+
+export const BUILDING_DESC: Record<BuildingKind, string> = {
+  miner: "Coloque sobre um nó de minério. Extrai 1 item a cada 2s (nós puros são mais rápidos) e empurra pela saída (seta). Consome 5 MW.",
+  furnace: "Funde minério de ferro ou cobre em lingote (3s). Entrada por qualquer lado, saída pela seta. Consome 8 MW.",
+  constructor: "Fabrica a receita escolhida no painel: placa, fio, parafuso, placa reforçada, cabo, estrutura, cristal, circuito e circuito avançado. Saída pela seta. Consome 8 MW.",
+  generator: "Nível 2 de energia: queima carvão (1 a cada 8s) e gera 30 MW para a rede ligada a ele por cabos. Ligue um cabo dele até um poste perto das máquinas. Recebe carvão por esteira, pelo painel ou pelo robô ajudante.",
+  chest: "Armazena tudo que chega por esteira. O estoque do baú também paga construções.",
+  splitter: "Recebe por trás (lado oposto à seta) e reparte igualmente entre frente, esquerda e direita. Ligue esteiras nas 3 saídas.",
+  merger: "Recebe por trás, esquerda e direita, e junta tudo numa saída só (a seta).",
+  extractor: "Coloque sobre um poço de petróleo (mancha preta brilhante). Bombeia petróleo para canos ou tanques vizinhos. Consome 10 MW.",
+  tank: "Guarda até 200 de petróleo. Ligue canos nele para encher e esvaziar.",
+  refinery: "Transforma petróleo em plástico ou combustível (escolha no painel). Petróleo entra por cano/tanque vizinho, produto sai pela seta. Consome 12 MW.",
+  fuelGenerator: "Nível 4 de energia: queima combustível refinado (1 a cada 20s) e gera 90 MW para a rede de cabos ligada a ele. Recebe por esteira ou pelo painel.",
+  dronePad: "Drone de carga: itens que chegam por esteira voam até outra estação de drone (até 10 por viagem) e saem pela seta dela. Precisa de 2 estações. Consome 8 MW.",
+  delivery: "Entregue os pedidos do painel de Entregas por esteira ou pelo estoque. Sem prazo e sem falha: só recompensa.",
+  lamp: "Poste de luz decorativo. Acende sozinho à noite e deixa a base linda.",
+  fence: "Cerca decorativa para desenhar caminhos e cercar a fábrica.",
+  sign: "Placa decorativa para marcar áreas da fábrica.",
+  waterPump: "Coloque sobre um poço de água (círculo azul). Bombeia água para canos ou tanques vizinhos. Consome 3 MW. Energia nível 1: a mais simples.",
+  hydroGenerator: "Nível 1 de energia: recebe água por cano/tanque vizinho e gera 15 MW para a rede de cabos ligada a ele. Fraco, mas nunca falta água no poço. Ligue um cabo dele até um poste.",
+  oilGenerator: "Nível 3 de energia: queima petróleo cru vindo por cano/tanque e gera 50 MW para a rede de cabos ligada a ele. Acima dele, combustível refinado (90 MW), nuclear, fusão e o vazio.",
+  assembler: "Montadora (N5): receitas de 3 ingredientes — liga de titânio, célula de urânio, bateria e computador quântico. Escolha a receita no painel. Consome 20 MW.",
+  advancedAssembler: "Montadora avançada (N7): célula de antimatéria e o Núcleo da Fábrica, o item final. Consome 35 MW.",
+  nuclearReactor: "Nível 5 de energia: queima 1 célula de urânio por 60s e gera 250 MW para a rede de cabos ligada a ele. Precisa de água de resfriamento por cano/tanque vizinho e deixa 1 resíduo nuclear na saída — leve o resíduo ao Depósito de resíduo. Sem punição, só logística.",
+  fusionReactor: "Nível 6 de energia: queima 1 cristal de energia por 45s e gera 600 MW para a rede de cabos ligada a ele, sem resíduo. Cristais ficam em nós ciano longe da base (neve/pedra). Recebe cristal por esteira ou pelo painel.",
+  voidGenerator: "Nível 7 de energia: queima 1 célula de antimatéria por 60s e gera 1.500 MW para a rede de cabos ligada a ele — energia para a fábrica inteira e sobra. Recebe por esteira ou pelo painel.",
+  accumulator: "Ligue com cabo na rede: guarda energia quando sobra (até 1.000) e devolve até 120 MW quando aquela rede aperta. Segura os picos, sem travar nada.",
+  storageTerminal: "Armazém central: guarda tudo que chega por esteira e o estoque paga construções e pesquisas, como um baú gigante organizado.",
+  wasteStorage: "Guarda até 500 resíduos nucleares com segurança. Só logística calma: resíduo não machuca ninguém, só precisa de lugar.",
+  powerPole: "Poste de energia: máquinas dentro do raio dele (círculo ao posicionar/selecionar) funcionam se o poste estiver ligado por cabos a um gerador. Cabo: arraste de um poste/gerador a outro, alcance de 8 células, 1 fio por célula.",
+  bigPowerPole: "Poste grande: raio de cobertura e alcance de cabo bem maiores (14 células). Ideal para ligar áreas distantes da fábrica com poucos postes.",
+  silo: "Silo grande 2×2: guarda até 5.000 itens que chegam por esteira, o estoque dele paga construções e ele devolve itens pela seta de saída (gire no painel). Pesquisa Armazenamento grande (nível 3).",
+  bigTank: "Tanque grande 2×2: guarda até 2.000 de água ou petróleo (10× o tanque comum). Canos enchem e esvaziam por qualquer lado. Pesquisa Armazenamento grande (nível 3).",
+};
+
+export const POWER_USE: Record<BuildingKind, number> = {
+  miner: 5,
+  furnace: 8,
+  constructor: 8,
+  generator: 0,
+  chest: 0,
+  splitter: 1,
+  merger: 1,
+  extractor: 10,
+  tank: 0,
+  refinery: 12,
+  fuelGenerator: 0,
+  dronePad: 8,
+  delivery: 0,
+  lamp: 0,
+  fence: 0,
+  sign: 0,
+  waterPump: 3,
+  hydroGenerator: 0,
+  oilGenerator: 0,
+  assembler: 20,
+  advancedAssembler: 35,
+  nuclearReactor: 0,
+  fusionReactor: 0,
+  voidGenerator: 0,
+  accumulator: 0,
+  storageTerminal: 0,
+  wasteStorage: 0,
+  powerPole: 0,
+  bigPowerPole: 0,
+  silo: 0,
+  bigTank: 0,
+};
+export const HYDRO_MW = 15;
+export const GENERATOR_MW = 30;
+export const OIL_GENERATOR_MW = 50;
+export const FUEL_GENERATOR_MW = 90;
+export const NUCLEAR_MW = 250;
+export const FUSION_MW = 600;
+export const VOID_MW = 1500;
+export const ACCUMULATOR_CAPACITY = 1000;
+export const ACCUMULATOR_DISCHARGE_MW = 120;
+export const WASTE_CAPACITY = 500;
+export const TANK_CAPACITY = 200;
+export const PIPE_CAPACITY = 10;
+export const BELT_MW = 0.1;
+/** Power poles: coverage radius (cells, centre to centre) and cable span. */
+export const POLE_RADIUS = 4.5;
+export const POLE_SPAN = 8;
+export const BIG_POLE_RADIUS = 7.5;
+export const BIG_POLE_SPAN = 14;
+/** Generators/accumulators are cable nodes too, with the basic span. */
+export const NODE_SPAN = 8;
+export const SILO_CAPACITY = 5000;
+export const BIG_TANK_CAPACITY = 2000;
+
+/** Footprint edge length: silo and big tank occupy 2×2, everything else 1×1. */
+export function buildingSize(kind: BuildingKind): number {
+  return kind === "silo" || kind === "bigTank" ? 2 : 1;
+}
+export function buildingCells(b: Building): Array<{ x: number; y: number }> {
+  const size = buildingSize(b.kind);
+  const cells: Array<{ x: number; y: number }> = [];
+  for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) cells.push({ x: b.x + dx, y: b.y + dy });
+  return cells;
+}
+export function buildingCenter(b: Building): { x: number; y: number } {
+  const size = buildingSize(b.kind);
+  return { x: b.x + size / 2, y: b.y + size / 2 };
+}
+export const GENERATOR_KINDS: BuildingKind[] = [
+  "hydroGenerator", "generator", "oilGenerator", "fuelGenerator",
+  "nuclearReactor", "fusionReactor", "voidGenerator",
+];
+export function isGeneratorKind(kind: BuildingKind): boolean {
+  return GENERATOR_KINDS.includes(kind);
+}
+/** Cable endpoints: poles, generators and the accumulator. */
+export function isPowerNode(kind: BuildingKind): boolean {
+  return kind === "powerPole" || kind === "bigPowerPole" || kind === "accumulator" || isGeneratorKind(kind);
+}
+export function poleRadius(kind: BuildingKind): number {
+  return kind === "bigPowerPole" ? BIG_POLE_RADIUS : POLE_RADIUS;
+}
+export function nodeSpan(kind: BuildingKind): number {
+  return kind === "bigPowerPole" ? BIG_POLE_SPAN : NODE_SPAN;
+}
+export function generatorMw(kind: BuildingKind): number {
+  switch (kind) {
+    case "hydroGenerator": return HYDRO_MW;
+    case "generator": return GENERATOR_MW;
+    case "oilGenerator": return OIL_GENERATOR_MW;
+    case "fuelGenerator": return FUEL_GENERATOR_MW;
+    case "nuclearReactor": return NUCLEAR_MW;
+    case "fusionReactor": return FUSION_MW;
+    case "voidGenerator": return VOID_MW;
+    default: return 0;
+  }
+}
+/** A generator counts as generating while burning, or with fuel ready to
+ *  burn next tick (keeps HUD/report stable between burn cycles/paused). */
+export function generatorGenerating(b: Building): boolean {
+  if (b.burnLeft > 0) return true;
+  if (b.kind === "hydroGenerator" || b.kind === "oilGenerator") return b.oil >= 2;
+  if (b.kind === "nuclearReactor") return b.fuel > 0 && b.oil >= 5;
+  return isGeneratorKind(b.kind) && b.fuel > 0;
+}
+
+/** MW a building draws from its network (level 2 machines draw 1.5×). */
+export function consumerDemand(b: Building): number {
+  return POWER_USE[b.kind] * (b.level === 2 ? 1.5 : 1);
+}
+
+// Soft build costs: demolishing refunds 100%, missions and the starter kit
+// keep the first expansions quick and relaxing.
+export const BUILD_COST: Record<BuildingKind, Cost> = {
+  miner: { ironPlate: 4 },
+  furnace: { ironPlate: 6 },
+  constructor: { ironPlate: 8, copperWire: 4 },
+  generator: { ironPlate: 6, copperWire: 6 },
+  chest: { ironPlate: 4 },
+  splitter: { ironPlate: 3 },
+  merger: { ironPlate: 3 },
+  extractor: { ironPlate: 10, copperWire: 6 },
+  tank: { ironPlate: 8 },
+  refinery: { ironPlate: 15, copperWire: 10 },
+  fuelGenerator: { ironPlate: 12, copperWire: 10 },
+  dronePad: { ironPlate: 12, copperWire: 12 },
+  delivery: { ironPlate: 10 },
+  lamp: { ironPlate: 2, copperWire: 1 },
+  fence: { ironPlate: 1 },
+  sign: { ironPlate: 1 },
+  waterPump: { ironPlate: 6, copperWire: 3 },
+  hydroGenerator: { ironPlate: 8, copperWire: 6 },
+  oilGenerator: { ironPlate: 14, copperWire: 10 },
+  assembler: { modularFrame: 2, circuit: 4, ironPlate: 15 },
+  advancedAssembler: { titaniumAlloy: 4, quantumComputer: 1, modularFrame: 2 },
+  nuclearReactor: { titaniumAlloy: 4, advancedCircuit: 4, ironPlate: 30 },
+  fusionReactor: { titaniumAlloy: 6, advancedCircuit: 6, crystal: 8 },
+  voidGenerator: { titaniumAlloy: 8, quantumComputer: 2, advancedCircuit: 8 },
+  accumulator: { battery: 4, ironPlate: 10, copperWire: 10 },
+  storageTerminal: { modularFrame: 1, ironPlate: 20 },
+  wasteStorage: { ironPlate: 15, plastic: 5 },
+  powerPole: { ironPlate: 2, copperWire: 3 },
+  bigPowerPole: { ironPlate: 6, copperWire: 8, cable: 2 },
+  silo: { ironPlate: 40, copperWire: 10 },
+  bigTank: { ironPlate: 35, copperWire: 10 },
+};
+export const PIPE_COST: Cost = { ironPlate: 1 };
+export const FLOOR_COST: Cost = { ironPlate: 1 };
+export const UPGRADE_COST: Cost = { reinforcedPlate: 2, copperWire: 6 };
+export const BELT_COST: Record<1 | 2 | 3 | 4, Cost> = {
+  1: { ironPlate: 1 },
+  2: { ironPlate: 2, copperWire: 1 },
+  3: { ironPlate: 2, copperWire: 2 },
+  4: { ironPlate: 2, copperWire: 2, rubber: 1 },
+};
+export const BELT_UPGRADE_COST: Cost = { ironPlate: 1, copperWire: 1 };
+export const BELT3_UPGRADE_COST: Cost = { copperWire: 1 };
+export const BELT4_UPGRADE_COST: Cost = { rubber: 1 };
+export const DRONE_UPGRADE_COST: Cost = { rubber: 4, circuit: 2 };
+
+export interface Building {
+  id: number;
+  kind: BuildingKind;
+  x: number;
+  y: number;
+  dir: Dir;
+  /** resource a miner sits on */
+  resource: ItemId | null;
+  input: Partial<Record<ItemId, number>>;
+  output: Partial<Record<ItemId, number>>;
+  /** chest storage */
+  storage: Partial<Record<ItemId, number>>;
+  /** generator fuel buffer (coal) */
+  fuel: number;
+  burnLeft: number;
+  progress: number;
+  /** item being crafted (recipe output), or legacy input id in old saves */
+  crafting: ItemId | null;
+  /** constructor recipe output; null = automatic (plate/wire) */
+  recipe: ItemId | null;
+  /** splitter round-robin cursor */
+  splitIndex: number;
+  state: string;
+  /** machine level: 2 = twice as fast (research + upgrade in place) */
+  level: 1 | 2;
+  /** fluid stored (pump/extractor buffer, tank, refinery/generator intake) */
+  oil: number;
+  /** which fluid this building holds/moves */
+  fluid: "oil" | "water" | null;
+  /** stored energy (accumulator) */
+  charge: number;
+}
+
+export interface Belt {
+  x: number;
+  y: number;
+  dir: Dir;
+  tier: 1 | 2 | 3 | 4;
+}
+
+/** Oil pipe cell; oil amount inside is conserved as it flows. */
+export interface Pipe {
+  x: number;
+  y: number;
+  /** fluid amount inside (field name kept from the oil-only version) */
+  oil: number;
+  fluid: "oil" | "water" | null;
+}
+
+export type DecorKind = "lamp" | "fence" | "sign";
+
+export interface BeltItem {
+  id: number;
+  item: ItemId;
+  x: number;
+  y: number;
+  /** 0 = entering the cell, 1 = at the exit edge */
+  t: number;
+}
+
+/** A power cable between two node buildings (pole/generator/accumulator). */
+export interface Cable {
+  id: number;
+  a: number; // building id
+  b: number; // building id
+}
+
+/** Helper robot: fetches fuel for hungry generators and empties full
+ *  machines into storage. Calm logistics, never blocks the player. */
+export interface Robot {
+  id: number;
+  x: number;
+  y: number;
+  phase: "idle" | "toSource" | "toTarget" | "returnHome";
+  task: "fuel" | "collect" | null;
+  carryItem: ItemId | null;
+  carryCount: number;
+  /** building to pick up from; null = the player's own stock */
+  sourceId: number | null;
+  /** building to deliver to; null = back to the player's stock */
+  targetId: number | null;
+  path: Array<{ x: number; y: number }>;
+  /** seconds until the next task scan while idle */
+  scan: number;
+}
+export const ROBOT_HOME = { x: 9.5, y: 11.5 };
+export function makeRobot(id: number, slot = 0): Robot {
+  return {
+    id,
+    x: ROBOT_HOME.x + (slot % 2) * 1.2,
+    y: ROBOT_HOME.y + Math.floor(slot / 2) * 1.2,
+    phase: "idle",
+    task: null,
+    carryItem: null,
+    carryCount: 0,
+    sourceId: null,
+    targetId: null,
+    path: [],
+    scan: slot * 0.4,
+  };
+}
+/** 1 robot from the start; research adds more (2, then 4). */
+export function robotLimit(s: GameState): number {
+  return 1 + (hasResearch(s, "robots") ? 1 : 0) + (hasResearch(s, "robotFleet") ? 2 : 0);
+}
+
+export interface BlueprintBuilding {
+  kind: BuildingKind;
+  dx: number;
+  dy: number;
+  dir: Dir;
+  recipe: ItemId | null;
+}
+export interface BlueprintBelt {
+  dx: number;
+  dy: number;
+  dir: Dir;
+  tier: 1 | 2 | 3 | 4;
+}
+export interface Blueprint {
+  id: number;
+  name: string;
+  w: number;
+  h: number;
+  buildings: BlueprintBuilding[];
+  belts: BlueprintBelt[];
+  pipes?: Array<{ dx: number; dy: number }>;
+  floors?: Array<{ dx: number; dy: number }>;
+  /** cables by endpoint anchor offsets inside the blueprint */
+  cables?: Array<{ ax: number; ay: number; bx: number; by: number }>;
+}
+
+export interface Drone {
+  id: number;
+  x: number;
+  y: number;
+  fromId: number;
+  toId: number;
+  item: ItemId | null;
+  count: number;
+  phase: "go" | "return";
+}
+
+export interface DeliveryOrder {
+  item: ItemId;
+  need: number;
+  delivered: number;
+  reward: Cost;
+  index: number;
+}
+
+export interface StatPoint {
+  t: number;
+  rates: Partial<Record<ItemId, number>>;
+  demand: number;
+  capacity: number;
+}
+
+export interface GameState {
+  version: 1;
+  buildings: Building[];
+  belts: Belt[];
+  items: BeltItem[];
+  nextId: number;
+  /** legacy mirror of inventory.coal, kept for old saves */
+  inventoryCoal: number;
+  inventory: Partial<Record<ItemId, number>>;
+  missionIndex: number;
+  produced: Partial<Record<ItemId, number>>;
+  storedTotal: number;
+  tutorialSeen: boolean;
+  camera: { x: number; y: number; cell: number };
+  playSeconds: number;
+  blueprints: Blueprint[];
+  /** 0..1, 0.25 sunrise, 0.5 noon, 0.75 sunset, 0 midnight */
+  dayTime: number;
+  fixDay: boolean;
+  soundOn: boolean;
+  volume: number;
+  statsHistory: StatPoint[];
+  starterGranted: boolean;
+  pipes: Pipe[];
+  /** factory floor tiles painted under everything, "x,y" keys */
+  floors: string[];
+  drones: Drone[];
+  research: string[];
+  achievements: string[];
+  delivery: DeliveryOrder;
+  deliveriesDone: number;
+  droneDeliveries: number;
+  /** farthest camera distance from base ever reached (exploration) */
+  maxExplore: number;
+  /** player choice: on-screen D-pad for camera movement */
+  showDpad: boolean;
+  dpadChosen: boolean;
+  /** accumulated far-simulation time (batching) */
+  farAccum: number;
+  /** progression level unlocked, 1..7 (grade de evolução) */
+  level: number;
+  /** factory cores delivered (final objective, then free mode) */
+  coresDelivered: number;
+  /** power cables between node buildings (v5: real wired networks) */
+  cables: Cable[];
+  /** helper robots wandering the factory */
+  robots: Robot[];
+  robotEnabled: boolean;
+  robotDeliveries: number;
+  /** creative mode: free building, stock untouched, goals paused */
+  creative: boolean;
+  /** creative-only infinite power (dispenses cables while on) */
+  creativePower: boolean;
+  /** one-time notice after the v5 cable migration of an old save */
+  powerNotice: boolean;
+}
+
+export const key = (x: number, y: number) => `${x},${y}`;
+export const inGrid = (x: number, y: number) => x >= 0 && y >= 0 && x < GRID_W && y < GRID_H;
+
+// ---------- terrain & biomes (light: ground colour/texture only) ----------
+// No tree/forest biome by design (performance): biomes are plain, desert
+// sand, snow and rocky highland, with a small decorative pond.
+
+export type Terrain =
+  | "grass"
+  | "dirt"
+  | "stone"
+  | "tree"
+  | "sand"
+  | "snow"
+  | "rock"
+  | "water"
+  | "ironOre"
+  | "copperOre"
+  | "coal"
+  | "quartz"
+  | "goldOre"
+  | "oil"
+  | "waterWell"
+  | "titaniumOre"
+  | "uraniumOre"
+  | "energyCrystal"
+  | "exoticMatter";
+
+export type BiomeId = "plain" | "desert" | "snow" | "highland";
+export const BIOME_LABEL: Record<BiomeId, string> = {
+  plain: "Planície",
+  desert: "Deserto de areia",
+  snow: "Neve",
+  highland: "Planalto de pedra",
+};
+
+export function biomeAt(x: number, y: number): BiomeId {
+  // original 48x32 region keeps its exact layout (existing factories intact)
+  if (x < 48 && y < 32) {
+    if (x >= 35) return "desert";
+    if (y >= 23) return "snow";
+    if (x >= 26 && y <= 11) return "highland";
+    return "plain";
+  }
+  // beyond it, large calm biome sectors (ground colour only, no forest)
+  // wobbled sector borders so biomes read as land, not a checkerboard
+  const wx = x + Math.sin(y / 9) * 6 + Math.sin(y / 23) * 4;
+  const wy = y + Math.cos(x / 11) * 6 + Math.cos(x / 27) * 4;
+  const sector = Math.max(0, Math.floor(wx / 40)) + Math.max(0, Math.floor(wy / 40)) * 3;
+  const table: BiomeId[] = ["plain", "desert", "highland", "snow", "plain", "highland", "desert", "plain", "snow", "highland", "plain", "desert", "snow", "plain", "highland", "desert"];
+  return table[sector % table.length] ?? "plain";
+}
+
+const ORE_CELLS: Record<string, Terrain> = {};
+const PURE_CELLS = new Set<string>();
+const RICH_CELLS = new Set<string>();
+function oreCluster(kind: Terrain, cells: Array<[number, number]>, grade: "normal" | "rich" | "pure" = "normal") {
+  for (const [x, y] of cells) {
+    ORE_CELLS[key(x, y)] = kind;
+    if (grade === "pure") PURE_CELLS.add(key(x, y));
+    if (grade === "rich") RICH_CELLS.add(key(x, y));
+  }
+}
+// starting area (unchanged from v1 so existing factories keep working)
+oreCluster("ironOre", [[3, 6], [4, 6], [3, 7], [4, 7], [5, 7], [20, 12], [21, 12], [20, 13]]);
+oreCluster("copperOre", [[18, 4], [19, 4], [18, 5], [19, 5], [7, 14], [8, 14]]);
+oreCluster("coal", [[3, 11], [4, 11], [3, 12], [4, 12], [21, 6], [22, 6], [21, 7]]);
+// richer nodes further out
+oreCluster("ironOre", [[24, 16], [25, 16], [24, 17]], "rich");
+oreCluster("copperOre", [[12, 19], [13, 19], [12, 20]], "rich");
+oreCluster("coal", [[16, 21], [17, 21]], "rich");
+// highland (north-east): rich copper + coal
+oreCluster("copperOre", [[29, 3], [30, 3], [29, 4], [30, 4]], "rich");
+oreCluster("coal", [[32, 8], [33, 8], [32, 9]], "rich");
+oreCluster("ironOre", [[27, 9], [28, 9]], "rich");
+// desert (east): pure iron + copper
+oreCluster("ironOre", [[39, 6], [40, 6], [39, 7], [40, 7]], "pure");
+oreCluster("copperOre", [[43, 14], [44, 14], [43, 15], [44, 15]], "pure");
+oreCluster("coal", [[38, 18], [39, 18], [38, 19]], "rich");
+// snow (south): pure coal + rich iron/copper
+oreCluster("coal", [[6, 27], [7, 27], [6, 28], [7, 28]], "pure");
+oreCluster("ironOre", [[20, 27], [21, 27], [20, 28]], "rich");
+oreCluster("copperOre", [[28, 29], [29, 29], [28, 30]], "pure");
+// new resources just beyond the old map edge, then richer far away
+oreCluster("quartz", [[52, 10], [53, 10], [52, 11], [53, 11]], "rich");
+oreCluster("goldOre", [[58, 26], [59, 26], [58, 27]], "rich");
+oreCluster("oil", [[50, 38], [51, 38], [50, 39], [51, 39]]);
+oreCluster("oil", [[86, 18], [87, 18], [86, 19]], "pure");
+oreCluster("quartz", [[96, 70], [97, 70], [96, 71], [97, 71]], "pure");
+oreCluster("goldOre", [[120, 40], [121, 40], [120, 41]], "pure");
+oreCluster("oil", [[130, 110], [131, 110], [130, 111], [131, 111]], "pure");
+// water wells: one near the base (energy N1 from the start) and more far away
+oreCluster("waterWell", [[13, 17], [14, 17], [13, 18], [14, 18]]);
+oreCluster("waterWell", [[30, 20], [31, 20]], "rich");
+oreCluster("waterWell", [[64, 44], [65, 44], [64, 45]], "rich");
+oreCluster("waterWell", [[105, 95], [106, 95], [105, 96]], "pure");
+// N5: titânio longe (sul/leste) e urânio raro bem longe
+oreCluster("titaniumOre", [[66, 84], [67, 84], [66, 85], [67, 85]], "rich");
+oreCluster("titaniumOre", [[110, 130], [111, 130], [110, 131]], "pure");
+oreCluster("titaniumOre", [[36, 104], [37, 104], [36, 105]], "rich");
+oreCluster("uraniumOre", [[18, 128], [19, 128], [18, 129]], "rich");
+oreCluster("uraniumOre", [[132, 96], [133, 96], [132, 97]], "pure");
+// N6: cristais de energia em regiões frias/pedregosas, longe da base
+oreCluster("energyCrystal", [[90, 140], [91, 140], [90, 141]], "rich");
+oreCluster("energyCrystal", [[140, 60], [141, 60], [140, 61]], "pure");
+oreCluster("energyCrystal", [[60, 132], [61, 132]], "rich");
+// N7: matéria exótica raríssima, só nos cantos do mundo
+oreCluster("exoticMatter", [[4, 152], [5, 152], [4, 153]], "pure");
+oreCluster("exoticMatter", [[152, 4], [153, 4], [152, 5]], "pure");
+oreCluster("exoticMatter", [[152, 152], [153, 152], [152, 153]], "pure");
+oreCluster("exoticMatter", [[154, 80], [155, 80]], "pure");
+
+const PROC_TYPES: Terrain[] = ["ironOre", "copperOre", "coal", "ironOre", "copperOre", "quartz", "goldOre", "oil", "waterWell", "coal", "titaniumOre", "energyCrystal"];
+/** Procedural node clusters in the expanded world (one 2x2 per 20x20 chunk,
+ *  deterministic from coordinates — zero storage, zero load cost). */
+function proceduralOre(x: number, y: number): Terrain | null {
+  if (x < 48 && y < 32) return null;
+  const cx = Math.floor(x / 20);
+  const cy = Math.floor(y / 20);
+  const h = hash(cx * 31 + 7, cy * 17 + 3);
+  if (h < 0.22) return null; // some chunks are open building land
+  const ox = cx * 20 + 2 + Math.floor(hash(cx, cy * 3) * 15);
+  const oy = cy * 20 + 2 + Math.floor(hash(cx * 3, cy) * 15);
+  if (x >= ox && x <= ox + 1 && y >= oy && y <= oy + 1) {
+    return PROC_TYPES[Math.floor(hash(cx * 7, cy * 11) * PROC_TYPES.length) % PROC_TYPES.length] ?? "ironOre";
+  }
+  return null;
+}
+
+/** Mining speed multiplier of a node: pure nodes far away pay the trip. */
+export function nodePurity(x: number, y: number): number {
+  if (PURE_CELLS.has(key(x, y))) return 2;
+  if (RICH_CELLS.has(key(x, y))) return 1.5;
+  const dist = Math.hypot(x - 8, y - 8);
+  if (dist > 95) return 2;
+  if (dist > 58) return 1.5;
+  return 1;
+}
+export function nodeGradeLabel(x: number, y: number): string {
+  const p = nodePurity(x, y);
+  return p >= 2 ? "nó puro (2× rápido)" : p > 1 ? "nó rico (1,5× rápido)" : "nó comum";
+}
+
+function hash(x: number, y: number): number {
+  let h = Math.imul(x + 101, 374761393) ^ Math.imul(y + 57, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967295;
+}
+export { hash };
+
+function isPond(x: number, y: number): boolean {
+  // small decorative pond on the snow/desert border — flat colour, no cost
+  const dx = (x - 33) / 3.2;
+  const dy = (y - 25) / 2.1;
+  return dx * dx + dy * dy < 1;
+}
+
+export function terrainAt(x: number, y: number): Terrain {
+  const ore = ORE_CELLS[key(x, y)] ?? proceduralOre(x, y);
+  if (ore) return ore;
+  if (isPond(x, y)) return "water";
+  const biome = biomeAt(x, y);
+  const h = hash(x, y);
+  const h2 = hash(x * 3 + 11, y * 3 + 7);
+  if (biome === "desert") return h2 > 0.94 ? "stone" : "sand";
+  if (biome === "snow") return h2 > 0.95 ? "stone" : "snow";
+  if (biome === "highland") return h2 < 0.25 ? "stone" : "rock";
+  // plain: keep the starting clearing mostly open, trees only sparse decor
+  // in the original region; the expanded world has no trees at all (light)
+  if (x >= 48 || y >= 32) return h2 > 0.97 ? "stone" : h2 < 0.03 ? "dirt" : "grass";
+  const inClearing = x >= 2 && x <= 15 && y >= 4 && y <= 13;
+  const inStartLine = x >= 2 && x <= 15 && y >= 5 && y <= 10;
+  if (!inStartLine && h > (inClearing ? 0.97 : 0.93)) return "tree";
+  if (h2 > 0.965) return "stone";
+  if (h2 < 0.035) return "dirt";
+  return "grass";
+}
+
+export function oreAt(x: number, y: number): ItemId | null {
+  const t = terrainAt(x, y);
+  if (
+    t === "ironOre" || t === "copperOre" || t === "coal" || t === "quartz" || t === "goldOre" ||
+    t === "titaniumOre" || t === "uraniumOre" || t === "energyCrystal" || t === "exoticMatter"
+  ) return t;
+  return null;
+}
+/** Research needed to mine a node, or null for the starting ores. */
+export function mineGate(item: ItemId): string | null {
+  if (item === "quartz" || item === "goldOre") return "minerals";
+  if (item === "titaniumOre") return "titanium";
+  if (item === "uraniumOre") return "nuclear";
+  if (item === "energyCrystal") return "fusion";
+  if (item === "exoticMatter") return "exotic";
+  return null;
+}
+export function isOilAt(x: number, y: number): boolean {
+  return terrainAt(x, y) === "oil";
+}
+export function isWaterWellAt(x: number, y: number): boolean {
+  return terrainAt(x, y) === "waterWell";
+}
+
+// ---------- day / night ----------
+
+/** 0 = full day, up to ~0.48 = deepest night (never too dark to build). */
+export function darknessAt(dayTime: number): number {
+  const sun = Math.sin((dayTime - 0.25) * Math.PI * 2);
+  return Math.min(0.48, Math.max(0, -sun) * 0.62);
+}
+export function isNight(dayTime: number): boolean {
+  return darknessAt(dayTime) > 0.12;
+}
+
+// ---------- recipes ----------
+
+export interface Recipe {
+  out: ItemId;
+  inputs: Cost;
+  n: number;
+  time: number;
+}
+
+export const FURNACE_RECIPES: Recipe[] = [
+  { out: "ironIngot", inputs: { ironOre: 1 }, n: 1, time: 3 },
+  { out: "copperIngot", inputs: { copperOre: 1 }, n: 1, time: 3 },
+  { out: "goldIngot", inputs: { goldOre: 1 }, n: 1, time: 4 },
+  { out: "titaniumIngot", inputs: { titaniumOre: 1 }, n: 1, time: 5 },
+];
+
+/** Refinery: oil (liquid, via pipe/tank) -> solid product on the belt. */
+export const REFINERY_RECIPES: Array<{ out: ItemId; oil: number; n: number; time: number }> = [
+  { out: "plastic", oil: 5, n: 2, time: 6 },
+  { out: "rubber", oil: 5, n: 2, time: 6 },
+  { out: "fuel", oil: 4, n: 1, time: 5 },
+];
+
+export const CONSTRUCTOR_RECIPES: Recipe[] = [
+  { out: "ironPlate", inputs: { ironIngot: 1 }, n: 1, time: 4 },
+  { out: "copperWire", inputs: { copperIngot: 1 }, n: 2, time: 4 },
+  { out: "screw", inputs: { ironIngot: 1 }, n: 4, time: 3 },
+  { out: "reinforcedPlate", inputs: { ironPlate: 2, screw: 4 }, n: 1, time: 6 },
+  { out: "cable", inputs: { copperWire: 2 }, n: 1, time: 3 },
+  { out: "modularFrame", inputs: { reinforcedPlate: 1, cable: 2 }, n: 1, time: 8 },
+  { out: "crystal", inputs: { quartz: 2 }, n: 1, time: 5 },
+  { out: "circuit", inputs: { ironPlate: 1, copperWire: 2, plastic: 1 }, n: 1, time: 6 },
+  { out: "advancedCircuit", inputs: { circuit: 1, crystal: 1, goldIngot: 1 }, n: 1, time: 9 },
+];
+
+/** Montadora (N5+): 3-ingredient recipes. */
+export const ASSEMBLER_RECIPES: Recipe[] = [
+  { out: "titaniumAlloy", inputs: { titaniumIngot: 2, ironPlate: 1, coal: 1 }, n: 1, time: 10 },
+  { out: "uraniumCell", inputs: { uraniumOre: 2, ironPlate: 1, plastic: 1 }, n: 2, time: 12 },
+  { out: "battery", inputs: { copperWire: 2, plastic: 1, crystal: 1 }, n: 1, time: 8 },
+  { out: "quantumComputer", inputs: { advancedCircuit: 1, crystal: 1, battery: 1 }, n: 1, time: 18 },
+];
+
+/** Montadora avançada (N7): antimatter and the final core. */
+export const ADVANCED_RECIPES: Recipe[] = [
+  { out: "antimatterCell", inputs: { exoticMatter: 2, titaniumAlloy: 1, quantumComputer: 1 }, n: 1, time: 20 },
+  { out: "factoryCore", inputs: { quantumComputer: 1, antimatterCell: 1, titaniumAlloy: 2 }, n: 1, time: 30 },
+];
+
+/** Research that unlocks a recipe in the UI (already-set recipes keep working). */
+export const RECIPE_GATE: Partial<Record<ItemId, string>> = {
+  crystal: "electronics",
+  circuit: "electronics",
+  advancedCircuit: "advancedElectronics",
+  titaniumAlloy: "titanium",
+  uraniumCell: "nuclear",
+  battery: "fusion",
+  quantumComputer: "fusion",
+  antimatterCell: "exotic",
+  factoryCore: "exotic",
+};
+/** Constructor recipes that need progression level 2 (carvão era). */
+export const LEVEL2_RECIPES: ItemId[] = ["reinforcedPlate", "cable", "modularFrame"];
+
+export function recipeText(r: Recipe): string {
+  const ins = Object.entries(r.inputs)
+    .map(([k, v]) => `${v} ${ITEM_SHORT[k as ItemId]}`)
+    .join(" + ");
+  return `${ins} → ${r.n > 1 ? `${r.n} ` : ""}${ITEM_SHORT[r.out]}`;
+}
+
+// ---------- research tree ----------
+// Everything the player already uses stays unlocked; research only opens the
+// new systems. Costs are paid from inventory + chests, like building.
+
+export interface ResearchDef {
+  id: string;
+  name: string;
+  desc: string;
+  cost: Cost;
+  requires: string | null;
+  /** progression level (1..7) this research belongs to */
+  level: number;
+}
+export const RESEARCH: ResearchDef[] = [
+  { id: "water", level: 1, name: "Energia a água (N1)", desc: "Bomba d'água no poço azul + canos + gerador a água de 15 MW, ligado por cabo a um poste perto das máquinas. O primeiro degrau da escada: água 15 → carvão 30 → óleo 50 → combustível 90 → nuclear 250 → fusão 600 → vazio 1.500.", cost: { ironPlate: 10 }, requires: null },
+  { id: "decor", level: 1, name: "Decoração", desc: "Piso de fábrica, poste de luz, cerca e placa para deixar a base bonita.", cost: { ironPlate: 10 }, requires: null },
+  { id: "robots", level: 2, name: "Robôs ajudantes", desc: "Um segundo robozinho ajudante (o primeiro já vem com a fábrica): eles levam combustível a geradores famintos e esvaziam máquinas cheias para o baú/silo mais próximo. Liga/desliga na aba Extra.", cost: { ironPlate: 30, copperWire: 20, modularFrame: 1 }, requires: null },
+  { id: "drone", level: 2, name: "Drone de carga", desc: "Estações de drone levam até 10 itens voando entre dois pontos — longe sem esteira infinita.", cost: { ironPlate: 40, copperWire: 20 }, requires: null },
+  { id: "oil", level: 3, name: "Petróleo e canos", desc: "Extrator em poço de petróleo, refinaria (plástico, borracha e combustível), gerador a óleo de 50 MW (N3).", cost: { ironPlate: 30, copperWire: 30 }, requires: null },
+  { id: "bigStorage", level: 3, name: "Armazenamento grande", desc: "Silo grande 2×2 (5.000 itens, devolve pela seta de saída) e tanque grande 2×2 (2.000 de água ou petróleo). Para a fábrica crescer sem baú espalhado por todo lado.", cost: { ironPlate: 60, copperWire: 30 }, requires: null },
+  { id: "electronics", level: 3, name: "Eletrônica", desc: "Circuito simples na construtora (placa + fio + plástico) e cristal de quartzo.", cost: { plastic: 6, copperWire: 10 }, requires: "oil" },
+  { id: "minerals", level: 4, name: "Quartzo e ouro", desc: "Minerar quartzo e ouro nos nós novos (leste e longe da base). Ouro vira lingote na fornalha.", cost: { ironPlate: 20, copperWire: 10 }, requires: null },
+  { id: "bigPole", level: 4, name: "Poste grande de energia", desc: "Poste com raio de cobertura e alcance de cabo bem maiores (14 células): liga áreas distantes com poucos postes e cabos longos por cima da fábrica.", cost: { ironPlate: 40, copperWire: 30 }, requires: null },
+  { id: "belt3", level: 4, name: "Esteira nível 3", desc: "Esteira com trilhos ciano, 3× a velocidade da comum. Arraste sobre as antigas para melhorar.", cost: { ironPlate: 30, copperWire: 20 }, requires: null },
+  { id: "machines2", level: 4, name: "Máquinas nível 2", desc: "Melhorar mineradora, fornalha, construtora e montadora no lugar: o dobro de velocidade, visual dourado.", cost: { ironPlate: 30, copperWire: 20, screw: 10 }, requires: null },
+  { id: "advancedElectronics", level: 4, name: "Eletrônica avançada", desc: "Circuito avançado na construtora (circuito + cristal + lingote de ouro) e o gerador a combustível refinado de 90 MW (N4).", cost: { circuit: 6, crystal: 4 }, requires: "electronics" },
+  { id: "titanium", level: 5, name: "Titânio e montadora", desc: "Minerar titânio longe da base, fundir lingotes e montar liga de titânio na Montadora (receitas de 3 ingredientes).", cost: { advancedCircuit: 4, modularFrame: 2 }, requires: "advancedElectronics" },
+  { id: "nuclear", level: 5, name: "Energia nuclear (N5)", desc: "Minerar urânio (raro, bem longe), montar células de urânio e ligar o Reator nuclear: 250 MW com água de resfriamento e resíduo para guardar.", cost: { titaniumAlloy: 4, advancedCircuit: 6 }, requires: "titanium" },
+  { id: "robotFleet", level: 5, name: "Frota de robôs", desc: "Mais dois robozinhos ajudantes (quatro no total) cuidando de combustível e máquinas cheias pela fábrica inteira.", cost: { titaniumAlloy: 2, advancedCircuit: 4 }, requires: "robots" },
+  { id: "fusion", level: 6, name: "Fusão e cristais (N6)", desc: "Minerar cristais de energia (nós ciano longe), Reator de fusão de 600 MW, bateria, computador quântico e o acumulador de energia.", cost: { titaniumAlloy: 6, advancedCircuit: 8, crystal: 10 }, requires: "nuclear" },
+  { id: "belt4", level: 6, name: "Esteira nível 4", desc: "Trilhos roxos, a mais rápida de todas (usa borracha). Arraste sobre as antigas para melhorar.", cost: { rubber: 20, copperWire: 30 }, requires: "fusion" },
+  { id: "fastDrone", level: 6, name: "Drone rápido", desc: "Melhorar estações de drone no lugar: levam 20 itens e voam bem mais rápido.", cost: { rubber: 10, advancedCircuit: 4 }, requires: "fusion" },
+  { id: "exotic", level: 7, name: "Matéria exótica (N7)", desc: "Minerar matéria exótica nos cantos do mundo, montar antimatéria e o Núcleo da Fábrica, e ligar o Gerador do vazio: 1.500 MW.", cost: { quantumComputer: 2, titaniumAlloy: 8 }, requires: "fusion" },
+];
+export function hasResearch(s: GameState, id: string): boolean {
+  return s.research.includes(id);
+}
+/** Which research gates a tool/building, or null when always available. */
+export function researchGate(tool: string): string | null {
+  switch (tool) {
+    case "belt3": return "belt3";
+    case "belt4": return "belt4";
+    case "waterPump": case "hydroGenerator": return "water";
+    case "pipe": case "tank": return "fluids"; // water OR oil research unlocks
+    case "extractor": case "refinery": case "oilGenerator": return "oil";
+    case "fuelGenerator": return "advancedElectronics";
+    case "dronePad": return "drone";
+    case "floor": case "lamp": case "fence": case "sign": return "decor";
+    case "assembler": return "titanium";
+    case "nuclearReactor": case "wasteStorage": return "nuclear";
+    case "fusionReactor": case "accumulator": return "fusion";
+    case "advancedAssembler": case "voidGenerator": return "exotic";
+    case "silo": case "bigTank": return "bigStorage";
+    case "bigPowerPole": return "bigPole";
+    default: return null;
+  }
+}
+// ---------- grade de evolução: níveis 1..7 ----------
+// Each level: energy tier, new resources, machines/recipes, and a calm
+// delivery objective (paid at the delivery terminal) that unlocks the next.
+// Costs/pace grow ~2-3x per level; overload only slows, never destroys.
+
+export interface LevelDef {
+  level: number;
+  name: string;
+  energy: string;
+  resources: string;
+  machines: string;
+  /** delivery that unlocks the next level (null on the final level) */
+  objective: Cost | null;
+  objectiveText: string;
+  reward: Cost;
+}
+export const LEVELS: LevelDef[] = [
+  { level: 1, name: "Água", energy: "Gerador a água · 15 MW", resources: "Ferro, cobre, carvão e água (poço azul)", machines: "Mineradora, fornalha, construtora · poste e cabo de energia · placa, fio, parafuso", objective: { ironPlate: 20 }, objectiveText: "Entregue 20 placas de ferro no Terminal de entregas", reward: { copperWire: 20, coal: 20 } },
+  { level: 2, name: "Carvão", energy: "Gerador a carvão · 30 MW", resources: "Os mesmos, em nós ricos e puros longe da base", machines: "Esteira N2, divisor, misturador, terminal de estoque, drone, 2º robô ajudante · placa reforçada, cabo, estrutura modular", objective: { modularFrame: 2 }, objectiveText: "Entregue 2 estruturas modulares", reward: { ironPlate: 40, copperWire: 30 } },
+  { level: 3, name: "Óleo", energy: "Gerador a óleo · 50 MW", resources: "Petróleo (poço preto) → plástico e borracha", machines: "Extrator, canos, tanque, refinaria · silo e tanque grandes (pesquisa) · circuito simples", objective: { circuit: 6 }, objectiveText: "Entregue 6 circuitos", reward: { plastic: 10, ironPlate: 40 } },
+  { level: 4, name: "Combustível, quartzo e ouro", energy: "Gerador a combustível refinado · 90 MW", resources: "Quartzo → cristal · ouro → lingote de ouro", machines: "Esteira N3, máquinas N2, poste grande de energia · circuito avançado", objective: { advancedCircuit: 4 }, objectiveText: "Entregue 4 circuitos avançados", reward: { crystal: 6, goldIngot: 6, copperWire: 40 } },
+  { level: 5, name: "Nuclear", energy: "Reator nuclear · 250 MW (água de resfriamento)", resources: "Titânio → liga de titânio · urânio raro → célula de urânio", machines: "Montadora (3 ingredientes), depósito de resíduo, frota de robôs", objective: { titaniumAlloy: 6 }, objectiveText: "Entregue 6 ligas de titânio", reward: { advancedCircuit: 6, crystal: 8 } },
+  { level: 6, name: "Fusão e cristais", energy: "Reator de fusão · 600 MW + acumulador", resources: "Cristal de energia (nós ciano longe)", machines: "Esteira N4, drone rápido · bateria e computador quântico", objective: { quantumComputer: 2 }, objectiveText: "Entregue 2 computadores quânticos", reward: { titaniumAlloy: 6, energyCrystal: 4 } },
+  { level: 7, name: "Vazio exótico", energy: "Gerador do vazio · 1.500 MW", resources: "Matéria exótica (cantos do mundo) → antimatéria", machines: "Montadora avançada · Núcleo da Fábrica, o item final", objective: { factoryCore: 1 }, objectiveText: "Entregue 1 Núcleo da Fábrica — o objetivo supremo. Depois, modo livre com pedidos infinitos!", reward: { ironPlate: 200, copperWire: 200, titaniumAlloy: 10 } },
+];
+export function levelDef(level: number): LevelDef {
+  return LEVELS[Math.min(7, Math.max(1, level)) - 1] ?? LEVELS[0]!;
+}
+/**
+ * Pay the current level objective at the delivery terminal.
+ * Returns "advanced" (next level), "core" (final core delivered),
+ * "no-terminal", "missing" or "done".
+ */
+export function tryAdvanceLevel(s: GameState): "advanced" | "core" | "no-terminal" | "missing" | "creative" {
+  if (s.creative) return "creative"; // goals pause in creative mode
+  const def = levelDef(s.level);
+  if (!def.objective) return "missing";
+  if (!s.buildings.some((b) => b.kind === "delivery")) return "no-terminal";
+  if (!canAfford(s, def.objective)) return "missing";
+  payCost(s, def.objective);
+  grantItems(s, def.reward);
+  if (s.level >= 7) {
+    s.coresDelivered += 1;
+    return "core";
+  }
+  s.level += 1;
+  return "advanced";
+}
+
+/** Tools unlocked by progression level 2 itself (no research). */
+export function levelGate(tool: string): number | null {
+  if (tool === "belt2" || tool === "splitter" || tool === "merger" || tool === "storageTerminal") return 2;
+  return null;
+}
+
+// ---------- delivery orders (calm goals, no timer, no failure) ----------
+
+const DELIVERY_TABLE: Array<{ item: ItemId; need: number; reward: Cost; minLevel: number }> = [
+  { item: "ironPlate", need: 20, reward: { copperWire: 20, coal: 15 }, minLevel: 1 },
+  { item: "copperWire", need: 20, reward: { ironPlate: 25 }, minLevel: 1 },
+  { item: "screw", need: 16, reward: { ironPlate: 20, copperWire: 15 }, minLevel: 1 },
+  { item: "reinforcedPlate", need: 5, reward: { cable: 6, coal: 20 }, minLevel: 2 },
+  { item: "cable", need: 6, reward: { reinforcedPlate: 4 }, minLevel: 2 },
+  { item: "modularFrame", need: 2, reward: { ironPlate: 50, copperWire: 40 }, minLevel: 2 },
+  { item: "plastic", need: 10, reward: { goldIngot: 4, copperWire: 30 }, minLevel: 3 },
+  { item: "rubber", need: 10, reward: { plastic: 8, copperWire: 30 }, minLevel: 3 },
+  { item: "circuit", need: 6, reward: { modularFrame: 2, coal: 40 }, minLevel: 3 },
+  { item: "goldIngot", need: 8, reward: { crystal: 6, ironPlate: 60 }, minLevel: 4 },
+  { item: "advancedCircuit", need: 4, reward: { crystal: 8, modularFrame: 3 }, minLevel: 4 },
+  { item: "titaniumAlloy", need: 4, reward: { advancedCircuit: 6, ironPlate: 80 }, minLevel: 5 },
+  { item: "battery", need: 4, reward: { titaniumAlloy: 4, crystal: 8 }, minLevel: 6 },
+  { item: "quantumComputer", need: 2, reward: { titaniumAlloy: 8, energyCrystal: 4 }, minLevel: 6 },
+];
+export function makeDelivery(index: number, level = 7): DeliveryOrder {
+  const eligible = DELIVERY_TABLE.filter((d) => d.minLevel <= level);
+  const table = eligible.length ? eligible : DELIVERY_TABLE;
+  const base = table[index % table.length] ?? table[0]!;
+  const round = Math.floor(index / table.length);
+  const scale = 1 + round * 0.5;
+  const reward: Cost = {};
+  for (const [k, v] of Object.entries(base.reward)) reward[k as ItemId] = Math.round((v ?? 0) * scale);
+  return { item: base.item, need: Math.round(base.need * scale), delivered: 0, reward, index };
+}
+/** Count one delivered item; returns true when the order completed. */
+export function countDelivery(s: GameState, item: ItemId): boolean {
+  if (s.creative) return false; // orders pause in creative mode
+  if (item !== s.delivery.item || s.delivery.delivered >= s.delivery.need) return false;
+  s.delivery.delivered += 1;
+  if (s.delivery.delivered >= s.delivery.need) {
+    grantItems(s, s.delivery.reward);
+    s.deliveriesDone += 1;
+    s.delivery = makeDelivery(s.delivery.index + 1, s.level);
+    return true;
+  }
+  return false;
+}
+
+// ---------- achievements (relaxing collection) ----------
+
+export interface AchievementDef {
+  id: string;
+  name: string;
+  desc: string;
+  progress: (s: GameState) => [number, number];
+}
+const totalProduced = (s: GameState) => Object.values(s.produced).reduce((n, v) => n + (v ?? 0), 0);
+export const ACHIEVEMENTS: AchievementDef[] = [
+  { id: "firstLine", name: "Primeira linha automática", desc: "Armazene o primeiro item num baú.", progress: (s) => [Math.min(1, s.storedTotal), 1] },
+  { id: "stored100", name: "Estoque cheio", desc: "Armazene 100 itens no total.", progress: (s) => [Math.min(100, s.storedTotal), 100] },
+  { id: "stored1000", name: "Depósito da vila", desc: "Armazene 1.000 itens no total.", progress: (s) => [Math.min(1000, s.storedTotal), 1000] },
+  { id: "produced10000", name: "Fábrica de verdade", desc: "Produza 10.000 itens no total.", progress: (s) => [Math.min(10000, totalProduced(s)), 10000] },
+  { id: "firstResearch", name: "Ciência!", desc: "Complete a primeira pesquisa.", progress: (s) => [Math.min(1, s.research.length), 1] },
+  { id: "allResearch", name: "Mente brilhante", desc: "Complete todas as pesquisas.", progress: (s) => [s.research.length, RESEARCH.length] },
+  { id: "firstDelivery", name: "Entrega feita", desc: "Complete um pedido de entrega.", progress: (s) => [Math.min(1, s.deliveriesDone), 1] },
+  { id: "deliveries10", name: "Correio da fábrica", desc: "Complete 10 pedidos de entrega.", progress: (s) => [Math.min(10, s.deliveriesDone), 10] },
+  { id: "plastic", name: "Era do plástico", desc: "Refine o primeiro plástico do petróleo.", progress: (s) => [Math.min(1, s.produced.plastic ?? 0), 1] },
+  { id: "droneTrip", name: "Carga voadora", desc: "Um drone entrega itens na outra estação.", progress: (s) => [Math.min(1, s.droneDeliveries), 1] },
+  { id: "machine2", name: "Turbinada", desc: "Melhore uma máquina para o nível 2.", progress: (s) => [s.buildings.some((b) => b.level === 2) ? 1 : 0, 1] },
+  { id: "decor10", name: "Base bonita", desc: "Coloque 10 peças de decoração ou piso.", progress: (s) => [Math.min(10, s.floors.length + s.buildings.filter((b) => b.kind === "lamp" || b.kind === "fence" || b.kind === "sign").length), 10] },
+  { id: "explorer", name: "Explorador", desc: "Viaje 80 blocos para longe da base.", progress: (s) => [Math.min(80, Math.floor(s.maxExplore)), 80] },
+  { id: "hydro", name: "Força da água", desc: "Um gerador a água (N1) gerando energia.", progress: (s) => [s.buildings.some((b) => b.kind === "hydroGenerator" && b.burnLeft > 0) ? 1 : 0, 1] },
+  { id: "oilPower", name: "Ouro negro", desc: "Um gerador a óleo (N3) gerando energia.", progress: (s) => [s.buildings.some((b) => b.kind === "oilGenerator" && b.burnLeft > 0) ? 1 : 0, 1] },
+  { id: "gold", name: "Brilho dourado", desc: "Funda o primeiro lingote de ouro.", progress: (s) => [Math.min(1, s.produced.goldIngot ?? 0), 1] },
+  { id: "level4", name: "Meio caminho", desc: "Alcance o nível 4 da grade de evolução.", progress: (s) => [Math.min(4, s.level), 4] },
+  { id: "nuclear", name: "Átomo calmo", desc: "Um reator nuclear gerando 250 MW.", progress: (s) => [s.buildings.some((b) => b.kind === "nuclearReactor" && b.burnLeft > 0) ? 1 : 0, 1] },
+  { id: "fusion", name: "Sol em miniatura", desc: "Um reator de fusão gerando 600 MW.", progress: (s) => [s.buildings.some((b) => b.kind === "fusionReactor" && b.burnLeft > 0) ? 1 : 0, 1] },
+  { id: "accumulator", name: "Rede segura", desc: "Um acumulador com energia guardada.", progress: (s) => [s.buildings.some((b) => b.kind === "accumulator" && b.charge > 50) ? 1 : 0, 1] },
+  { id: "level7", name: "Topo da grade", desc: "Alcance o nível 7: o vazio exótico.", progress: (s) => [Math.min(7, s.level), 7] },
+  { id: "core", name: "Núcleo da Fábrica", desc: "Entregue o Núcleo da Fábrica, o item final.", progress: (s) => [Math.min(1, s.coresDelivered), 1] },
+  { id: "wired10", name: "Rede de verdade", desc: "10 máquinas ligadas por postes e cabos a uma rede com energia.", progress: (s) => { const n = computePowerNetworks(s).networks.reduce((m, net) => Math.max(m, net.capacity > 0 ? net.machineIds.length : 0), 0); return [Math.min(10, n), 10]; } },
+  { id: "robotHelp", name: "Ajudante fiel", desc: "O robô ajudante completa uma entrega.", progress: (s) => [Math.min(1, s.robotDeliveries), 1] },
+  { id: "bigStorage", name: "Depósito gigante", desc: "Um silo grande com itens guardados.", progress: (s) => [s.buildings.some((b) => b.kind === "silo" && totalOf(b.storage) > 0) ? 1 : 0, 1] },
+];
+
+// ---------- world construction ----------
+
+export const STARTER_KIT: Cost = { ironPlate: 50, copperWire: 30, screw: 10, coal: 30 };
+
+export function freshState(): GameState {
+  return {
+    version: 1,
+    buildings: [],
+    belts: [],
+    items: [],
+    nextId: 2,
+    inventoryCoal: STARTER_KIT.coal ?? 30,
+    inventory: { ...STARTER_KIT },
+    missionIndex: 0,
+    produced: {},
+    storedTotal: 0,
+    tutorialSeen: false,
+    camera: { x: 8.5, y: 8.5, cell: 34 },
+    playSeconds: 0,
+    blueprints: [],
+    dayTime: 0.38,
+    fixDay: false,
+    soundOn: true,
+    volume: 0.7,
+    statsHistory: [],
+    starterGranted: true,
+    pipes: [],
+    floors: [],
+    drones: [],
+    research: [],
+    achievements: [],
+    delivery: makeDelivery(0, 1),
+    deliveriesDone: 0,
+    droneDeliveries: 0,
+    maxExplore: 0,
+    showDpad: false,
+    dpadChosen: false,
+    farAccum: 0,
+    level: 1,
+    coresDelivered: 0,
+    cables: [],
+    robots: [makeRobot(1, 0)],
+    robotEnabled: true,
+    robotDeliveries: 0,
+    creative: false,
+    creativePower: false,
+    powerNotice: false,
+  };
+}
+
+export function makeBuilding(id: number, kind: BuildingKind, x: number, y: number, dir: Dir): Building {
+  return {
+    id,
+    kind,
+    x,
+    y,
+    dir,
+    resource: kind === "miner" ? oreAt(x, y) : null,
+    input: {},
+    output: {},
+    storage: {},
+    fuel: 0,
+    burnLeft: 0,
+    progress: 0,
+    crafting: null,
+    recipe: kind === "assembler" ? "titaniumAlloy" : kind === "advancedAssembler" ? "antimatterCell" : null,
+    splitIndex: 0,
+    state: "parada",
+    level: 1,
+    oil: 0,
+    fluid: kind === "waterPump" || kind === "hydroGenerator" || kind === "nuclearReactor" ? "water"
+      : kind === "extractor" || kind === "refinery" || kind === "oilGenerator" ? "oil"
+      : null,
+    charge: 0,
+  };
+}
+
+export function buildingAt(s: GameState, x: number, y: number): Building | undefined {
+  // footprint-aware: the 2×2 silo/big tank answer for all four cells
+  return s.buildings.find((b) => {
+    const size = buildingSize(b.kind);
+    return x >= b.x && x < b.x + size && y >= b.y && y < b.y + size;
+  });
+}
+export function buildingById(s: GameState, id: number): Building | undefined {
+  return s.buildings.find((b) => b.id === id);
+}
+export function beltAt(s: GameState, x: number, y: number): Belt | undefined {
+  return s.belts.find((b) => b.x === x && b.y === y);
+}
+export function pipeAt(s: GameState, x: number, y: number): Pipe | undefined {
+  return s.pipes.find((pp) => pp.x === x && pp.y === y);
+}
+
+export function canPlaceBuilding(s: GameState, kind: BuildingKind, x: number, y: number): boolean {
+  const size = buildingSize(kind);
+  for (let dy = 0; dy < size; dy++) {
+    for (let dx = 0; dx < size; dx++) {
+      const cx = x + dx;
+      const cy = y + dy;
+      if (!inGrid(cx, cy) || buildingAt(s, cx, cy) || beltAt(s, cx, cy) || pipeAt(s, cx, cy)) return false;
+      const t = terrainAt(cx, cy);
+      if (t === "tree" || t === "water") return false;
+    }
+  }
+  if (kind === "miner") {
+    const ore = oreAt(x, y);
+    if (!ore) return false;
+    const gate = mineGate(ore);
+    if (gate && !hasResearch(s, gate)) return false;
+    return true;
+  }
+  if (kind === "extractor") return isOilAt(x, y);
+  if (kind === "waterPump") return isWaterWellAt(x, y);
+  for (let dy = 0; dy < size; dy++) {
+    for (let dx = 0; dx < size; dx++) {
+      if (oreAt(x + dx, y + dy) !== null || isOilAt(x + dx, y + dy) || isWaterWellAt(x + dx, y + dy)) return false;
+    }
+  }
+  return true;
+}
+
+export function canPlaceBelt(s: GameState, x: number, y: number): boolean {
+  if (!inGrid(x, y) || buildingAt(s, x, y) || pipeAt(s, x, y)) return false;
+  const t = terrainAt(x, y);
+  return t !== "tree" && t !== "water" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+}
+
+export function canPlacePipe(s: GameState, x: number, y: number): boolean {
+  if (!inGrid(x, y) || buildingAt(s, x, y) || beltAt(s, x, y)) return false;
+  const t = terrainAt(x, y);
+  return t !== "tree" && t !== "water" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+}
+
+export function canPlaceFloor(s: GameState, x: number, y: number): boolean {
+  if (!inGrid(x, y) || s.floors.includes(key(x, y))) return false;
+  const t = terrainAt(x, y);
+  return t !== "tree" && t !== "water" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+}
+
+/**
+ * Whether a building accepts an item delivered into it.
+ * `fromDir` is the direction the item is travelling (belt/machine push dir),
+ * which matters for splitter (only from behind) and merger (not from front).
+ */
+export function accepts(b: Building, item: ItemId, fromDir?: Dir): boolean {
+  switch (b.kind) {
+    case "furnace":
+      return (item === "ironOre" || item === "copperOre" || item === "goldOre" || item === "titaniumOre") && totalOf(b.input) < 20;
+    case "constructor":
+    case "assembler":
+    case "advancedAssembler": {
+      if (totalOf(b.input) >= 40) return false;
+      const recipes = b.kind === "constructor" ? CONSTRUCTOR_RECIPES : b.kind === "assembler" ? ASSEMBLER_RECIPES : ADVANCED_RECIPES;
+      if (b.recipe) {
+        const r = recipes.find((c) => c.out === b.recipe);
+        // circuit also accepts its old ingredients so old buffers never jam
+        if (r && r.out === "circuit") return item === "ironPlate" || item === "copperWire" || item === "plastic";
+        return r ? (r.inputs[item] ?? 0) > 0 : false;
+      }
+      if (b.kind === "constructor") return item === "ironIngot" || item === "copperIngot";
+      return recipes.some((r) => (r.inputs[item] ?? 0) > 0);
+    }
+    case "generator":
+      return item === "coal" && b.fuel < 20;
+    case "fuelGenerator":
+      return item === "fuel" && b.fuel < 20;
+    case "nuclearReactor":
+      return item === "uraniumCell" && b.fuel < 10;
+    case "fusionReactor":
+      return item === "energyCrystal" && b.fuel < 10;
+    case "voidGenerator":
+      return item === "antimatterCell" && b.fuel < 10;
+    case "dronePad":
+      return totalOf(b.input) < 60;
+    case "delivery":
+      return true; // sim counts only the requested item; see deliverDelivery
+    case "extractor":
+    case "waterPump":
+    case "hydroGenerator":
+    case "oilGenerator":
+    case "tank":
+    case "bigTank":
+    case "refinery":
+    case "accumulator":
+    case "lamp":
+    case "fence":
+    case "sign":
+    case "powerPole":
+    case "bigPowerPole":
+      return false;
+    case "silo":
+      return totalOf(b.storage) < SILO_CAPACITY;
+    case "chest":
+    case "storageTerminal":
+      return true;
+    case "wasteStorage":
+      return item === "nuclearWaste" && totalOf(b.storage) < WASTE_CAPACITY;
+    case "splitter":
+      return totalOf(b.input) < 12 && (fromDir === undefined || fromDir === b.dir);
+    case "merger":
+      return totalOf(b.input) < 12 && (fromDir === undefined || fromDir !== ((b.dir + 2) % 4));
+    case "miner":
+      return false;
+  }
+}
+
+export function deliver(b: Building, item: ItemId): void {
+  if (b.kind === "chest" || b.kind === "storageTerminal" || b.kind === "wasteStorage" || b.kind === "silo") b.storage[item] = (b.storage[item] ?? 0) + 1;
+  else if (
+    b.kind === "generator" || b.kind === "fuelGenerator" || b.kind === "nuclearReactor" ||
+    b.kind === "fusionReactor" || b.kind === "voidGenerator"
+  ) b.fuel += 1;
+  else b.input[item] = (b.input[item] ?? 0) + 1;
+}
+
+export function totalOf(rec: Partial<Record<ItemId, number>>): number {
+  let n = 0;
+  for (const v of Object.values(rec)) n += v ?? 0;
+  return n;
+}
+
+export function firstItem(rec: Partial<Record<ItemId, number>>): ItemId | null {
+  for (const [k, v] of Object.entries(rec)) {
+    if ((v ?? 0) > 0) return k as ItemId;
+  }
+  return null;
+}
+
+// ---------- inventory & costs ----------
+
+/** Items the player can spend: personal inventory + everything in chests. */
+export function availableOf(s: GameState, item: ItemId): number {
+  let n = s.inventory[item] ?? 0;
+  for (const b of s.buildings) if (b.kind === "chest" || b.kind === "storageTerminal" || b.kind === "silo") n += b.storage[item] ?? 0;
+  return n;
+}
+
+export function missingCost(s: GameState, cost: Cost): Cost {
+  if (s.creative) return {}; // creative mode: building is free
+  const missing: Cost = {};
+  for (const [k, v] of Object.entries(cost)) {
+    const need = v ?? 0;
+    const have = availableOf(s, k as ItemId);
+    if (have < need) missing[k as ItemId] = need - have;
+  }
+  return missing;
+}
+export function canAfford(s: GameState, cost: Cost): boolean {
+  return Object.keys(missingCost(s, cost)).length === 0;
+}
+
+/** Pay from inventory first, then chests. Caller checks canAfford first. */
+export function payCost(s: GameState, cost: Cost): void {
+  if (s.creative) return; // creative mode never touches the stock
+  for (const [k, v] of Object.entries(cost)) {
+    const item = k as ItemId;
+    let need = v ?? 0;
+    const fromInv = Math.min(need, s.inventory[item] ?? 0);
+    s.inventory[item] = (s.inventory[item] ?? 0) - fromInv;
+    need -= fromInv;
+    for (const b of s.buildings) {
+      if (need <= 0) break;
+      if (b.kind !== "chest" && b.kind !== "storageTerminal" && b.kind !== "silo") continue;
+      const take = Math.min(need, b.storage[item] ?? 0);
+      b.storage[item] = (b.storage[item] ?? 0) - take;
+      need -= take;
+    }
+  }
+  s.inventoryCoal = s.inventory.coal ?? 0;
+}
+
+/** Demolish refund / mission reward: straight into the personal inventory. */
+export function grantItems(s: GameState, cost: Cost): void {
+  if (s.creative) return; // demolishing/rewards in creative don't inflate stock
+  for (const [k, v] of Object.entries(cost)) {
+    const item = k as ItemId;
+    s.inventory[item] = (s.inventory[item] ?? 0) + (v ?? 0);
+  }
+  s.inventoryCoal = s.inventory.coal ?? 0;
+}
+
+export function costText(cost: Cost): string {
+  const parts = Object.entries(cost)
+    .filter(([, v]) => (v ?? 0) > 0)
+    .map(([k, v]) => `${v} ${ITEM_SHORT[k as ItemId]}`);
+  return parts.length ? parts.join(" + ") : "grátis";
+}
+
+export function addCosts(...costs: Cost[]): Cost {
+  const out: Cost = {};
+  for (const c of costs) {
+    for (const [k, v] of Object.entries(c)) {
+      const item = k as ItemId;
+      out[item] = (out[item] ?? 0) + (v ?? 0);
+    }
+  }
+  return out;
+}
+
+// ---------- blueprints ----------
+
+export function captureBlueprint(
+  s: GameState,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  name: string,
+): Blueprint | null {
+  const minX = Math.min(x0, x1);
+  const minY = Math.min(y0, y1);
+  const maxX = Math.max(x0, x1);
+  const maxY = Math.max(y0, y1);
+  const buildings = s.buildings
+    .filter((b) => b.x >= minX && b.x <= maxX && b.y >= minY && b.y <= maxY)
+    .map((b) => ({ kind: b.kind, dx: b.x - minX, dy: b.y - minY, dir: b.dir, recipe: b.recipe }));
+  const belts = s.belts
+    .filter((b) => b.x >= minX && b.x <= maxX && b.y >= minY && b.y <= maxY)
+    .map((b) => ({ dx: b.x - minX, dy: b.y - minY, dir: b.dir, tier: b.tier }));
+  const pipes = s.pipes
+    .filter((pp) => pp.x >= minX && pp.x <= maxX && pp.y >= minY && pp.y <= maxY)
+    .map((pp) => ({ dx: pp.x - minX, dy: pp.y - minY }));
+  const floors = s.floors
+    .map((k) => k.split(",").map(Number))
+    .filter(([fx = -1, fy = -1]) => fx >= minX && fx <= maxX && fy >= minY && fy <= maxY)
+    .map(([fx = 0, fy = 0]) => ({ dx: fx - minX, dy: fy - minY }));
+  const capturedIds = new Set(
+    s.buildings
+      .filter((b) => b.x >= minX && b.x <= maxX && b.y >= minY && b.y <= maxY)
+      .map((b) => b.id),
+  );
+  const cables = s.cables
+    .filter((c) => capturedIds.has(c.a) && capturedIds.has(c.b))
+    .map((c) => {
+      const a = buildingById(s, c.a)!;
+      const b = buildingById(s, c.b)!;
+      return { ax: a.x - minX, ay: a.y - minY, bx: b.x - minX, by: b.y - minY };
+    });
+  if (!buildings.length && !belts.length && !pipes.length) return null;
+  return {
+    id: s.nextId++,
+    name,
+    w: maxX - minX + 1,
+    h: maxY - minY + 1,
+    buildings,
+    belts,
+    pipes,
+    floors,
+    cables,
+  };
+}
+
+export interface PlacedBlueprint {
+  w: number;
+  h: number;
+  buildings: BlueprintBuilding[];
+  belts: BlueprintBelt[];
+  pipes: Array<{ dx: number; dy: number }>;
+  floors: Array<{ dx: number; dy: number }>;
+  cables: Array<{ ax: number; ay: number; bx: number; by: number }>;
+}
+
+/** Rotate a blueprint 0..3 quarter turns clockwise. */
+export function rotateBlueprint(bp: Blueprint, rot: number): PlacedBlueprint {
+  let cur: PlacedBlueprint = { w: bp.w, h: bp.h, buildings: bp.buildings, belts: bp.belts, pipes: bp.pipes ?? [], floors: bp.floors ?? [], cables: bp.cables ?? [] };
+  for (let i = 0; i < ((rot % 4) + 4) % 4; i++) {
+    const h = cur.h;
+    cur = {
+      w: cur.h,
+      h: cur.w,
+      buildings: cur.buildings.map((b) => ({
+        ...b,
+        // 2×2 footprints rotate as a block: anchor shifts by the extra cell
+        dx: h - buildingSize(b.kind) - b.dy,
+        dy: b.dx,
+        dir: ((b.dir + 1) % 4) as Dir,
+      })),
+      belts: cur.belts.map((b) => ({
+        ...b,
+        dx: h - 1 - b.dy,
+        dy: b.dx,
+        dir: ((b.dir + 1) % 4) as Dir,
+      })),
+      pipes: cur.pipes.map((pp) => ({ dx: h - 1 - pp.dy, dy: pp.dx })),
+      floors: cur.floors.map((f) => ({ dx: h - 1 - f.dy, dy: f.dx })),
+      cables: cur.cables.map((c) => ({
+        ax: h - 1 - c.ay, ay: c.ax, bx: h - 1 - c.by, by: c.bx,
+      })),
+    };
+  }
+  return cur;
+}
+
+export function blueprintCost(bp: Blueprint): Cost {
+  const costs: Cost[] = [];
+  for (const b of bp.buildings) costs.push(BUILD_COST[b.kind]);
+  for (const b of bp.belts) costs.push(BELT_COST[b.tier]);
+  for (const _pp of bp.pipes ?? []) costs.push(PIPE_COST);
+  for (const _f of bp.floors ?? []) costs.push(FLOOR_COST);
+  for (const c of bp.cables ?? []) {
+    costs.push({ copperWire: Math.max(1, Math.ceil(Math.hypot(c.bx - c.ax, c.by - c.ay))) });
+  }
+  return addCosts(...costs);
+}
+
+export function canPasteBlueprint(
+  s: GameState,
+  bp: Blueprint,
+  ox: number,
+  oy: number,
+  rot: number,
+): { ok: boolean; reason: string } {
+  const placed = rotateBlueprint(bp, rot);
+  // internal overlap (2×2 footprints vs belts/pipes of the module itself)
+  const occupied = new Set<string>();
+  for (const b of placed.buildings) {
+    const size = buildingSize(b.kind);
+    for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) {
+      const k = key(b.dx + dx, b.dy + dy);
+      if (occupied.has(k)) return { ok: false, reason: "Algum bloco do blueprint está ocupado ou bloqueado." };
+      occupied.add(k);
+    }
+  }
+  for (const b of placed.belts) {
+    if (occupied.has(key(b.dx, b.dy))) return { ok: false, reason: "Alguma esteira do blueprint cai num bloco ocupado." };
+  }
+  for (const pp of placed.pipes) {
+    if (occupied.has(key(pp.dx, pp.dy))) return { ok: false, reason: "Algum cano do blueprint cai num bloco ocupado." };
+  }
+  for (const b of placed.buildings) {
+    const x = ox + b.dx;
+    const y = oy + b.dy;
+    if (!inGrid(x, y) || !inGrid(x + buildingSize(b.kind) - 1, y + buildingSize(b.kind) - 1)) return { ok: false, reason: "O blueprint sai do mapa aí." };
+    if (!canPlaceBuilding(s, b.kind, x, y)) {
+      return {
+        ok: false,
+        reason:
+          b.kind === "miner"
+            ? "A mineradora do blueprint precisa cair sobre um nó de minério livre."
+            : "Algum bloco do blueprint está ocupado ou bloqueado.",
+      };
+    }
+  }
+  for (const b of placed.belts) {
+    const x = ox + b.dx;
+    const y = oy + b.dy;
+    if (!inGrid(x, y) || !canPlaceBelt(s, x, y) || beltAt(s, x, y)) {
+      return { ok: false, reason: "Alguma esteira do blueprint cai num bloco ocupado." };
+    }
+  }
+  for (const pp of placed.pipes) {
+    const x = ox + pp.dx;
+    const y = oy + pp.dy;
+    if (!inGrid(x, y) || !canPlacePipe(s, x, y) || pipeAt(s, x, y)) {
+      return { ok: false, reason: "Algum cano do blueprint cai num bloco ocupado." };
+    }
+  }
+  const missing = missingCost(s, blueprintCost(bp));
+  if (Object.keys(missing).length) {
+    return { ok: false, reason: `Faltam itens para colar: ${costText(missing)}.` };
+  }
+  return { ok: true, reason: "" };
+}
+
+/** Paste after canPasteBlueprint passes; pays the summed cost. */
+export function pasteBlueprint(s: GameState, bp: Blueprint, ox: number, oy: number, rot: number): void {
+  const placed = rotateBlueprint(bp, rot);
+  payCost(s, blueprintCost(bp));
+  const placedByAnchor = new Map<string, number>();
+  for (const b of placed.buildings) {
+    const nb = makeBuilding(s.nextId++, b.kind, ox + b.dx, oy + b.dy, b.dir);
+    nb.recipe = b.recipe;
+    s.buildings.push(nb);
+    placedByAnchor.set(key(b.dx, b.dy), nb.id);
+  }
+  for (const c of placed.cables) {
+    const a = placedByAnchor.get(key(c.ax, c.ay));
+    const b = placedByAnchor.get(key(c.bx, c.by));
+    if (a !== undefined && b !== undefined && a !== b) {
+      s.cables.push({ id: s.nextId++, a, b });
+    }
+  }
+  for (const b of placed.belts) {
+    s.belts.push({ x: ox + b.dx, y: oy + b.dy, dir: b.dir, tier: b.tier });
+  }
+  for (const pp of placed.pipes) s.pipes.push({ x: ox + pp.dx, y: oy + pp.dy, oil: 0, fluid: null });
+  for (const f of placed.floors) {
+    const k = key(ox + f.dx, oy + f.dy);
+    if (!s.floors.includes(k) && canPlaceFloor(s, ox + f.dx, oy + f.dy)) s.floors.push(k);
+  }
+}
+
+// ---------- power: poles, cables and separate networks ----------
+// Machines only run inside the coverage radius of a pole whose network
+// (poles + generators + accumulators joined by cables) has generation.
+// Each network balances on its own: overload slows only that network.
+// Belts and pipes draw nothing — cables are for machines.
+
+export interface PowerNetwork {
+  /** display number, 1-based, stable by lowest node id */
+  id: number;
+  nodeIds: number[];
+  poleIds: number[];
+  generatorIds: number[];
+  accumulatorIds: number[];
+  /** consumer buildings assigned to this network */
+  machineIds: number[];
+  capacity: number;
+  demand: number;
+  /** MW currently supplied by accumulators in this network */
+  discharge: number;
+  accumulatorCharge: number;
+  /** 0..1 speed multiplier for machines in this network */
+  factor: number;
+  overloaded: boolean;
+}
+
+export interface BuildingPower {
+  networkId: number | null;
+  connected: boolean;
+  factor: number;
+}
+
+export interface PowerNetworks {
+  networks: PowerNetwork[];
+  byBuilding: Map<number, BuildingPower>;
+  capacity: number;
+  demand: number;
+  factor: number;
+  discharge: number;
+  accumulatorCharge: number;
+  unconnectedMachines: number;
+}
+
+export function computePowerNetworks(s: GameState): PowerNetworks {
+  const nodes = s.buildings.filter((b) => isPowerNode(b.kind));
+  const nodeIndex = new Map<number, number>();
+  nodes.forEach((b, i) => nodeIndex.set(b.id, i));
+  const parent = nodes.map((_, i) => i);
+  const find = (i: number): number => {
+    let root = i;
+    while ((parent[root] ?? root) !== root) root = parent[root] ?? root;
+    let cur = i;
+    while ((parent[cur] ?? cur) !== root) {
+      const next = parent[cur] ?? cur;
+      parent[cur] = root;
+      cur = next;
+    }
+    return root;
+  };
+  for (const cable of s.cables) {
+    const ai = nodeIndex.get(cable.a);
+    const bi = nodeIndex.get(cable.b);
+    if (ai === undefined || bi === undefined) continue;
+    const ra = find(ai);
+    const rb = find(bi);
+    if (ra !== rb) parent[ra] = rb;
+  }
+  // group nodes into networks, numbered by lowest node id for stability
+  const groups = new Map<number, Building[]>();
+  nodes.forEach((b, i) => {
+    const root = find(i);
+    const arr = groups.get(root);
+    if (arr) arr.push(b);
+    else groups.set(root, [b]);
+  });
+  const sortedGroups = [...groups.values()].sort(
+    (g1, g2) => Math.min(...g1.map((b) => b.id)) - Math.min(...g2.map((b) => b.id)),
+  );
+  const networks: PowerNetwork[] = sortedGroups.map((group, i) => {
+    let capacity = 0;
+    let accumulatorCharge = 0;
+    for (const b of group) {
+      if (isGeneratorKind(b.kind) && generatorGenerating(b)) capacity += generatorMw(b.kind);
+      if (b.kind === "accumulator") accumulatorCharge += Math.max(0, b.charge);
+    }
+    return {
+      id: i + 1,
+      nodeIds: group.map((b) => b.id),
+      poleIds: group.filter((b) => b.kind === "powerPole" || b.kind === "bigPowerPole").map((b) => b.id),
+      generatorIds: group.filter((b) => isGeneratorKind(b.kind)).map((b) => b.id),
+      accumulatorIds: group.filter((b) => b.kind === "accumulator").map((b) => b.id),
+      machineIds: [],
+      capacity,
+      demand: 0,
+      discharge: 0,
+      accumulatorCharge,
+      factor: 1,
+      overloaded: false,
+    };
+  });
+  const networkOfNode = new Map<number, PowerNetwork>();
+  networks.forEach((net) => net.nodeIds.forEach((id) => networkOfNode.set(id, net)));
+
+  // spatial buckets of poles so coverage checks stay cheap in a big world
+  const BUCKET = 8;
+  const poleBuckets = new Map<string, Building[]>();
+  for (const b of nodes) {
+    if (b.kind !== "powerPole" && b.kind !== "bigPowerPole") continue;
+    const k = key(Math.floor(b.x / BUCKET), Math.floor(b.y / BUCKET));
+    const arr = poleBuckets.get(k);
+    if (arr) arr.push(b);
+    else poleBuckets.set(k, [b]);
+  }
+  const coveringNetworks = (b: Building): PowerNetwork[] => {
+    const c = buildingCenter(b);
+    const bx = Math.floor(c.x / BUCKET);
+    const by = Math.floor(c.y / BUCKET);
+    const found = new Map<number, PowerNetwork>();
+    for (let gy = by - 1; gy <= by + 1; gy++) {
+      for (let gx = bx - 1; gx <= bx + 1; gx++) {
+        for (const pole of poleBuckets.get(key(gx, gy)) ?? []) {
+          const pc = buildingCenter(pole);
+          if (Math.hypot(pc.x - c.x, pc.y - c.y) <= poleRadius(pole.kind)) {
+            const net = networkOfNode.get(pole.id);
+            if (net) found.set(net.id, net);
+          }
+        }
+      }
+    }
+    return [...found.values()];
+  };
+
+  const byBuilding = new Map<number, BuildingPower>();
+  for (const net of networks) {
+    for (const id of net.nodeIds) byBuilding.set(id, { networkId: net.id, connected: true, factor: 1 });
+  }
+  const infinite = s.creative && s.creativePower;
+  let unconnectedMachines = 0;
+  for (const b of s.buildings) {
+    const demand = consumerDemand(b);
+    if (demand <= 0) continue;
+    const covering = coveringNetworks(b);
+    if (!covering.length) {
+      unconnectedMachines += 1;
+      byBuilding.set(b.id, { networkId: null, connected: infinite, factor: infinite ? 1 : 0 });
+      continue;
+    }
+    // covered by several networks: join the one generating the most
+    covering.sort((n1, n2) => n2.capacity - n1.capacity || n1.id - n2.id);
+    const net = covering[0]!;
+    net.demand += demand;
+    net.machineIds.push(b.id);
+    byBuilding.set(b.id, { networkId: net.id, connected: true, factor: 1 });
+  }
+  let capacity = 0;
+  let demand = 0;
+  let discharge = 0;
+  let accumulatorCharge = 0;
+  for (const net of networks) {
+    if (net.accumulatorCharge > 1 && net.demand > net.capacity) {
+      const charged = net.accumulatorIds
+        .map((id) => buildingById(s, id))
+        .filter((b) => b && b.charge > 1).length;
+      net.discharge = Math.min(
+        net.demand - net.capacity,
+        ACCUMULATOR_DISCHARGE_MW * charged,
+        net.accumulatorCharge,
+      );
+      net.capacity += net.discharge;
+    }
+    net.factor = infinite || net.demand <= 0 ? 1 : Math.min(1, net.capacity / net.demand);
+    net.overloaded = !infinite && net.demand > net.capacity && net.demand > 0;
+    for (const id of net.machineIds) {
+      const bp = byBuilding.get(id);
+      if (bp) bp.factor = net.factor;
+    }
+    for (const id of net.nodeIds) {
+      const bp = byBuilding.get(id);
+      if (bp) bp.factor = net.factor;
+    }
+    capacity += net.capacity;
+    demand += net.demand;
+    discharge += net.discharge;
+    accumulatorCharge += net.accumulatorCharge;
+  }
+  return {
+    networks,
+    byBuilding,
+    capacity,
+    demand,
+    factor: infinite || demand <= 0 ? 1 : Math.min(1, capacity / demand),
+    discharge,
+    accumulatorCharge,
+    unconnectedMachines,
+  };
+}
+
+export interface PowerInfo {
+  capacity: number;
+  demand: number;
+  factor: number; // 0..1 aggregate speed multiplier
+  /** MW currently supplied by accumulators */
+  discharge: number;
+  /** total stored energy in accumulators */
+  accumulatorCharge: number;
+  networks: PowerNetwork[];
+  byBuilding: Map<number, BuildingPower>;
+  unconnectedMachines: number;
+}
+
+/** Aggregate view (HUD totals, stats) over the separate networks. */
+export function powerInfo(s: GameState): PowerInfo {
+  const nets = computePowerNetworks(s);
+  return {
+    capacity: nets.capacity,
+    demand: nets.demand,
+    factor: nets.factor,
+    discharge: nets.discharge,
+    accumulatorCharge: nets.accumulatorCharge,
+    networks: nets.networks,
+    byBuilding: nets.byBuilding,
+    unconnectedMachines: nets.unconnectedMachines,
+  };
+}
+
+/** Wire cost of a cable between two node buildings (1 fio per cell). */
+export function cableCost(a: Building, b: Building): Cost {
+  const ca = buildingCenter(a);
+  const cb = buildingCenter(b);
+  return { copperWire: Math.max(1, Math.ceil(Math.hypot(cb.x - ca.x, cb.y - ca.y))) };
+}
+export function cableDistance(a: Building, b: Building): number {
+  const ca = buildingCenter(a);
+  const cb = buildingCenter(b);
+  return Math.hypot(cb.x - ca.x, cb.y - ca.y);
+}
+
+/** Create a cable if legal; pays the wire cost (free in creative). */
+export function createCable(
+  s: GameState,
+  aId: number,
+  bId: number,
+): { ok: boolean; reason: string; cost: Cost } {
+  const a = buildingById(s, aId);
+  const b = buildingById(s, bId);
+  if (!a || !b || a.id === b.id || !isPowerNode(a.kind) || !isPowerNode(b.kind)) {
+    return { ok: false, reason: "Ligue o cabo entre postes, geradores ou acumulador.", cost: {} };
+  }
+  if (s.cables.some((c) => (c.a === aId && c.b === bId) || (c.a === bId && c.b === aId))) {
+    return { ok: false, reason: "Esses dois já estão ligados por um cabo.", cost: {} };
+  }
+  const dist = cableDistance(a, b);
+  const span = Math.min(nodeSpan(a.kind), nodeSpan(b.kind));
+  if (dist > span) {
+    return {
+      ok: false,
+      reason: `Longe demais: alcance de ${span} células (distância ${Math.ceil(dist)}). Coloque um poste no meio.`,
+      cost: {},
+    };
+  }
+  const cost = cableCost(a, b);
+  if (!canAfford(s, cost)) {
+    return { ok: false, reason: `Falta: ${costText(missingCost(s, cost))}`, cost };
+  }
+  payCost(s, cost);
+  s.cables.push({ id: s.nextId++, a: aId, b: bId });
+  return { ok: true, reason: "", cost };
+}
+
+/** Cable whose line passes near a cell (for demolish/inspect taps). */
+export function cableAtCell(s: GameState, x: number, y: number): Cable | undefined {
+  const px = x + 0.5;
+  const py = y + 0.5;
+  let best: Cable | undefined;
+  let bestDist = 0.55;
+  for (const cable of s.cables) {
+    const a = buildingById(s, cable.a);
+    const b = buildingById(s, cable.b);
+    if (!a || !b) continue;
+    const ca = buildingCenter(a);
+    const cb = buildingCenter(b);
+    const vx = cb.x - ca.x;
+    const vy = cb.y - ca.y;
+    const len2 = vx * vx + vy * vy || 1;
+    const t = Math.max(0, Math.min(1, ((px - ca.x) * vx + (py - ca.y) * vy) / len2));
+    const dist = Math.hypot(px - (ca.x + vx * t), py - (ca.y + vy * t));
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = cable;
+    }
+  }
+  return best;
+}
+
+/**
+ * Demolish whatever is at a cell (Editar tool only in the UI): building
+ * (plus its cables), cable, pipe, belt or floor. Refunds the full cost —
+ * and stored contents — except in creative, where nothing is granted.
+ * Demolishing a pole never deletes machines; they just lose connection.
+ */
+export function demolishAtCell(
+  s: GameState,
+  x: number,
+  y: number,
+): { kind: "building" | "cable" | "pipe" | "belt" | "floor" | null; buildingId: number | null } {
+  const b = buildingAt(s, x, y);
+  if (b) {
+    grantItems(s, BUILD_COST[b.kind]);
+    if (b.level === 2) grantItems(s, b.kind === "dronePad" ? DRONE_UPGRADE_COST : UPGRADE_COST);
+    if (b.kind === "chest" || b.kind === "storageTerminal" || b.kind === "silo" || b.kind === "wasteStorage") {
+      grantItems(s, b.storage); // contents come back, nothing is lost
+    }
+    const attached = s.cables.filter((c) => c.a === b.id || c.b === b.id);
+    for (const cable of attached) {
+      const other = buildingById(s, cable.a === b.id ? cable.b : cable.a);
+      if (other) grantItems(s, cableCost(b, other));
+    }
+    s.cables = s.cables.filter((c) => c.a !== b.id && c.b !== b.id);
+    s.buildings = s.buildings.filter((o) => o.id !== b.id);
+    for (const robot of s.robots) {
+      if (robot.sourceId === b.id || robot.targetId === b.id) {
+        robot.phase = "idle";
+        robot.task = null;
+        robot.sourceId = null;
+        robot.targetId = null;
+        robot.path = [];
+        robot.scan = 0.5;
+      }
+    }
+    return { kind: "building", buildingId: b.id };
+  }
+  const cable = cableAtCell(s, x, y);
+  if (cable) {
+    const a = buildingById(s, cable.a);
+    const bb = buildingById(s, cable.b);
+    if (a && bb) grantItems(s, cableCost(a, bb));
+    s.cables = s.cables.filter((c) => c.id !== cable.id);
+    return { kind: "cable", buildingId: null };
+  }
+  const pipe = pipeAt(s, x, y);
+  if (pipe) {
+    grantItems(s, PIPE_COST);
+    s.pipes = s.pipes.filter((o) => !(o.x === x && o.y === y));
+    return { kind: "pipe", buildingId: null };
+  }
+  const belt = beltAt(s, x, y);
+  if (belt) {
+    grantItems(s, BELT_COST[belt.tier]);
+    s.belts = s.belts.filter((o) => !(o.x === x && o.y === y));
+    s.items = s.items.filter((i) => !(i.x === x && i.y === y));
+    return { kind: "belt", buildingId: null };
+  }
+  const fk = key(x, y);
+  if (s.floors.includes(fk)) {
+    grantItems(s, FLOOR_COST);
+    s.floors = s.floors.filter((o) => o !== fk);
+    return { kind: "floor", buildingId: null };
+  }
+  return { kind: null, buildingId: null };
+}
+
+/**
+ * v5 migration for pre-cable saves: the existing factory must keep running.
+ * Poles are auto-placed (free) covering every consumer machine, then all
+ * generators/accumulators/poles are wired into one network with free
+ * cables, inserting intermediate poles when a span is too long.
+ */
+export function migratePower(s: GameState): { polesAdded: number; cablesAdded: number; uncovered: number } {
+  let polesAdded = 0;
+  let cablesAdded = 0;
+  const consumers = s.buildings.filter((b) => consumerDemand(b) > 0);
+  const coveredByPole = (b: Building, pole: Building) => {
+    const c = buildingCenter(b);
+    const pc = buildingCenter(pole);
+    return Math.hypot(pc.x - c.x, pc.y - c.y) <= poleRadius(pole.kind);
+  };
+  const isCovered = (b: Building) =>
+    s.buildings.some(
+      (o) => (o.kind === "powerPole" || o.kind === "bigPowerPole") && coveredByPole(b, o),
+    );
+  let guard = 0;
+  while (guard++ < 2000) {
+    const uncovered = consumers.filter((b) => !isCovered(b));
+    if (!uncovered.length) break;
+    const target = uncovered[0]!;
+    const tc = buildingCenter(target);
+    let placed = false;
+    for (const kind of ["powerPole", "bigPowerPole"] as const) {
+      const radius = poleRadius(kind);
+      const reach = Math.ceil(radius);
+      let best: { x: number; y: number; gain: number; dist: number } | null = null;
+      for (let cy = Math.floor(tc.y) - reach; cy <= Math.floor(tc.y) + reach; cy++) {
+        for (let cx = Math.floor(tc.x) - reach; cx <= Math.floor(tc.x) + reach; cx++) {
+          if (!canPlaceBuilding(s, kind, cx, cy)) continue;
+          const probe = { ...target, kind, x: cx, y: cy } as Building;
+          if (!coveredByPole(target, probe)) continue;
+          const gain = uncovered.filter((b) => coveredByPole(b, probe)).length;
+          const dist = Math.hypot(cx + 0.5 - tc.x, cy + 0.5 - tc.y);
+          if (!best || gain > best.gain || (gain === best.gain && dist < best.dist)) {
+            best = { x: cx, y: cy, gain, dist };
+          }
+        }
+      }
+      if (best) {
+        s.buildings.push(makeBuilding(s.nextId++, kind, best.x, best.y, 0));
+        polesAdded += 1;
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) break; // completely boxed in: leave it, player can fix
+  }
+  // wire every node into one network (closest pairs first, free cables)
+  const nodesOf = () => s.buildings.filter((b) => isPowerNode(b.kind));
+  guard = 0;
+  while (guard++ < 3000) {
+    const nodes = nodesOf();
+    if (nodes.length < 2) break;
+    const nets = computePowerNetworks(s);
+    if (nets.networks.length <= 1) break;
+    const netIdOf = new Map<number, number>();
+    nets.networks.forEach((net) => net.nodeIds.forEach((id) => netIdOf.set(id, net.id)));
+    let bestPair: { a: Building; b: Building; dist: number } | null = null;
+    for (const a of nodes) {
+      for (const b of nodes) {
+        if (a.id >= b.id) continue;
+        if (netIdOf.get(a.id) === netIdOf.get(b.id)) continue;
+        const dist = cableDistance(a, b);
+        if (!bestPair || dist < bestPair.dist) bestPair = { a, b, dist };
+      }
+    }
+    if (!bestPair) break;
+    const span = Math.min(nodeSpan(bestPair.a.kind), nodeSpan(bestPair.b.kind));
+    if (bestPair.dist <= span) {
+      s.cables.push({ id: s.nextId++, a: bestPair.a.id, b: bestPair.b.id });
+      cablesAdded += 1;
+      continue;
+    }
+    // too far: drop an intermediate pole near the midpoint and retry
+    const ca = buildingCenter(bestPair.a);
+    const cb = buildingCenter(bestPair.b);
+    const mx = Math.floor((ca.x + cb.x) / 2);
+    const my = Math.floor((ca.y + cb.y) / 2);
+    let placed = false;
+    for (let r = 0; r <= 8 && !placed; r++) {
+      for (let dy = -r; dy <= r && !placed; dy++) {
+        for (let dx = -r; dx <= r && !placed; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const kind = bestPair.dist > 16 ? "bigPowerPole" : "powerPole";
+          if (canPlaceBuilding(s, kind, mx + dx, my + dy)) {
+            s.buildings.push(makeBuilding(s.nextId++, kind, mx + dx, my + dy, 0));
+            polesAdded += 1;
+            placed = true;
+          }
+        }
+      }
+    }
+    if (!placed) break;
+  }
+  const uncovered = consumers.filter((b) => !isCovered(b)).length;
+  return { polesAdded, cablesAdded, uncovered };
+}
+
+// ---------- factory report (bottlenecks, calm suggestions) ----------
+
+export interface ReportIssue {
+  id: string;
+  label: string;
+  count: number;
+  suggestion: string;
+  x: number;
+  y: number;
+  buildingId: number | null;
+}
+
+export interface FactoryReport {
+  networks: PowerNetwork[];
+  capacity: number;
+  demand: number;
+  unconnectedMachines: number;
+  issues: ReportIssue[];
+}
+
+export function factoryReport(s: GameState): FactoryReport {
+  const nets = computePowerNetworks(s);
+  const groups = new Map<string, { label: string; suggestion: string; buildings: Building[] }>();
+  const add = (id: string, label: string, suggestion: string, b: Building) => {
+    const g = groups.get(id);
+    if (g) g.buildings.push(b);
+    else groups.set(id, { label, suggestion, buildings: [b] });
+  };
+  for (const b of s.buildings) {
+    const demand = consumerDemand(b);
+    const bp = nets.byBuilding.get(b.id);
+    if (demand > 0 && bp && !bp.connected) {
+      add("unconnected", "Máquina sem ligação", "Coloque um poste perto dela e ligue um cabo do poste até um gerador.", b);
+      continue;
+    }
+    if (b.state === "sem energia") {
+      add("noPower", "Rede sem energia", "O gerador dessa rede está parado ou falta gerador: alimente-o ou ligue outro com cabo.", b);
+    } else if (b.state === "sobrecarga: lenta") {
+      add("overload", "Rede sobrecarregada (lenta)", "Consumo maior que a geração nessa rede: outro gerador ou um acumulador ligado nela resolve.", b);
+    } else if (b.state === "saída cheia" || b.state === "resíduo aguardando saída") {
+      add("outputFull", "Saída cheia", "A saída está entupida: esteira até um baú/silo, ou libere o destino da linha.", b);
+    } else if (b.state === "sem entrada" || b.state === "esperando ingredientes" || b.state === "sem receita") {
+      add("noInput", "Falta ingrediente", "Nada chegando por esteira: confira a linha de entrada e a receita escolhida.", b);
+    } else if (
+      b.state === "sem carvão" || b.state === "sem combustível" || b.state === "sem cristal de energia" ||
+      b.state === "sem antimatéria" || b.state === "sem célula de urânio" || b.state === "sem água" ||
+      b.state === "sem petróleo" || b.state === "sem água de resfriamento"
+    ) {
+      add("hungry", "Gerador faminto", "Entregue o combustível por esteira ou pelo painel — o robô ajudante também leva.", b);
+    } else if (b.state === "saídas bloqueadas" || b.state === "saída bloqueada") {
+      add("blocked", "Saída bloqueada", "Divisor/misturador sem para onde empurrar: ligue esteiras nas saídas.", b);
+    }
+  }
+  const issues: ReportIssue[] = [...groups.entries()].map(([id, g]) => {
+    const first = g.buildings[0]!;
+    const c = buildingCenter(first);
+    return {
+      id,
+      label: g.label,
+      count: g.buildings.length,
+      suggestion: g.suggestion,
+      x: c.x,
+      y: c.y,
+      buildingId: first.id,
+    };
+  });
+  // saturated belts: items waiting at the very end of a cell
+  const stuck = s.items.filter((i) => i.t >= 0.99);
+  if (stuck.length >= 3) {
+    const first = stuck[0]!;
+    issues.push({
+      id: "beltSaturated",
+      label: "Esteira saturada",
+      count: stuck.length,
+      suggestion: "Itens parados esperando: destino cheio ou linha sem saída. Um divisor ou esteira de nível maior ajuda.",
+      x: first.x + 0.5,
+      y: first.y + 0.5,
+      buildingId: null,
+    });
+  }
+  const order = ["unconnected", "noPower", "hungry", "overload", "outputFull", "blocked", "noInput", "beltSaturated"];
+  issues.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  return {
+    networks: nets.networks,
+    capacity: nets.capacity,
+    demand: nets.demand,
+    unconnectedMachines: nets.unconnectedMachines,
+    issues,
+  };
+}
+
+// ---------- missions ----------
+
+export interface Mission {
+  title: string;
+  hint: string;
+  reward: Cost;
+  check: (s: GameState) => boolean;
+}
+
+export const MISSIONS: Mission[] = [
+  {
+    title: "Coloque uma mineradora no ferro",
+    hint: "Toque na Mineradora na barra e depois num bloco de pedra com manchas bege (ferro, à esquerda). A seta amarela é a saída. Construir gasta placas do seu estoque — demolir devolve tudo.",
+    reward: { ironPlate: 10, coal: 10 },
+    check: (s) => s.buildings.some((b) => b.kind === "miner" && b.resource === "ironOre"),
+  },
+  {
+    title: "Ligue o gerador com poste e cabo",
+    hint: "Aba Energia: coloque um Gerador e um Poste perto da mineradora, arraste um Cabo do gerador até o poste e insira carvão no gerador. Máquina dentro do raio do poste ligado funciona; fora dele, mostra “sem ligação”.",
+    reward: { ironPlate: 10, copperWire: 15 },
+    check: (s) => computePowerNetworks(s).networks.some((net) => net.capacity > 0 && net.machineIds.length > 0),
+  },
+  {
+    title: "Produza 1 lingote de ferro",
+    hint: "Coloque uma Fornalha e arraste uma esteira da saída da mineradora até ela. Arraste com curvas se precisar!",
+    reward: { ironPlate: 12 },
+    check: (s) => (s.produced.ironIngot ?? 0) >= 1,
+  },
+  {
+    title: "Fabrique 1 placa de ferro",
+    hint: "Coloque uma Construtora e ligue a saída da fornalha nela com esteira. Lingote entra, placa sai — placa é o que paga suas construções.",
+    reward: { copperWire: 12 },
+    check: (s) => (s.produced.ironPlate ?? 0) >= 1,
+  },
+  {
+    title: "Armazene 10 itens num baú",
+    hint: "Coloque um Baú no fim da linha e ligue a construtora nele. Tudo que chegar fica guardado e também paga construções.",
+    reward: { ironPlate: 15, coal: 10 },
+    check: (s) => s.storedTotal >= 10,
+  },
+  {
+    title: "Expanda: 50 itens armazenados",
+    hint: "Hora de crescer: mine cobre e carvão, faça fios, alimente o gerador por esteira. Um Divisor reparte uma linha em até três!",
+    reward: { ironPlate: 20, copperWire: 15 },
+    check: (s) => s.storedTotal >= 50,
+  },
+  {
+    title: "Fabrique 4 parafusos",
+    hint: "Toque numa Construtora e escolha a receita Parafuso: 1 lingote de ferro vira 4 parafusos. Mande lingotes por esteira pra ela.",
+    reward: { screw: 12, ironPlate: 10 },
+    check: (s) => (s.produced.screw ?? 0) >= 4,
+  },
+  {
+    title: "Fabrique 1 placa reforçada",
+    hint: "Receita nova na Construtora: 2 placas + 4 parafusos. Use um Misturador para juntar as duas linhas numa entrada só.",
+    reward: { reinforcedPlate: 2, copperWire: 15 },
+    check: (s) => (s.produced.reinforcedPlate ?? 0) >= 1,
+  },
+  {
+    title: "Fabrique 1 cabo",
+    hint: "Na Construtora, receita Cabo: 2 fios de cobre viram 1 cabo. Fio vem de lingote de cobre na receita automática.",
+    reward: { cable: 4, ironPlate: 15 },
+    check: (s) => (s.produced.cable ?? 0) >= 1,
+  },
+  {
+    title: "Fabrique 1 estrutura modular",
+    hint: "O topo da cadeia: 1 placa reforçada + 2 cabos na Construtora. Depois explore o mapa — deserto, neve e planalto têm nós puros e ricos, bem mais rápidos.",
+    reward: { ironPlate: 30, copperWire: 30, coal: 30 },
+    check: (s) => (s.produced.modularFrame ?? 0) >= 1,
+  },
+  {
+    title: "Pesquise qualquer tecnologia",
+    hint: "Abra Pesquisas na aba Extra: decoração, esteira N3, máquinas N2, petróleo, drone... Gaste itens produzidos e abra sistemas novos. O mundo tem 160×160 — afaste o zoom até ver a fábrica inteira e siga a grade de evolução 1→7 na aba Extra (Progresso).",
+    reward: { ironPlate: 20, copperWire: 20 },
+    check: (s) => s.research.length >= 1,
+  },
+  {
+    title: "Complete 1 pedido de entrega",
+    hint: "Coloque um Terminal de entregas (aba Máquinas) e entregue o pedido atual por esteira ou pelo painel Entregas. Sem prazo, só recompensa.",
+    reward: { ironPlate: 25, coal: 20 },
+    check: (s) => s.deliveriesDone >= 1,
+  },
+  {
+    title: "Energia nível 1: gerador a água",
+    hint: "Pesquise Energia a água, coloque a Bomba no poço azul ao sul da base, arraste canos até o Gerador a água (15 MW) e ligue um cabo dele até um poste. A escada: água → carvão → óleo → combustível refinado.",
+    reward: { ironPlate: 15, copperWire: 15 },
+    check: (s) => s.buildings.some((b) => b.kind === "hydroGenerator" && b.burnLeft > 0),
+  },
+  {
+    title: "Refine 1 plástico",
+    hint: "Pesquise Petróleo, ache um poço (mancha preta a leste/sul), extrator + canos até a refinaria. Plástico e borracha abrem a Eletrônica (circuito).",
+    reward: { plastic: 6, copperWire: 20 },
+    check: (s) => (s.produced.plastic ?? 0) >= 1,
+  },
+  {
+    title: "Drone entregando carga",
+    hint: "Pesquise o Drone e coloque duas Estações: itens que entram numa voam até a outra. Ótimo para nós longe da base.",
+    reward: { ironPlate: 40, copperWire: 30 },
+    check: (s) => s.droneDeliveries >= 1,
+  },
+  {
+    title: "Suba de nível: objetivo de entrega",
+    hint: "Na aba Extra → Progresso fica a grade 1→7: cada nível tem energia, recursos e um objetivo de entrega no Terminal que destrava o próximo. Entregue o objetivo do seu nível atual.",
+    reward: { ironPlate: 20, copperWire: 20 },
+    check: (s) => s.level >= 2,
+  },
+  {
+    title: "Reator nuclear gerando (N5)",
+    hint: "Nível 5: titânio e urânio ficam longe (sul/leste). Montadora faz liga e células; o reator gera 250 MW com água de resfriamento por cano e deixa resíduo para o depósito.",
+    reward: { titaniumAlloy: 4, advancedCircuit: 4 },
+    check: (s) => s.buildings.some((b) => b.kind === "nuclearReactor" && b.burnLeft > 0),
+  },
+  {
+    title: "Fusão acesa (N6)",
+    hint: "Cristais de energia (nós ciano longe) alimentam o reator de fusão: 600 MW. Bateria e computador quântico saem da montadora; o acumulador segura os picos.",
+    reward: { energyCrystal: 4, titaniumAlloy: 4 },
+    check: (s) => s.buildings.some((b) => b.kind === "fusionReactor" && b.burnLeft > 0),
+  },
+  {
+    title: "Núcleo da Fábrica (N7)",
+    hint: "Matéria exótica nos cantos do mundo → antimatéria na montadora avançada → Núcleo da Fábrica. Entregue no Terminal: depois dele, modo livre com pedidos infinitos.",
+    reward: { ironPlate: 100, copperWire: 100 },
+    check: (s) => s.coresDelivered >= 1,
+  },
+];
+
+// ---------- save (de)serialization with migration ----------
+
+export function serialize(s: GameState): string {
+  s.inventoryCoal = s.inventory.coal ?? 0;
+  return JSON.stringify(s);
+}
+
+export function deserialize(raw: string | null): GameState | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<GameState>;
+    if (parsed.version !== 1 || !Array.isArray(parsed.buildings) || !Array.isArray(parsed.belts)) {
+      return null;
+    }
+    const base = freshState();
+    const state: GameState = {
+      ...base,
+      ...parsed,
+      items: Array.isArray(parsed.items) ? parsed.items : [],
+      produced: parsed.produced ?? {},
+      camera: parsed.camera ?? base.camera,
+      blueprints: Array.isArray(parsed.blueprints) ? parsed.blueprints : [],
+      pipes: Array.isArray(parsed.pipes) ? parsed.pipes : [],
+      floors: Array.isArray(parsed.floors) ? parsed.floors : [],
+      drones: Array.isArray(parsed.drones) ? parsed.drones : [],
+      research: Array.isArray(parsed.research) ? parsed.research : [],
+      achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
+      delivery: parsed.delivery ?? makeDelivery(0),
+      deliveriesDone: parsed.deliveriesDone ?? 0,
+      droneDeliveries: parsed.droneDeliveries ?? 0,
+      maxExplore: parsed.maxExplore ?? 0,
+      showDpad: parsed.showDpad === true,
+      dpadChosen: parsed.dpadChosen === true,
+      farAccum: 0,
+      level: typeof parsed.level === "number" ? Math.min(7, Math.max(1, parsed.level)) : 1,
+      coresDelivered: typeof parsed.coresDelivered === "number" ? parsed.coresDelivered : 0,
+      statsHistory: Array.isArray(parsed.statsHistory) ? parsed.statsHistory.slice(-144) : [],
+      inventory: parsed.inventory ?? { coal: parsed.inventoryCoal ?? 30 },
+      cables: Array.isArray(parsed.cables) ? parsed.cables : [],
+      robots: Array.isArray(parsed.robots) && parsed.robots.length ? parsed.robots : [makeRobot(900001, 0)],
+      robotEnabled: parsed.robotEnabled !== false,
+      robotDeliveries: typeof parsed.robotDeliveries === "number" ? parsed.robotDeliveries : 0,
+      creative: parsed.creative === true,
+      creativePower: parsed.creativePower === true,
+      powerNotice: parsed.powerNotice === true,
+    } as GameState;
+    // normalize fields added after v1
+    for (const b of state.buildings) {
+      b.recipe = b.recipe ?? null;
+      b.splitIndex = b.splitIndex ?? 0;
+      b.level = b.level === 2 ? 2 : 1;
+      b.oil = typeof b.oil === "number" ? b.oil : 0;
+      b.fluid = b.fluid ?? (b.kind === "waterPump" || b.kind === "hydroGenerator" || b.kind === "nuclearReactor" ? "water"
+        : b.kind === "extractor" || b.kind === "refinery" || b.kind === "oilGenerator" ? "oil" : null);
+      b.charge = typeof b.charge === "number" ? b.charge : 0;
+      b.input = b.input ?? {};
+      b.output = b.output ?? {};
+      b.storage = b.storage ?? {};
+      // legacy crafting stored the input item; map it to the recipe output
+      if (b.crafting === "ironOre") b.crafting = "ironIngot";
+      else if (b.crafting === "copperOre") b.crafting = "copperIngot";
+      else if (b.crafting === "ironIngot" && b.kind === "constructor") b.crafting = "ironPlate";
+      else if (b.crafting === "copperIngot" && b.kind === "constructor") b.crafting = "copperWire";
+    }
+    for (const belt of state.belts) belt.tier = belt.tier === 4 ? 4 : belt.tier === 3 ? 3 : belt.tier === 2 ? 2 : 1;
+    for (const pp of state.pipes) pp.fluid = pp.fluid ?? (pp.oil > 0 ? "oil" : null);
+    state.dayTime = typeof state.dayTime === "number" ? state.dayTime : 0.38;
+    state.volume = typeof state.volume === "number" ? state.volume : 0.7;
+    state.soundOn = state.soundOn !== false;
+    state.fixDay = state.fixDay === true;
+    // v1 worlds were built for free: grant the starter kit once so the new
+    // build costs never lock an existing player out of expanding.
+    if (!parsed.starterGranted) {
+      grantItems(state, STARTER_KIT);
+      state.starterGranted = true;
+    }
+    // v4 grade 1..7: infer the level an existing world already earned so
+    // nothing they unlocked or built is ever taken away.
+    const grantResearch = (id: string) => { if (!state.research.includes(id)) state.research.push(id); };
+    const hasKind = (k: BuildingKind) => state.buildings.some((b) => b.kind === k);
+    const made = (i: ItemId) => (state.produced[i] ?? 0) > 0;
+    if (hasKind("hydroGenerator") || hasKind("waterPump")) grantResearch("water");
+    if (hasKind("lamp") || hasKind("fence") || hasKind("sign") || state.floors.length) grantResearch("decor");
+    if (hasKind("dronePad") || state.droneDeliveries > 0) grantResearch("drone");
+    if (hasKind("extractor") || hasKind("refinery") || hasKind("oilGenerator") || made("plastic") || made("fuel")) grantResearch("oil");
+    if (made("circuit") || made("crystal")) { grantResearch("oil"); grantResearch("electronics"); }
+    if (made("crystal") || made("goldIngot")) grantResearch("minerals");
+    if (state.belts.some((b) => b.tier >= 3)) grantResearch("belt3");
+    if (state.belts.some((b) => b.tier >= 4)) grantResearch("belt4");
+    if (state.buildings.some((b) => b.level === 2)) grantResearch("machines2");
+    if (hasKind("fuelGenerator") || made("fuel")) { grantResearch("electronics"); grantResearch("advancedElectronics"); }
+    if (hasKind("assembler") || made("titaniumAlloy") || made("titaniumIngot")) grantResearch("titanium");
+    if (hasKind("nuclearReactor") || hasKind("wasteStorage") || made("uraniumCell")) { grantResearch("titanium"); grantResearch("nuclear"); }
+    if (hasKind("fusionReactor") || hasKind("accumulator") || made("battery") || made("quantumComputer")) grantResearch("fusion");
+    if (hasKind("advancedAssembler") || hasKind("voidGenerator") || made("antimatterCell") || made("factoryCore")) grantResearch("exotic");
+    let inferred = 1;
+    if (
+      (state.produced.ironPlate ?? 0) >= 20 || state.missionIndex >= 5 || hasKind("splitter") || hasKind("merger") ||
+      state.belts.some((b) => b.tier >= 2) || made("reinforcedPlate") || made("cable") || made("modularFrame") ||
+      state.research.some((r) => r !== "water" && r !== "decor")
+    ) inferred = 2;
+    if (
+      (state.produced.modularFrame ?? 0) >= 2 || hasResearch(state, "oil") || hasResearch(state, "electronics") ||
+      made("plastic") || made("circuit") || hasKind("extractor") || hasKind("refinery")
+    ) inferred = Math.max(inferred, 3);
+    if (
+      (state.produced.circuit ?? 0) >= 6 || hasResearch(state, "minerals") || hasResearch(state, "belt3") ||
+      hasResearch(state, "machines2") || hasResearch(state, "advancedElectronics") ||
+      made("crystal") || made("goldIngot") || made("fuel") || hasKind("fuelGenerator")
+    ) inferred = Math.max(inferred, 4);
+    if (
+      (state.produced.advancedCircuit ?? 0) >= 4 || hasResearch(state, "titanium") || hasResearch(state, "nuclear") ||
+      made("titaniumAlloy") || hasKind("assembler") || hasKind("nuclearReactor")
+    ) inferred = Math.max(inferred, 5);
+    if (
+      (state.produced.titaniumAlloy ?? 0) >= 6 || hasResearch(state, "fusion") || hasResearch(state, "belt4") ||
+      made("battery") || made("quantumComputer") || hasKind("fusionReactor") || hasKind("accumulator")
+    ) inferred = Math.max(inferred, 6);
+    if (
+      (state.produced.quantumComputer ?? 0) >= 2 || hasResearch(state, "exotic") ||
+      made("antimatterCell") || made("factoryCore") || hasKind("voidGenerator") || hasKind("advancedAssembler")
+    ) inferred = 7;
+    state.level = Math.max(state.level, inferred);
+    // a pending order must be reachable at the player's level
+    const orderDef = DELIVERY_TABLE.find((d) => d.item === state.delivery.item);
+    if (!orderDef || orderDef.minLevel > state.level) {
+      state.delivery = makeDelivery(state.delivery.index, state.level);
+    }
+    // v5 cables: a pre-cable save gets free poles + cables wiring the
+    // existing factory into one network, so nothing stops working.
+    if (!Array.isArray(parsed.cables) && state.buildings.length) {
+      const migrated = migratePower(state);
+      if (migrated.polesAdded > 0 || migrated.cablesAdded > 0) state.powerNotice = true;
+    }
+    // drop cables pointing at buildings that no longer exist
+    const buildingIds = new Set(state.buildings.map((b) => b.id));
+    state.cables = state.cables.filter((c) => buildingIds.has(c.a) && buildingIds.has(c.b) && c.a !== c.b);
+    for (const robot of state.robots) {
+      robot.path = Array.isArray(robot.path) ? robot.path : [];
+      robot.carryCount = typeof robot.carryCount === "number" ? robot.carryCount : 0;
+      robot.scan = typeof robot.scan === "number" ? robot.scan : 0;
+      if (robot.sourceId !== null && !buildingIds.has(robot.sourceId)) robot.sourceId = null;
+      if (robot.targetId !== null && !buildingIds.has(robot.targetId)) robot.targetId = null;
+    }
+    state.inventoryCoal = state.inventory.coal ?? 0;
+    state.camera.x = Math.min(GRID_W, Math.max(0, state.camera.x));
+    state.camera.y = Math.min(GRID_H, Math.max(0, state.camera.y));
+    return state;
+  } catch {
+    return null;
+  }
+}

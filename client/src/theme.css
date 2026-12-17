@@ -1,0 +1,106 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+  --font-sans: Verdana, Geneva, system-ui, sans-serif;
+  --font-mono: ui-monospace, "Courier New", monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #1c1f24;
+  --surface: #2b2f36;
+  --text: #ffffff;
+  --dim: #a8adb5;
+  --border: rgba(0, 0, 0, 0.6);
+  --accent: #c9a227;
+  --on-accent: #000000;
+  --radius: 12px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  font-family: Verdana, Geneva, system-ui, sans-serif;
+  overscroll-behavior: none;
+}
+
+/* Phone tap targets: at least 32px tall. */
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+}
+
+.hud-btn {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex-shrink: 0;
+  border-radius: 0.5rem;
+  border: 2px solid rgba(0, 0, 0, 0.6);
+  background: #2b2f36;
+  color: #fff;
+  font-size: 0.85rem;
+}
+.hud-btn:active {
+  background: #3a3f47;
+}
+
+.zoom-btn {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.5rem;
+  border: 2px solid rgba(0, 0, 0, 0.65);
+  background: rgba(43, 47, 54, 0.92);
+  color: #fff;
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.zoom-btn:active {
+  background: #3a3f47;
+}
+
+.action-btn {
+  border-radius: 0.5rem;
+  border: 2px solid rgba(0, 0, 0, 0.65);
+  background: #3a3f47;
+  color: #fff;
+  padding: 0.45rem 0.8rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.action-btn:active {
+  background: #484e57;
+}

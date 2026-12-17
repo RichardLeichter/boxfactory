@@ -1,0 +1,1794 @@
+// Procedural voxel-style canvas rendering: pixel-speckled blocks, machines
+// with animated tops, belts with moving chevrons and items riding them.
+// Only visible cells are drawn, so the bigger biome map stays light.
+
+import {
+  BIG_TANK_CAPACITY,
+  DIR_VEC,
+  GRID_H,
+  GRID_W,
+  ITEM_COLOR,
+  SILO_CAPACITY,
+  buildingCenter,
+  buildingSize,
+  computePowerNetworks,
+  darknessAt,
+  hash,
+  isPowerNode,
+  key,
+  poleRadius,
+  terrainAt,
+  type Belt,
+  type Building,
+  type BuildingKind,
+  type Dir,
+  type GameState,
+  type ItemId,
+} from "./game";
+
+export interface Ghost {
+  x: number;
+  y: number;
+  valid: boolean;
+  kind: BuildingKind | "belt" | "belt2" | "belt3" | "belt4" | "pipe" | "floor" | "demolish" | "cable";
+  dir: Dir;
+}
+
+export interface BlueprintPreview {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  valid: boolean;
+  buildings: Array<{ dx: number; dy: number; kind: BuildingKind; dir: Dir }>;
+  belts: Array<{ dx: number; dy: number; dir: Dir; tier: 1 | 2 | 3 | 4 }>;
+  pipes?: Array<{ dx: number; dy: number }>;
+  floors?: Array<{ dx: number; dy: number }>;
+  cables?: Array<{ ax: number; ay: number; bx: number; by: number }>;
+}
+
+export interface DrawOpts {
+  time: number;
+  ghost: Ghost | null;
+  beltPreview: Belt[] | null;
+  pipePreview: Array<{ x: number; y: number }> | null;
+  selectedId: number | null;
+  showGrid: boolean;
+  selection: { x0: number; y0: number; x1: number; y1: number } | null;
+  blueprintPreview: BlueprintPreview | null;
+  /** Brief discreet highlight on just-placed cells (no text plate). */
+  flashes: Array<{ x: number; y: number; at: number }>;
+  /** D-pad / keyboard build cursor cell, when active. */
+  cursor: { x: number; y: number } | null;
+  /** Cable being dragged/traced: world coords of both ends + validity. */
+  cablePreview: { fromX: number; fromY: number; toX: number; toY: number; valid: boolean; span: number } | null;
+  /** Cable tool active: ring every cable node so targets read clearly. */
+  highlightNodes: boolean;
+}
+
+/** Below this cell size the world draws simplified (LOD) so zooming far
+ *  out to see the whole factory never stutters: cached terrain image,
+ *  belts/pipes as strips, machines as coloured blocks with a state dot,
+ *  no items, no speckles, no night lights. */
+export const LOD_CELL = 10;
+
+export function worldToScreen(s: GameState, w: number, h: number, wx: number, wy: number) {
+  const c = s.camera.cell;
+  return { x: (wx - s.camera.x) * c + w / 2, y: (wy - s.camera.y) * c + h / 2 };
+}
+export function screenToWorld(s: GameState, w: number, h: number, sx: number, sy: number) {
+  const c = s.camera.cell;
+  return { x: (sx - w / 2) / c + s.camera.x, y: (sy - h / 2) / c + s.camera.y };
+}
+
+const TERRAIN_BASE: Record<string, string[]> = {
+  grass: ["#57a639", "#4f9c34", "#5fb03f", "#529e37"],
+  dirt: ["#8a5a33", "#7d512c", "#96653b"],
+  stone: ["#7d7d84", "#73737b", "#87878f"],
+  sand: ["#e3c878", "#dcbf6e", "#e9d08a"],
+  snow: ["#eef2f5", "#e6edf2", "#f4f8fa"],
+  rock: ["#8d8578", "#837b6c", "#968e7f"],
+  water: ["#3f7fbf", "#3977b5"],
+  ironOre: ["#9b9484", "#918a7a"],
+  copperOre: ["#9b9484", "#918a7a"],
+  coal: ["#8a867e", "#807c74"],
+  quartz: ["#9b9484", "#918a7a"],
+  goldOre: ["#9b9484", "#918a7a"],
+  oil: ["#3a3a40", "#323238"],
+  waterWell: ["#4a7a5c", "#437052"],
+  titaniumOre: ["#8d99a2", "#828e97"],
+  uraniumOre: ["#6a7a5c", "#5f6e52"],
+  energyCrystal: ["#7a8a94", "#6e7e88"],
+  exoticMatter: ["#4a3a5c", "#413254"],
+  tree: ["#4f9c34", "#57a639"],
+};
+
+function speckle(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  gx: number,
+  gy: number,
+  colors: string[],
+  n = 7,
+) {
+  const px = Math.max(2, size / 8);
+  for (let i = 0; i < n; i++) {
+    const hx = hash(gx * 17 + i * 3, gy * 23 + i * 5);
+    const hy = hash(gx * 29 + i * 7, gy * 13 + i * 11);
+    ctx.fillStyle = colors[Math.floor(hx * colors.length) % colors.length] ?? colors[0] ?? "#000";
+    ctx.fillRect(x + hx * (size - px), y + hy * (size - px), px, px);
+  }
+}
+
+function drawTerrainCell(
+  ctx: CanvasRenderingContext2D,
+  gx: number,
+  gy: number,
+  x: number,
+  y: number,
+  size: number,
+  time: number,
+) {
+  const t = terrainAt(gx, gy);
+  const palette = TERRAIN_BASE[t] ?? TERRAIN_BASE.grass ?? ["#57a639"];
+  const base = palette[Math.floor(hash(gx, gy) * palette.length) % palette.length] ?? "#57a639";
+  ctx.fillStyle = base;
+  ctx.fillRect(x, y, size + 1, size + 1);
+  if (t === "grass") speckle(ctx, x, y, size, gx, gy, ["#6cbf4a", "#478c2e", "#63b544"]);
+  else if (t === "dirt") speckle(ctx, x, y, size, gx, gy, ["#a06a3c", "#6e4525"]);
+  else if (t === "sand") speckle(ctx, x, y, size, gx, gy, ["#efd794", "#d4b45e"], 5);
+  else if (t === "snow") speckle(ctx, x, y, size, gx, gy, ["#ffffff", "#dbe7ef"], 5);
+  else if (t === "water") {
+    const shimmer = 0.25 + 0.2 * Math.sin(time * 1.6 + gx * 1.3 + gy * 2.1);
+    ctx.fillStyle = `rgba(190,225,255,${shimmer})`;
+    ctx.fillRect(x + size * 0.15, y + size * (0.3 + 0.12 * Math.sin(time + gx)), size * 0.45, Math.max(2, size * 0.07));
+  } else speckle(ctx, x, y, size, gx, gy, ["#5f5f66", "#9a9aa2"], 5);
+
+  if (t === "waterWell") {
+    // blue well: stone ring + bright water with ripples
+    ctx.fillStyle = "#7d7d84";
+    ctx.beginPath();
+    ctx.arc(x + size / 2, y + size / 2, size * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#2e7fd6";
+    ctx.beginPath();
+    ctx.arc(x + size / 2, y + size / 2, size * 0.33, 0, Math.PI * 2);
+    ctx.fill();
+    const rip = 0.12 + 0.08 * Math.sin(time * 2 + gx * 2 + gy);
+    ctx.strokeStyle = "rgba(200,235,255,0.85)";
+    ctx.lineWidth = Math.max(1.5, size * 0.04);
+    ctx.beginPath();
+    ctx.arc(x + size / 2, y + size / 2, size * rip, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.7)";
+    ctx.fillRect(x + size * 0.32, y + size * 0.3, size * 0.16, Math.max(2, size * 0.05));
+  }
+  if (t === "oil") {
+    // glossy black pool with a slow rainbow sheen
+    ctx.fillStyle = "#17171c";
+    ctx.beginPath();
+    ctx.ellipse(x + size / 2, y + size / 2, size * 0.4, size * 0.32, 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    const sheen = 0.25 + 0.2 * Math.sin(time * 1.2 + gx + gy);
+    ctx.fillStyle = `rgba(120,90,200,${sheen})`;
+    ctx.beginPath();
+    ctx.ellipse(x + size * 0.4, y + size * 0.42, size * 0.2, size * 0.1, 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.5)";
+    ctx.fillRect(x + size * 0.3, y + size * 0.3, size * 0.14, Math.max(2, size * 0.05));
+  }
+  if (t === "energyCrystal" || t === "exoticMatter") {
+    const main = t === "energyCrystal" ? "#3ad6e8" : "#e85ad0";
+    const soft = t === "energyCrystal" ? "#b8f4fc" : "#f5b8ec";
+    for (let i = 0; i < 4; i++) {
+      const hx = 0.22 + hash(gx * 7 + i, gy * 3) * 0.56;
+      const hy = 0.3 + hash(gx * 3, gy * 7 + i) * 0.45;
+      const hh = size * (0.22 + hash(gx + i, gy) * 0.2);
+      ctx.fillStyle = i % 2 ? soft : main;
+      ctx.beginPath();
+      ctx.moveTo(x + hx * size, y + hy * size - hh);
+      ctx.lineTo(x + hx * size + size * 0.09, y + hy * size);
+      ctx.lineTo(x + hx * size - size * 0.09, y + hy * size);
+      ctx.closePath();
+      ctx.fill();
+    }
+    const glow = 0.18 + 0.12 * Math.sin(time * 2.4 + gx * 2 + gy);
+    ctx.fillStyle = t === "energyCrystal" ? `rgba(58,214,232,${glow})` : `rgba(232,90,208,${glow})`;
+    ctx.beginPath();
+    ctx.arc(x + size / 2, y + size / 2, size * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (t === "ironOre" || t === "copperOre" || t === "coal" || t === "quartz" || t === "goldOre" || t === "titaniumOre" || t === "uraniumOre") {
+    const nugget = t === "ironOre" ? "#e3b18c" : t === "copperOre" ? "#e8863f" : t === "quartz" ? "#f2eefc" : t === "goldOre" ? "#ffd94a" : t === "titaniumOre" ? "#e8f2f8" : t === "uraniumOre" ? "#7ee06a" : "#26262b";
+    const nugget2 = t === "ironOre" ? "#c98f5f" : t === "copperOre" ? "#3fb8a6" : t === "quartz" ? "#b8a8f0" : t === "goldOre" ? "#d9a91f" : t === "titaniumOre" ? "#9fd8e8" : t === "uraniumOre" ? "#3a8e2e" : "#3a3a41";
+    const r = size * 0.19;
+    for (let i = 0; i < 6; i++) {
+      const hx = 0.16 + hash(gx * 7 + i, gy * 3) * 0.64;
+      const hy = 0.18 + hash(gx * 3, gy * 7 + i) * 0.64;
+      ctx.fillStyle = i % 2 ? nugget2 : nugget;
+      ctx.fillRect(x + hx * size - r / 2, y + hy * size - r / 2, r, r * 0.85);
+    }
+  }
+  if (t === "tree") {
+    const cx = x + size / 2;
+    const cy = y + size / 2;
+    ctx.fillStyle = "rgba(0,0,0,0.18)";
+    ctx.beginPath();
+    ctx.ellipse(cx + size * 0.08, cy + size * 0.16, size * 0.36, size * 0.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#6e4525";
+    ctx.fillRect(cx - size * 0.06, cy - size * 0.05, size * 0.12, size * 0.2);
+    const greens = ["#2f7a26", "#388c2d", "#2a6e21", "#419c34"];
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2 + hash(gx, gy) * 2;
+      const rr = i === 8 ? 0 : size * 0.24;
+      ctx.fillStyle = greens[i % greens.length] ?? "#2f7a26";
+      const s2 = size * (i === 8 ? 0.42 : 0.34);
+      ctx.fillRect(cx + Math.cos(a) * rr - s2 / 2, cy + Math.sin(a) * rr * 0.9 - s2 / 2 - size * 0.08, s2, s2);
+    }
+  }
+}
+
+function drawBeltShape(
+  ctx: CanvasRenderingContext2D,
+  beltMap: Map<string, Belt>,
+  belt: Belt,
+  x: number,
+  y: number,
+  size: number,
+  time: number,
+  preview: boolean,
+) {
+  const cx = x + size / 2;
+  const cy = y + size / 2;
+  const [dx, dy] = DIR_VEC[belt.dir] ?? [1, 0];
+  const sides: Array<[number, number]> = [[dx, dy]];
+  for (let d = 0; d < 4; d++) {
+    const [vx, vy] = DIR_VEC[d] ?? [0, 0];
+    const nb = beltMap.get(key(belt.x - vx, belt.y - vy));
+    if (nb && nb.dir === d) sides.push([-vx, -vy]);
+  }
+  const fast = belt.tier >= 2;
+  const turbo = belt.tier === 3;
+  const hyper = belt.tier === 4;
+  ctx.fillStyle = preview ? "rgba(60,64,72,0.75)" : hyper ? "#3d3348" : turbo ? "#33424a" : fast ? "#4a4038" : "#3c4048";
+  for (const [sx, sy] of sides) {
+    const wdt = size * 0.72;
+    if (sx !== 0) ctx.fillRect(sx > 0 ? cx : x, cy - wdt / 2, size / 2 + 1, wdt);
+    else ctx.fillRect(cx - wdt / 2, sy > 0 ? cy : y, wdt, size / 2 + 1);
+  }
+  ctx.fillRect(cx - size * 0.36, cy - size * 0.36, size * 0.72, size * 0.72);
+  // rails — tier 2 gets bright orange rails so it reads at a glance
+  ctx.strokeStyle = preview ? "rgba(255,201,60,0.9)" : hyper ? "#b45ae8" : turbo ? "#2ec4d6" : fast ? "#f08c2e" : "#565b64";
+  ctx.lineWidth = Math.max(1.5, size * (fast ? 0.08 : 0.05));
+  const px = -dy;
+  const py = dx;
+  for (const sign of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(cx - dx * size * 0.5 + px * sign * size * 0.33, cy - dy * size * 0.5 + py * sign * size * 0.33);
+    ctx.lineTo(cx + dx * size * 0.5 + px * sign * size * 0.33, cy + dy * size * 0.5 + py * sign * size * 0.33);
+    ctx.stroke();
+  }
+  // moving chevrons (tier 2 visibly faster)
+  ctx.strokeStyle = preview ? "#ffc93c" : hyper ? "#e3c2fc" : turbo ? "#a8ecf5" : fast ? "#ffd970" : "#9aa1ab";
+  ctx.lineWidth = Math.max(2, size * 0.07);
+  const phase = (time * (hyper ? 6.3 : turbo ? 4.2 : fast ? 2.8 : 1.4)) % 0.5;
+  for (let i = 0; i < 2; i++) {
+    const t = -0.5 + phase + i * 0.5;
+    const bx = cx + dx * t * size;
+    const by = cy + dy * t * size;
+    ctx.beginPath();
+    ctx.moveTo(bx - dx * size * 0.12 + px * size * 0.2, by - dy * size * 0.12 + py * size * 0.2);
+    ctx.lineTo(bx + dx * size * 0.1, by + dy * size * 0.1);
+    ctx.lineTo(bx - dx * size * 0.12 - px * size * 0.2, by - dy * size * 0.12 - py * size * 0.2);
+    ctx.stroke();
+  }
+}
+
+export function drawItemShape(
+  ctx: CanvasRenderingContext2D,
+  item: ItemId,
+  cx: number,
+  cy: number,
+  size: number,
+) {
+  const u = size;
+  ctx.fillStyle = "rgba(0,0,0,0.25)";
+  ctx.fillRect(cx - u * 0.3, cy + u * 0.18, u * 0.62, u * 0.16);
+  ctx.fillStyle = ITEM_COLOR[item];
+  ctx.strokeStyle = "rgba(0,0,0,0.45)";
+  ctx.lineWidth = Math.max(1, u * 0.05);
+  if (item === "factoryCore") {
+    const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, u * 0.42);
+    grad.addColorStop(0, "#fff6c8");
+    grad.addColorStop(0.55, "#ffd94a");
+    grad.addColorStop(1, "#c9a227");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 0.36, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "#8a6d1f";
+    ctx.lineWidth = Math.max(2, u * 0.07);
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 0.44, 0.4, 2.4);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 0.44, 3.5, 5.5);
+    ctx.stroke();
+  } else if (item === "exoticMatter" || item === "antimatterCell" || item === "uraniumCell") {
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 0.32, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    ctx.beginPath();
+    ctx.arc(cx - u * 0.11, cy - u * 0.12, u * 0.1, 0, Math.PI * 2);
+    ctx.fill();
+    if (item !== "exoticMatter") {
+      ctx.strokeStyle = item === "uraniumCell" ? "#1f6e2e" : "#e85ad0";
+      ctx.lineWidth = Math.max(2, u * 0.08);
+      ctx.beginPath();
+      ctx.arc(cx, cy, u * 0.4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else if (item === "battery") {
+    ctx.fillRect(cx - u * 0.2, cy - u * 0.32, u * 0.4, u * 0.64);
+    ctx.strokeRect(cx - u * 0.2, cy - u * 0.32, u * 0.4, u * 0.64);
+    ctx.fillStyle = "#8a6d1f";
+    ctx.fillRect(cx - u * 0.09, cy - u * 0.42, u * 0.18, u * 0.1);
+    ctx.fillStyle = "#3fae6a";
+    ctx.fillRect(cx - u * 0.14, cy - u * 0.05, u * 0.28, u * 0.3);
+  } else if (item === "quantumComputer" || item === "advancedCircuit") {
+    ctx.fillRect(cx - u * 0.38, cy - u * 0.3, u * 0.76, u * 0.6);
+    ctx.strokeRect(cx - u * 0.38, cy - u * 0.3, u * 0.76, u * 0.6);
+    ctx.fillStyle = item === "quantumComputer" ? "#3ad6e8" : "#ffd94a";
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.8)";
+    ctx.lineWidth = Math.max(1.5, u * 0.05);
+    for (const ox of [-0.26, 0.26]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + ox * u, cy - u * 0.2);
+      ctx.lineTo(cx + ox * u, cy + u * 0.2);
+      ctx.stroke();
+    }
+  } else if (item === "nuclearWaste") {
+    ctx.fillRect(cx - u * 0.26, cy - u * 0.34, u * 0.52, u * 0.68);
+    ctx.strokeRect(cx - u * 0.26, cy - u * 0.34, u * 0.52, u * 0.68);
+    ctx.fillStyle = "#2e3238";
+    ctx.fillRect(cx - u * 0.26, cy - u * 0.1, u * 0.52, u * 0.18);
+    ctx.fillStyle = "#ffd94a";
+    ctx.font = `bold ${Math.max(9, u * 0.34)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("☢", cx, cy);
+  } else if (item === "ironOre" || item === "copperOre" || item === "coal" || item === "quartz" || item === "goldOre" || item === "titaniumOre" || item === "uraniumOre") {
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.34, cy + u * 0.22);
+    ctx.lineTo(cx - u * 0.16, cy - u * 0.26);
+    ctx.lineTo(cx + u * 0.14, cy - u * 0.34);
+    ctx.lineTo(cx + u * 0.36, cy + u * 0.05);
+    ctx.lineTo(cx + u * 0.2, cy + u * 0.26);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = item === "coal" ? "#55555e" : item === "ironOre" ? "#f2d3ae" : item === "quartz" ? "#ffffff" : item === "goldOre" ? "#fff0a0" : item === "titaniumOre" ? "#ffffff" : item === "uraniumOre" ? "#c8ffc0" : "#3fb8a6";
+    ctx.fillRect(cx - u * 0.12, cy - u * 0.14, u * 0.16, u * 0.13);
+    ctx.fillRect(cx + u * 0.1, cy + u * 0.02, u * 0.13, u * 0.11);
+  } else if (item === "crystal" || item === "energyCrystal") {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 0.4);
+    ctx.lineTo(cx + u * 0.22, cy - u * 0.05);
+    ctx.lineTo(cx + u * 0.12, cy + u * 0.36);
+    ctx.lineTo(cx - u * 0.12, cy + u * 0.36);
+    ctx.lineTo(cx - u * 0.22, cy - u * 0.05);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,0.8)";
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 0.4);
+    ctx.lineTo(cx, cy + u * 0.36);
+    ctx.stroke();
+  } else if (item === "plastic" || item === "rubber") {
+    ctx.fillRect(cx - u * 0.34, cy - u * 0.3, u * 0.68, u * 0.6);
+    ctx.strokeRect(cx - u * 0.34, cy - u * 0.3, u * 0.68, u * 0.6);
+    ctx.fillStyle = item === "rubber" ? "#55555e" : "#c9ccd4";
+    ctx.fillRect(cx - u * 0.34, cy - u * 0.3, u * 0.68, u * 0.14);
+  } else if (item === "circuit") {
+    ctx.fillRect(cx - u * 0.38, cy - u * 0.3, u * 0.76, u * 0.6);
+    ctx.strokeRect(cx - u * 0.38, cy - u * 0.3, u * 0.76, u * 0.6);
+    ctx.strokeStyle = "#ffd94a";
+    ctx.lineWidth = Math.max(1.5, u * 0.05);
+    for (const oy of [-0.16, 0, 0.16]) {
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 0.3, cy + oy * u);
+      ctx.lineTo(cx + u * 0.05, cy + oy * u);
+      ctx.lineTo(cx + u * 0.18, cy + (oy + 0.12) * u);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#22262c";
+    ctx.fillRect(cx - u * 0.12, cy - u * 0.12, u * 0.24, u * 0.24);
+  } else if (item === "fuel") {
+    ctx.fillRect(cx - u * 0.26, cy - u * 0.34, u * 0.52, u * 0.68);
+    ctx.strokeRect(cx - u * 0.26, cy - u * 0.34, u * 0.52, u * 0.68);
+    ctx.fillStyle = "#8a2328";
+    ctx.fillRect(cx - u * 0.26, cy - u * 0.34, u * 0.52, u * 0.16);
+    ctx.strokeStyle = "#ffd970";
+    ctx.lineWidth = Math.max(2, u * 0.07);
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.16, cy - u * 0.05);
+    ctx.lineTo(cx + u * 0.16, cy + u * 0.24);
+    ctx.moveTo(cx + u * 0.16, cy - u * 0.05);
+    ctx.lineTo(cx - u * 0.16, cy + u * 0.24);
+    ctx.stroke();
+  } else if (item === "ironIngot" || item === "copperIngot" || item === "goldIngot" || item === "titaniumIngot") {
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.38, cy + u * 0.2);
+    ctx.lineTo(cx - u * 0.24, cy - u * 0.2);
+    ctx.lineTo(cx + u * 0.24, cy - u * 0.2);
+    ctx.lineTo(cx + u * 0.38, cy + u * 0.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.35)";
+    ctx.fillRect(cx - u * 0.24, cy - u * 0.2, u * 0.48, u * 0.1);
+  } else if (item === "ironPlate" || item === "reinforcedPlate" || item === "titaniumAlloy") {
+    ctx.fillRect(cx - u * 0.38, cy - u * 0.28, u * 0.76, u * 0.56);
+    ctx.strokeRect(cx - u * 0.38, cy - u * 0.28, u * 0.76, u * 0.56);
+    if (item === "reinforcedPlate") {
+      ctx.strokeStyle = "#5d7186";
+      ctx.lineWidth = Math.max(2, u * 0.09);
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 0.38, cy - u * 0.28);
+      ctx.lineTo(cx + u * 0.38, cy + u * 0.28);
+      ctx.moveTo(cx + u * 0.38, cy - u * 0.28);
+      ctx.lineTo(cx - u * 0.38, cy + u * 0.28);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#5d6a76";
+    for (const [ox, oy] of [[-0.26, -0.16], [0.26, -0.16], [-0.26, 0.16], [0.26, 0.16]] as const) {
+      ctx.beginPath();
+      ctx.arc(cx + ox * u, cy + oy * u, u * 0.055, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (item === "screw") {
+    // little bolt: hex head + threaded shaft
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const hx = cx - u * 0.14 + Math.cos(a) * u * 0.17;
+      const hy = cy - u * 0.12 + Math.sin(a) * u * 0.17;
+      if (i === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillRect(cx - u * 0.05, cy - u * 0.02, u * 0.16, u * 0.34);
+    ctx.strokeStyle = "#8a9099";
+    ctx.lineWidth = Math.max(1.5, u * 0.05);
+    for (const f of [0.08, 0.18, 0.28]) {
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 0.07, cy + u * f);
+      ctx.lineTo(cx + u * 0.13, cy + u * (f + 0.05));
+      ctx.stroke();
+    }
+  } else if (item === "modularFrame") {
+    ctx.lineWidth = Math.max(2.5, u * 0.13);
+    ctx.strokeStyle = ITEM_COLOR.modularFrame;
+    ctx.strokeRect(cx - u * 0.32, cy - u * 0.32, u * 0.64, u * 0.64);
+    ctx.lineWidth = Math.max(2, u * 0.09);
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.32, cy);
+    ctx.lineTo(cx + u * 0.32, cy);
+    ctx.moveTo(cx, cy - u * 0.32);
+    ctx.lineTo(cx, cy + u * 0.32);
+    ctx.stroke();
+  } else {
+    // copper wire / cable coil (cable is thicker and darker)
+    ctx.lineWidth = Math.max(2, u * (item === "cable" ? 0.17 : 0.11));
+    ctx.strokeStyle = ITEM_COLOR[item];
+    for (const r of [0.3, 0.18]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, u * r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (item === "cable") {
+      ctx.fillStyle = "#8a4a1f";
+      ctx.beginPath();
+      ctx.arc(cx, cy, u * 0.07, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+const BUILDING_STYLE: Record<BuildingKind, { body: string; top: string; trim: string }> = {
+  miner: { body: "#8a6d3b", top: "#c9a227", trim: "#5d4a26" },
+  furnace: { body: "#6b6f76", top: "#8b9097", trim: "#43464c" },
+  constructor: { body: "#3e6e8e", top: "#5b93b5", trim: "#2a4c63" },
+  generator: { body: "#7a4a2b", top: "#a0683c", trim: "#523118" },
+  chest: { body: "#9a6a35", top: "#b98548", trim: "#6e4a22" },
+  splitter: { body: "#4a7a5c", top: "#63a37b", trim: "#2f5240" },
+  merger: { body: "#6a5a8e", top: "#8a76b5", trim: "#463a63" },
+  extractor: { body: "#3a3f47", top: "#565d68", trim: "#22262c" },
+  tank: { body: "#7d8894", top: "#a7b2bd", trim: "#525c66" },
+  refinery: { body: "#8e5a3e", top: "#b57a52", trim: "#5f3a26" },
+  fuelGenerator: { body: "#8e3a3e", top: "#b55255", trim: "#5f2629" },
+  dronePad: { body: "#3e5a8e", top: "#527ab5", trim: "#263a5f" },
+  delivery: { body: "#7a6a2b", top: "#a68f3c", trim: "#524618" },
+  lamp: { body: "#4a4f57", top: "#666d78", trim: "#2e3238" },
+  fence: { body: "#8a6a45", top: "#a9855a", trim: "#5f472c" },
+  sign: { body: "#9a7a4a", top: "#bfa06a", trim: "#6e552f" },
+  waterPump: { body: "#3e6e9e", top: "#5b93c4", trim: "#2a4c6e" },
+  hydroGenerator: { body: "#2e7a8e", top: "#45a3b8", trim: "#1f5463" },
+  oilGenerator: { body: "#4a3a2b", top: "#6e563c", trim: "#33261a" },
+  assembler: { body: "#5c4a8e", top: "#7d66b5", trim: "#3a2e5f" },
+  advancedAssembler: { body: "#6e2e7a", top: "#9445a3", trim: "#47204f" },
+  nuclearReactor: { body: "#5c6e5a", top: "#7d947a", trim: "#3a4738" },
+  fusionReactor: { body: "#2e5c7a", top: "#4580a3", trim: "#1f3d52" },
+  voidGenerator: { body: "#33244a", top: "#4a3568", trim: "#1e1430" },
+  accumulator: { body: "#7a6a2e", top: "#a38f45", trim: "#524618" },
+  storageTerminal: { body: "#8a5a2b", top: "#b57a3c", trim: "#5f3a1a" },
+  wasteStorage: { body: "#8e8a3a", top: "#b5b052", trim: "#5f5c26" },
+  powerPole: { body: "#7a5a38", top: "#9a7448", trim: "#523d24" },
+  bigPowerPole: { body: "#6e5638", top: "#8f7448", trim: "#46371f" },
+  silo: { body: "#8d99a2", top: "#b5c2cb", trim: "#5c686f" },
+  bigTank: { body: "#7d8894", top: "#a7b2bd", trim: "#525c66" },
+};
+
+function drawArrow(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  dir: Dir,
+  size: number,
+  color: string,
+  dist = 0.42,
+) {
+  const [dx, dy] = DIR_VEC[dir] ?? [1, 0];
+  const ax = cx + dx * size * dist;
+  const ay = cy + dy * size * dist;
+  ctx.fillStyle = color;
+  ctx.strokeStyle = "rgba(0,0,0,0.5)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(ax + dx * size * 0.14, ay + dy * size * 0.14);
+  ctx.lineTo(ax - dy * size * 0.11 - dx * size * 0.05, ay + dx * size * 0.11 - dy * size * 0.05);
+  ctx.lineTo(ax + dy * size * 0.11 - dx * size * 0.05, ay - dx * size * 0.11 - dy * size * 0.05);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawBuilding(
+  ctx: CanvasRenderingContext2D,
+  b: Building,
+  x: number,
+  y: number,
+  size: number,
+  time: number,
+  powered: boolean,
+  selected: boolean,
+) {
+  const st = BUILDING_STYLE[b.kind];
+  if (b.kind === "powerPole" || b.kind === "bigPowerPole") {
+    // wooden pole with crossarm + insulators; no box, cables do the talking
+    const big = b.kind === "bigPowerPole";
+    const cxp = x + size / 2;
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.beginPath();
+    ctx.ellipse(cxp + size * 0.08, y + size * 0.9, size * 0.3, size * 0.11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = st.body;
+    const postW = size * (big ? 0.17 : 0.13);
+    ctx.fillRect(cxp - postW / 2, y + size * (big ? 0.06 : 0.14), postW, size * (big ? 0.84 : 0.76));
+    ctx.fillStyle = st.top;
+    ctx.fillRect(cxp - postW / 2, y + size * (big ? 0.06 : 0.14), postW * 0.45, size * (big ? 0.84 : 0.76));
+    ctx.strokeStyle = st.trim;
+    ctx.lineWidth = Math.max(1.2, size * 0.035);
+    ctx.strokeRect(cxp - postW / 2, y + size * (big ? 0.06 : 0.14), postW, size * (big ? 0.84 : 0.76));
+    const arms = big ? [0.16, 0.34] : [0.24];
+    for (const ay of arms) {
+      const armW = size * (big ? 0.92 : 0.78);
+      ctx.fillStyle = st.body;
+      ctx.fillRect(cxp - armW / 2, y + size * ay, armW, size * 0.09);
+      ctx.strokeRect(cxp - armW / 2, y + size * ay, armW, size * 0.09);
+      for (const ox of [-0.38, 0, 0.38]) {
+        ctx.fillStyle = powered ? "#ffd94a" : "#c7d0d9";
+        ctx.beginPath();
+        ctx.arc(cxp + ox * size * (big ? 1.1 : 1), y + size * ay - size * 0.035, size * 0.055, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(0,0,0,0.4)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+    if (big) {
+      ctx.strokeStyle = st.trim;
+      ctx.lineWidth = Math.max(2, size * 0.05);
+      ctx.beginPath();
+      ctx.moveTo(cxp - size * 0.3, y + size * 0.9);
+      ctx.lineTo(cxp, y + size * 0.55);
+      ctx.lineTo(cxp + size * 0.3, y + size * 0.9);
+      ctx.stroke();
+    }
+    if (selected) {
+      ctx.strokeStyle = "#ffc93c";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(x + 2, y + 2, size - 4, size - 4);
+      ctx.setLineDash([]);
+    }
+    return;
+  }
+  const inset = size * 0.06;
+  ctx.fillStyle = "rgba(0,0,0,0.28)";
+  ctx.fillRect(x + inset + size * 0.07, y + inset + size * 0.1, size - inset * 2, size - inset * 2);
+  ctx.fillStyle = st.body;
+  ctx.fillRect(x + inset, y + inset, size - inset * 2, size - inset * 2);
+  ctx.fillStyle = "rgba(0,0,0,0.22)";
+  ctx.fillRect(x + inset, y + size - inset - size * 0.14, size - inset * 2, size * 0.14);
+  ctx.fillStyle = st.top;
+  ctx.fillRect(x + inset, y + inset, size - inset * 2, size - inset * 2 - size * 0.14);
+  ctx.strokeStyle = st.trim;
+  ctx.lineWidth = Math.max(1.5, size * 0.045);
+  ctx.strokeRect(x + inset, y + inset, size - inset * 2, size - inset * 2);
+
+  const cx = x + size / 2;
+  const cy = y + size / 2 - size * 0.05;
+  const active =
+    powered &&
+    (b.state === "trabalhando" || b.state === "minerando" || b.state === "gerando energia" ||
+      b.state === "repartindo" || b.state === "juntando" || b.state === "bombeando petróleo" ||
+      b.state === "refinando" || b.state === "bombeando água");
+
+  if (b.kind === "miner") {
+    const a = active ? time * 6 : 0.6;
+    ctx.strokeStyle = "#4a4a50";
+    ctx.lineWidth = Math.max(2, size * 0.09);
+    for (let i = 0; i < 3; i++) {
+      const ang = a + (i * Math.PI * 2) / 3;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(ang) * size * 0.3, cy + Math.sin(ang) * size * 0.3);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#d8d8de";
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#4a4a50";
+    ctx.lineWidth = Math.max(1, size * 0.04);
+    ctx.stroke();
+    if (b.resource) drawItemShape(ctx, b.resource, x + size * 0.82, y + size * 0.2, size * 0.34);
+  } else if (b.kind === "furnace") {
+    const flick = active ? 0.75 + Math.sin(time * 11 + b.id) * 0.25 : 0.15;
+    ctx.fillStyle = "#2e2e33";
+    ctx.fillRect(cx - size * 0.26, cy - size * 0.24, size * 0.52, size * 0.48);
+    const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, size * 0.34);
+    grad.addColorStop(0, `rgba(255,214,90,${flick})`);
+    grad.addColorStop(0.55, `rgba(240,110,30,${flick * 0.85})`);
+    grad.addColorStop(1, "rgba(120,30,10,0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(cx - size * 0.3, cy - size * 0.28, size * 0.6, size * 0.56);
+    ctx.fillStyle = "#565b64";
+    ctx.fillRect(x + size * 0.72, y + size * 0.1, size * 0.16, size * 0.16);
+  } else if (b.kind === "constructor") {
+    const a = active ? time * 3 : 0.4;
+    ctx.fillStyle = "#d8dee6";
+    for (let i = 0; i < 8; i++) {
+      const ang = a + (i * Math.PI) / 4;
+      ctx.save();
+      ctx.translate(cx + Math.cos(ang) * size * 0.24, cy + Math.sin(ang) * size * 0.24);
+      ctx.rotate(ang);
+      ctx.fillRect(-size * 0.05, -size * 0.05, size * 0.1, size * 0.1);
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#2a4c63";
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.09, 0, Math.PI * 2);
+    ctx.fill();
+    if (b.recipe) drawItemShape(ctx, b.recipe, x + size * 0.82, y + size * 0.2, size * 0.36);
+  } else if (b.kind === "generator" || b.kind === "fuelGenerator") {
+    ctx.fillStyle = "#4a4a50";
+    ctx.beginPath();
+    ctx.arc(cx - size * 0.18, cy - size * 0.12, size * 0.17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = b.burnLeft > 0 ? "#ffb03a" : "#26262b";
+    ctx.beginPath();
+    ctx.arc(cx - size * 0.18, cy - size * 0.12, size * 0.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = st.trim;
+    ctx.lineWidth = Math.max(2, size * 0.06);
+    for (const off of [0.08, 0.24]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + off * size, y + inset + 2);
+      ctx.lineTo(cx + off * size, y + size - inset - size * 0.14);
+      ctx.stroke();
+    }
+    if (b.burnLeft > 0) {
+      for (let i = 0; i < 3; i++) {
+        const ph = (time * 0.45 + i / 3 + (b.id % 5) * 0.13) % 1;
+        ctx.fillStyle = `rgba(235,235,240,${0.4 * (1 - ph)})`;
+        ctx.beginPath();
+        ctx.arc(
+          cx - size * 0.18 + ph * size * 0.22,
+          cy - size * 0.12 - ph * size * 0.55,
+          size * (0.1 + ph * 0.17),
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
+    }
+  } else if (b.kind === "splitter" || b.kind === "merger") {
+    // flow arrows: splitter 1 in → 3 out; merger 3 in → 1 out
+    const front = b.dir;
+    const left = ((b.dir + 3) % 4) as Dir;
+    const right = ((b.dir + 1) % 4) as Dir;
+    const back = ((b.dir + 2) % 4) as Dir;
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.1, 0, Math.PI * 2);
+    ctx.fill();
+    if (b.kind === "splitter") {
+      drawArrow(ctx, cx, cy, back, size, "#bfe3ff", 0.4); // input side marker (points out = entry)
+      drawArrow(ctx, cx, cy, front, size, "#ffc93c");
+      drawArrow(ctx, cx, cy, left, size, "#ffc93c");
+      drawArrow(ctx, cx, cy, right, size, "#ffc93c");
+    } else {
+      drawArrow(ctx, cx, cy, back, size, "#bfe3ff", 0.4);
+      drawArrow(ctx, cx, cy, left, size, "#bfe3ff", 0.4);
+      drawArrow(ctx, cx, cy, right, size, "#bfe3ff", 0.4);
+      drawArrow(ctx, cx, cy, front, size, "#ffc93c");
+    }
+  } else if (b.kind === "extractor" || b.kind === "waterPump") {
+    // pumpjack: rocking arm over a dark well
+    ctx.fillStyle = b.kind === "waterPump" ? "#2e7fd6" : "#17171c";
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + size * 0.22, size * 0.3, size * 0.16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const rock = active ? Math.sin(time * 3.2 + b.id) * 0.35 : 0.1;
+    ctx.strokeStyle = b.kind === "waterPump" ? "#bfe3ff" : "#d8a03c";
+    ctx.lineWidth = Math.max(3, size * 0.1);
+    ctx.beginPath();
+    ctx.moveTo(cx - Math.cos(rock) * size * 0.34, cy - size * 0.12 - Math.sin(rock) * size * 0.34);
+    ctx.lineTo(cx + Math.cos(rock) * size * 0.34, cy - size * 0.12 + Math.sin(rock) * size * 0.34);
+    ctx.stroke();
+    ctx.strokeStyle = "#4a4a50";
+    ctx.lineWidth = Math.max(2.5, size * 0.07);
+    ctx.beginPath();
+    ctx.moveTo(cx - size * 0.16, cy + size * 0.3);
+    ctx.lineTo(cx, cy - size * 0.12);
+    ctx.lineTo(cx + size * 0.16, cy + size * 0.3);
+    ctx.stroke();
+    ctx.fillStyle = "#d8a03c";
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(rock) * size * 0.34, cy - size * 0.12 + Math.sin(rock) * size * 0.34, size * 0.11, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (b.kind === "hydroGenerator" || b.kind === "oilGenerator") {
+    // turbine wheel (water = blue, oil = amber flame core)
+    const a = b.burnLeft > 0 ? time * 4 : 0.5;
+    ctx.strokeStyle = "#d8dee6";
+    ctx.lineWidth = Math.max(2.5, size * 0.08);
+    for (let i = 0; i < 6; i++) {
+      const ang = a + (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(ang) * size * 0.3, cy + Math.sin(ang) * size * 0.3);
+      ctx.stroke();
+    }
+    ctx.fillStyle = b.kind === "hydroGenerator" ? "#2e7fd6" : "#e8863f";
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = b.burnLeft > 0 ? "#ffd94a" : "#555b64";
+    ctx.font = `bold ${Math.max(10, size * 0.24)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("⚡", x + size * 0.82, y + size * 0.2);
+  } else if (b.kind === "tank") {
+    ctx.fillStyle = "#c7d0d9";
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.36, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = st.trim;
+    ctx.lineWidth = Math.max(2, size * 0.05);
+    ctx.stroke();
+    const fill = Math.max(0, Math.min(1, b.oil / 200));
+    ctx.fillStyle = b.fluid === "water" ? "#2e7fd6" : "#2b1d10";
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.36 * Math.sqrt(fill), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    ctx.font = `bold ${Math.max(9, size * 0.22)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(Math.floor(b.oil)), cx, cy);
+  } else if (b.kind === "refinery") {
+    // two towers + flame
+    for (const [ox, hh] of [[-0.2, 0.62], [0.16, 0.46]] as const) {
+      ctx.fillStyle = "#d8dee6";
+      ctx.fillRect(cx + ox * size - size * 0.11, cy - hh * size * 0.5, size * 0.22, hh * size);
+      ctx.strokeStyle = st.trim;
+      ctx.lineWidth = Math.max(1.5, size * 0.04);
+      ctx.strokeRect(cx + ox * size - size * 0.11, cy - hh * size * 0.5, size * 0.22, hh * size);
+      ctx.fillStyle = "#e5484d";
+      ctx.fillRect(cx + ox * size - size * 0.11, cy - hh * size * 0.5, size * 0.22, size * 0.09);
+    }
+    if (active) {
+      const flick = 0.7 + Math.sin(time * 10 + b.id) * 0.3;
+      ctx.fillStyle = `rgba(255,150,40,${flick})`;
+      ctx.beginPath();
+      ctx.arc(cx - size * 0.2, cy - size * 0.42, size * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (b.recipe) drawItemShape(ctx, b.recipe, x + size * 0.82, y + size * 0.2, size * 0.36);
+  } else if (b.kind === "dronePad") {
+    ctx.strokeStyle = "#ffd970";
+    ctx.lineWidth = Math.max(2.5, size * 0.07);
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.32, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "#ffd970";
+    ctx.font = `bold ${Math.max(11, size * 0.36)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("H", cx, cy);
+    const waiting = Object.values(b.input).reduce((n, v) => n + (v ?? 0), 0);
+    if (waiting > 0) {
+      ctx.fillStyle = "#fff";
+      ctx.font = `bold ${Math.max(9, size * 0.2)}px Verdana, sans-serif`;
+      ctx.fillText(String(waiting), x + size * 0.84, y + size * 0.18);
+    }
+  } else if (b.kind === "delivery") {
+    ctx.fillStyle = "#f2e3b3";
+    ctx.fillRect(cx - size * 0.3, cy - size * 0.24, size * 0.6, size * 0.48);
+    ctx.strokeStyle = st.trim;
+    ctx.lineWidth = Math.max(2, size * 0.05);
+    ctx.strokeRect(cx - size * 0.3, cy - size * 0.24, size * 0.6, size * 0.48);
+    ctx.beginPath();
+    ctx.moveTo(cx - size * 0.3, cy - size * 0.24);
+    ctx.lineTo(cx, cy + size * 0.06);
+    ctx.lineTo(cx + size * 0.3, cy - size * 0.24);
+    ctx.stroke();
+    ctx.fillStyle = "#c9a227";
+    ctx.beginPath();
+    ctx.arc(cx, cy + size * 0.12, size * 0.09, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (b.kind === "lamp") {
+    ctx.fillStyle = "#2e3238";
+    ctx.fillRect(cx - size * 0.045, cy - size * 0.1, size * 0.09, size * 0.42);
+    ctx.fillStyle = "#ffe9a8";
+    ctx.beginPath();
+    ctx.arc(cx, cy - size * 0.2, size * 0.17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#8a6d1f";
+    ctx.lineWidth = Math.max(2, size * 0.05);
+    ctx.stroke();
+  } else if (b.kind === "fence") {
+    ctx.fillStyle = "#6e4f2e";
+    for (const ox of [-0.34, 0, 0.34]) ctx.fillRect(cx + ox * size - size * 0.05, y + size * 0.16, size * 0.1, size * 0.68);
+    ctx.fillStyle = "#a9855a";
+    for (const oy of [0.3, 0.58]) ctx.fillRect(x + size * 0.06, y + oy * size, size * 0.88, size * 0.11);
+  } else if (b.kind === "sign") {
+    ctx.fillStyle = "#6e4f2e";
+    ctx.fillRect(cx - size * 0.045, cy + size * 0.02, size * 0.09, size * 0.34);
+    ctx.fillStyle = "#e8d9ae";
+    ctx.fillRect(cx - size * 0.34, cy - size * 0.34, size * 0.68, size * 0.4);
+    ctx.strokeStyle = st.trim;
+    ctx.lineWidth = Math.max(2, size * 0.05);
+    ctx.strokeRect(cx - size * 0.34, cy - size * 0.34, size * 0.68, size * 0.4);
+    ctx.fillStyle = "#5f472c";
+    ctx.fillRect(cx - size * 0.24, cy - size * 0.22, size * 0.48, size * 0.07);
+    ctx.fillRect(cx - size * 0.24, cy - size * 0.07, size * 0.34, size * 0.07);
+  } else if (b.kind === "assembler" || b.kind === "advancedAssembler") {
+    // two robot arms over a work plate
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.fillRect(cx - size * 0.3, cy + size * 0.12, size * 0.6, size * 0.16);
+    const sway = active ? Math.sin(time * 4 + b.id) * size * 0.08 : 0;
+    ctx.strokeStyle = "#d8dee6";
+    ctx.lineWidth = Math.max(3, size * 0.09);
+    for (const sign of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + sign * size * 0.34, cy - size * 0.32);
+      ctx.lineTo(cx + sign * size * 0.16 + sway * sign, cy - size * 0.05);
+      ctx.lineTo(cx + sway * sign, cy + size * 0.14);
+      ctx.stroke();
+      ctx.fillStyle = b.kind === "advancedAssembler" ? "#e85ad0" : "#ffd94a";
+      ctx.beginPath();
+      ctx.arc(cx + sign * size * 0.34, cy - size * 0.32, size * 0.09, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (b.recipe) drawItemShape(ctx, b.recipe, x + size * 0.82, y + size * 0.2, size * 0.36);
+  } else if (b.kind === "nuclearReactor") {
+    // cooling tower + radiation core
+    ctx.fillStyle = "#d8dee6";
+    ctx.beginPath();
+    ctx.moveTo(cx - size * 0.3, cy + size * 0.36);
+    ctx.lineTo(cx - size * 0.2, cy - size * 0.3);
+    ctx.lineTo(cx + size * 0.2, cy - size * 0.3);
+    ctx.lineTo(cx + size * 0.3, cy + size * 0.36);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = st.trim;
+    ctx.lineWidth = Math.max(2, size * 0.05);
+    ctx.stroke();
+    ctx.fillStyle = b.burnLeft > 0 ? "#7ee06a" : "#8a9478";
+    ctx.beginPath();
+    ctx.arc(cx, cy + size * 0.05, size * 0.17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#2e4a22";
+    ctx.font = `bold ${Math.max(10, size * 0.26)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("☢", cx, cy + size * 0.06);
+    if (b.burnLeft > 0) {
+      for (let i = 0; i < 3; i++) {
+        const ph = (time * 0.35 + i / 3 + (b.id % 5) * 0.13) % 1;
+        ctx.fillStyle = `rgba(240,248,240,${0.45 * (1 - ph)})`;
+        ctx.beginPath();
+        ctx.arc(cx + ph * size * 0.18, cy - size * 0.3 - ph * size * 0.4, size * (0.11 + ph * 0.16), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (b.kind === "fusionReactor" || b.kind === "voidGenerator") {
+    const ring = b.kind === "fusionReactor" ? "#3ad6e8" : "#e85ad0";
+    const a = b.burnLeft > 0 ? time * 2.2 : 0.5;
+    ctx.strokeStyle = ring;
+    ctx.lineWidth = Math.max(3, size * 0.09);
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.32, a, a + Math.PI * 1.5);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.32, a + Math.PI, a + Math.PI * 2.5);
+    ctx.stroke();
+    const pulse = b.burnLeft > 0 ? 0.16 + Math.sin(time * 5 + b.id) * 0.04 : 0.1;
+    ctx.fillStyle = b.burnLeft > 0 ? "#ffffff" : "#8a8a94";
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * pulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = ring;
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * pulse * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (b.kind === "accumulator") {
+    // battery with charge bars
+    ctx.fillStyle = "#2e3238";
+    ctx.fillRect(cx - size * 0.24, cy - size * 0.34, size * 0.48, size * 0.68);
+    ctx.strokeStyle = st.trim;
+    ctx.lineWidth = Math.max(2, size * 0.05);
+    ctx.strokeRect(cx - size * 0.24, cy - size * 0.34, size * 0.48, size * 0.68);
+    ctx.fillStyle = "#d8dee6";
+    ctx.fillRect(cx - size * 0.1, cy - size * 0.44, size * 0.2, size * 0.1);
+    const bars = Math.round(Math.max(0, Math.min(1, b.charge / 1000)) * 4);
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = i < bars ? "#8fe388" : "#454a52";
+      ctx.fillRect(cx - size * 0.16, cy + size * 0.2 - i * size * 0.15, size * 0.32, size * 0.1);
+    }
+  } else if (b.kind === "storageTerminal") {
+    ctx.strokeStyle = st.trim;
+    ctx.lineWidth = Math.max(1.5, size * 0.05);
+    for (const f of [0.4, 0.66]) {
+      ctx.beginPath();
+      ctx.moveTo(x + inset + 2, y + size * f);
+      ctx.lineTo(x + size - inset - 2, y + size * f);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#ffd94a";
+    ctx.beginPath();
+    ctx.arc(cx, cy - size * 0.18, size * 0.13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#ffd94a";
+    ctx.lineWidth = Math.max(2, size * 0.05);
+    for (const r of [0.22, 0.32]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy - size * 0.18, size * r, -2.4, -0.7);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#6e5510";
+    ctx.fillRect(cx - size * 0.09, cy + size * 0.02, size * 0.18, size * 0.2);
+  } else if (b.kind === "wasteStorage") {
+    for (const ox of [-0.2, 0.16]) {
+      ctx.fillStyle = "#c8d63a";
+      ctx.fillRect(cx + ox * size - size * 0.14, cy - size * 0.28, size * 0.28, size * 0.56);
+      ctx.strokeStyle = st.trim;
+      ctx.lineWidth = Math.max(1.5, size * 0.04);
+      ctx.strokeRect(cx + ox * size - size * 0.14, cy - size * 0.28, size * 0.28, size * 0.56);
+      ctx.fillStyle = "#2e3238";
+      ctx.fillRect(cx + ox * size - size * 0.14, cy - size * 0.06, size * 0.28, size * 0.12);
+    }
+    ctx.fillStyle = "#2e3238";
+    ctx.font = `bold ${Math.max(9, size * 0.22)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("☢", cx, cy);
+  } else if (b.kind === "silo") {
+    // tall round silo (2×2): domed top, bands, fill level + count
+    const total = Object.values(b.storage).reduce((n, v) => n + (v ?? 0), 0);
+    const fill = Math.max(0, Math.min(1, total / SILO_CAPACITY));
+    ctx.fillStyle = "#c7d0d9";
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, size * 0.38, size * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = st.trim;
+    ctx.lineWidth = Math.max(2, size * 0.025);
+    ctx.stroke();
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, size * 0.38, size * 0.42, 0, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = "#e8b13c";
+    ctx.fillRect(cx - size * 0.4, cy + size * 0.42 - fill * size * 0.84, size * 0.8, fill * size * 0.84);
+    ctx.restore();
+    ctx.strokeStyle = "rgba(0,0,0,0.3)";
+    ctx.lineWidth = Math.max(1.5, size * 0.018);
+    for (const f of [-0.22, 0, 0.22]) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + f * size, size * 0.38, size * 0.1, 0, 0.15, Math.PI - 0.15);
+      ctx.stroke();
+    }
+    ctx.fillStyle = st.top;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - size * 0.34, size * 0.2, size * 0.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = st.trim;
+    ctx.stroke();
+    ctx.fillStyle = "rgba(20,24,28,0.85)";
+    ctx.font = `bold ${Math.max(10, size * 0.11)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(total), cx, cy + size * 0.08);
+  } else if (b.kind === "bigTank") {
+    // big round tank (2×2): fluid disc grows with the fill
+    ctx.fillStyle = "#c7d0d9";
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = st.trim;
+    ctx.lineWidth = Math.max(2, size * 0.025);
+    ctx.stroke();
+    const fill = Math.max(0, Math.min(1, b.oil / BIG_TANK_CAPACITY));
+    ctx.fillStyle = b.fluid === "water" ? "#2e7fd6" : "#2b1d10";
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.4 * Math.sqrt(fill), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,0.3)";
+    ctx.lineWidth = Math.max(1.5, size * 0.018);
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.3, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.9)";
+    ctx.font = `bold ${Math.max(10, size * 0.11)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(Math.floor(b.oil)), cx, cy);
+  } else {
+    ctx.strokeStyle = st.trim;
+    ctx.lineWidth = Math.max(1.5, size * 0.05);
+    for (const f of [0.33, 0.66]) {
+      ctx.beginPath();
+      ctx.moveTo(x + inset + 2, y + size * f);
+      ctx.lineTo(x + size - inset - 2, y + size * f);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#c9a227";
+    ctx.fillRect(cx - size * 0.09, cy - size * 0.12, size * 0.18, size * 0.24);
+    ctx.fillStyle = "#6e5510";
+    ctx.fillRect(cx - size * 0.035, cy - size * 0.04, size * 0.07, size * 0.1);
+  }
+
+  if (b.kind === "miner" || b.kind === "furnace" || b.kind === "constructor" || b.kind === "refinery" || b.kind === "dronePad" || b.kind === "assembler" || b.kind === "advancedAssembler" || b.kind === "nuclearReactor" || b.kind === "silo") {
+    drawArrow(ctx, cx, cy + size * 0.05, b.dir, size, "#ffc93c");
+  }
+  if (b.level === 2) {
+    // golden trim + II badge: level 2 reads at a glance
+    ctx.strokeStyle = "#ffd94a";
+    ctx.lineWidth = Math.max(2.5, size * 0.07);
+    ctx.strokeRect(x + inset + 2, y + inset + 2, size - inset * 2 - 4, size - inset * 2 - 4);
+    ctx.fillStyle = "#ffd94a";
+    ctx.fillRect(x + size * 0.68, y + size * 0.7, size * 0.26, size * 0.2);
+    ctx.fillStyle = "#5f4a00";
+    ctx.font = `bold ${Math.max(8, size * 0.16)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("II", x + size * 0.81, y + size * 0.81);
+  }
+
+  if (b.state === "sem ligação") {
+    // amber badge with a crossed bolt: no pole/cable reaching this machine
+    const bx = x + size * 0.85;
+    const by = y + size * 0.15;
+    ctx.fillStyle = "#f08c2e";
+    ctx.beginPath();
+    ctx.arc(bx, by, size * 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,0.45)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.moveTo(bx + size * 0.035, by - size * 0.1);
+    ctx.lineTo(bx - size * 0.055, by + size * 0.015);
+    ctx.lineTo(bx - size * 0.005, by + size * 0.015);
+    ctx.lineTo(bx - size * 0.035, by + size * 0.1);
+    ctx.lineTo(bx + size * 0.055, by - size * 0.015);
+    ctx.lineTo(bx + size * 0.005, by - size * 0.015);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#c22e35";
+    ctx.lineWidth = Math.max(1.6, size * 0.035);
+    ctx.beginPath();
+    ctx.moveTo(bx - size * 0.1, by + size * 0.1);
+    ctx.lineTo(bx + size * 0.1, by - size * 0.1);
+    ctx.stroke();
+  } else if (b.state.startsWith("sem ")) {
+    ctx.fillStyle = "#e5484d";
+    ctx.beginPath();
+    ctx.arc(x + size * 0.85, y + size * 0.15, size * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = `bold ${Math.max(9, size * 0.2)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("!", x + size * 0.85, y + size * 0.16);
+  }
+
+  if (selected) {
+    ctx.strokeStyle = "#ffc93c";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(x + 2, y + 2, size - 4, size - 4);
+    ctx.setLineDash([]);
+  }
+}
+
+/** Night lights: warm windows + furnace/generator glow over the dark veil. */
+function drawNightLights(
+  ctx: CanvasRenderingContext2D,
+  s: GameState,
+  w: number,
+  h: number,
+  darkness: number,
+  time: number,
+) {
+  if (darkness < 0.04) return;
+  const cell = s.camera.cell;
+  const strength = Math.min(1, darkness / 0.4);
+  for (const b of s.buildings) {
+    const c = buildingCenter(b);
+    const p = worldToScreen(s, w, h, c.x, c.y);
+    if (p.x < -cell * 2 || p.y < -cell * 2 || p.x > w + cell * 2 || p.y > h + cell * 2) continue;
+    const hot = b.kind === "furnace" || b.kind === "generator" || b.kind === "fuelGenerator" || b.kind === "refinery" || b.kind === "oilGenerator" || b.kind === "hydroGenerator" || b.kind === "nuclearReactor" || b.kind === "fusionReactor" || b.kind === "voidGenerator";
+    const lit = b.kind === "lamp" ? true
+      : b.kind === "powerPole" || b.kind === "bigPowerPole" ? b.state.includes("MW") && !b.state.includes(" 0/")
+      : hot ? b.state === "trabalhando" || b.state === "refinando" || b.burnLeft > 0
+      : b.kind !== "chest" && b.kind !== "fence" && b.kind !== "sign" && b.kind !== "tank" && b.kind !== "bigTank" && b.kind !== "silo" && b.kind !== "wasteStorage" && b.kind !== "storageTerminal";
+    if (!lit) continue;
+    const radius = cell * (b.kind === "lamp" ? 1.5 : hot ? 1.15 : 0.75);
+    const flick = hot ? 0.85 + Math.sin(time * 9 + b.id * 2) * 0.15 : 1;
+    const grad = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, radius);
+    grad.addColorStop(0, `rgba(255,${hot ? 150 : 205},70,${0.5 * strength * flick})`);
+    grad.addColorStop(1, "rgba(255,170,60,0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(p.x - radius, p.y - radius, radius * 2, radius * 2);
+    // two lit windows
+    ctx.fillStyle = `rgba(255,220,130,${0.95 * strength})`;
+    const ww = Math.max(3, cell * 0.11);
+    ctx.fillRect(p.x - cell * 0.24, p.y + cell * 0.08, ww, ww);
+    ctx.fillRect(p.x + cell * 0.13, p.y + cell * 0.08, ww, ww);
+  }
+}
+
+let floorCache: { ref: string[]; len: number; set: Set<string> } | null = null;
+function floorSetCache(floors: string[]): Set<string> {
+  if (!floorCache || floorCache.ref !== floors || floorCache.len !== floors.length) {
+    floorCache = { ref: floors, len: floors.length, set: new Set(floors) };
+  }
+  return floorCache.set;
+}
+
+let lodTerrain: HTMLCanvasElement | null = null;
+function lodTerrainCanvas(): HTMLCanvasElement | null {
+  if (lodTerrain) return lodTerrain;
+  if (typeof document === "undefined") return null;
+  lodTerrain = document.createElement("canvas");
+  lodTerrain.width = GRID_W;
+  lodTerrain.height = GRID_H;
+  const tctx = lodTerrain.getContext("2d");
+  if (!tctx) return lodTerrain;
+  for (let gy = 0; gy < GRID_H; gy++) {
+    for (let gx = 0; gx < GRID_W; gx++) {
+      const t = terrainAt(gx, gy);
+      const palette = TERRAIN_BASE[t] ?? TERRAIN_BASE.grass ?? ["#57a639"];
+      tctx.fillStyle =
+        t === "oil" ? "#17171c"
+        : t === "waterWell" ? "#2e7fd6"
+        : t === "energyCrystal" ? "#3ad6e8"
+        : t === "exoticMatter" ? "#e85ad0"
+        : t === "uraniumOre" ? "#7ee06a"
+        : t === "titaniumOre" ? "#c8dde8"
+        : t === "quartz" ? "#cfc4f5"
+        : t === "goldOre" ? "#ffd94a"
+        : t === "ironOre" || t === "copperOre" || t === "coal" ? "#c9a227"
+        : palette[Math.floor(hash(gx, gy) * palette.length) % palette.length] ?? "#57a639";
+      tctx.fillRect(gx, gy, 1, 1);
+    }
+  }
+  return lodTerrain;
+}
+
+export function drawWorld(
+  ctx: CanvasRenderingContext2D,
+  s: GameState,
+  w: number,
+  h: number,
+  opts: DrawOpts,
+) {
+  const cell = s.camera.cell;
+  ctx.fillStyle = "#2e5d23";
+  ctx.fillRect(0, 0, w, h);
+
+  const tl = screenToWorld(s, w, h, 0, 0);
+  const br = screenToWorld(s, w, h, w, h);
+  const x0 = Math.max(0, Math.floor(tl.x));
+  const y0 = Math.max(0, Math.floor(tl.y));
+  const x1 = Math.min(GRID_W - 1, Math.ceil(br.x));
+  const y1 = Math.min(GRID_H - 1, Math.ceil(br.y));
+
+  const lod = cell < LOD_CELL;
+  if (lod) {
+    const cache = lodTerrainCanvas();
+    if (cache) {
+      const origin = worldToScreen(s, w, h, 0, 0);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(cache, origin.x, origin.y, GRID_W * cell, GRID_H * cell);
+      ctx.imageSmoothingEnabled = true;
+    }
+  } else {
+    for (let gy = y0; gy <= y1; gy++) {
+      for (let gx = x0; gx <= x1; gx++) {
+        const p = worldToScreen(s, w, h, gx, gy);
+        drawTerrainCell(ctx, gx, gy, p.x, p.y, cell, opts.time);
+      }
+    }
+  }
+
+  if (opts.showGrid && !lod) {
+    ctx.strokeStyle = "rgba(255,255,255,0.14)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let gx = x0; gx <= x1 + 1; gx++) {
+      const p = worldToScreen(s, w, h, gx, y0);
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x, p.y + (y1 - y0 + 1) * cell);
+    }
+    for (let gy = y0; gy <= y1 + 1; gy++) {
+      const p = worldToScreen(s, w, h, x0, gy);
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x + (x1 - x0 + 1) * cell, p.y);
+    }
+    ctx.stroke();
+  }
+
+  // factory floor tiles (cached set; only visible cells drawn)
+  if (s.floors.length && cell >= 5) {
+    const floorSet = floorSetCache(s.floors);
+    for (let gy = y0; gy <= y1; gy++) {
+      for (let gx = x0; gx <= x1; gx++) {
+        if (!floorSet.has(key(gx, gy))) continue;
+        const p = worldToScreen(s, w, h, gx, gy);
+        ctx.fillStyle = (gx + gy) % 2 ? "#6a7078" : "#757c85";
+        ctx.fillRect(p.x, p.y, cell + 1, cell + 1);
+        ctx.strokeStyle = "rgba(0,0,0,0.35)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(p.x + 0.5, p.y + 0.5, cell, cell);
+        ctx.fillStyle = "rgba(255,201,60,0.5)";
+        ctx.fillRect(p.x, p.y + cell - Math.max(2, cell * 0.06), cell, Math.max(2, cell * 0.06));
+      }
+    }
+  }
+
+  const nets = computePowerNetworks(s);
+  const buildingMap = new Map(s.buildings.map((b) => [b.id, b]));
+  const netMap = new Map(nets.networks.map((n) => [n.id, n]));
+  const beltTime = opts.time; // belts draw no power; chevrons always flow
+  if (!lod) {
+    const coverage: Array<{ x: number; y: number; r: number; valid: boolean }> = [];
+    const selectedBuilding = opts.selectedId !== null ? buildingMap.get(opts.selectedId) : undefined;
+    if (selectedBuilding && (selectedBuilding.kind === "powerPole" || selectedBuilding.kind === "bigPowerPole")) {
+      const c = buildingCenter(selectedBuilding);
+      coverage.push({ x: c.x, y: c.y, r: poleRadius(selectedBuilding.kind), valid: true });
+    }
+    if (opts.ghost && (opts.ghost.kind === "powerPole" || opts.ghost.kind === "bigPowerPole")) {
+      coverage.push({
+        x: opts.ghost.x + 0.5,
+        y: opts.ghost.y + 0.5,
+        r: poleRadius(opts.ghost.kind),
+        valid: opts.ghost.valid,
+      });
+    }
+    for (const cov of coverage) {
+      const p = worldToScreen(s, w, h, cov.x, cov.y);
+      ctx.fillStyle = cov.valid ? "rgba(255,217,112,0.13)" : "rgba(229,72,77,0.13)";
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, cov.r * cell, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = cov.valid ? "rgba(255,201,60,0.75)" : "rgba(229,72,77,0.8)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([7, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  const beltMap = new Map<string, Belt>();
+  if (!lod || opts.beltPreview) for (const belt of s.belts) beltMap.set(key(belt.x, belt.y), belt);
+
+  for (const belt of s.belts) {
+    if (belt.x < x0 || belt.x > x1 || belt.y < y0 || belt.y > y1) continue;
+    const p = worldToScreen(s, w, h, belt.x, belt.y);
+    if (lod) {
+      ctx.fillStyle = belt.tier === 4 ? "#8a4fd0" : belt.tier === 3 ? "#2ec4d6" : belt.tier === 2 ? "#f08c2e" : "#454a52";
+      const [bdx, bdy] = DIR_VEC[belt.dir] ?? [1, 0];
+      if (bdx !== 0) ctx.fillRect(p.x, p.y + cell * 0.3, cell + 0.5, Math.max(1.2, cell * 0.4));
+      else ctx.fillRect(p.x + cell * 0.3, p.y, Math.max(1.2, cell * 0.4), cell + 0.5);
+      void bdy;
+    } else {
+      drawBeltShape(ctx, beltMap, belt, p.x, p.y, cell, beltTime, false);
+    }
+  }
+
+  // oil pipes: grey tube, dark oil core whose thickness shows the fill
+  if (s.pipes.length) {
+    const pipeMap = new Map<string, (typeof s.pipes)[number]>();
+    for (const pp of s.pipes) pipeMap.set(key(pp.x, pp.y), pp);
+    const buildingSet = new Set(s.buildings.map((b) => key(b.x, b.y)));
+    const drawPipeCell = (px: number, py: number, oil: number, preview: boolean, fluid: string | null = null) => {
+      const p = worldToScreen(s, w, h, px, py);
+      const cxp = p.x + cell / 2;
+      const cyp = p.y + cell / 2;
+      const dirs: Array<[number, number]> = [];
+      for (let d = 0; d < 4; d++) {
+        const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+        if (pipeMap.has(key(px + dx, py + dy)) || buildingSet.has(key(px + dx, py + dy)) || preview) dirs.push([dx, dy]);
+      }
+      if (!dirs.length) dirs.push([1, 0], [-1, 0]);
+      ctx.lineCap = "round";
+      for (const [dx, dy] of dirs) {
+        ctx.strokeStyle = preview ? "rgba(255,201,60,0.85)" : "#9aa4ae";
+        ctx.lineWidth = cell * 0.34;
+        ctx.beginPath();
+        ctx.moveTo(cxp, cyp);
+        ctx.lineTo(cxp + dx * cell * 0.52, cyp + dy * cell * 0.52);
+        ctx.stroke();
+        if (oil > 0.05) {
+          ctx.strokeStyle = fluid === "water" ? "#2e7fd6" : "#3a2410";
+          ctx.lineWidth = cell * 0.34 * Math.min(1, oil / 10) * 0.8;
+          ctx.beginPath();
+          ctx.moveTo(cxp, cyp);
+          ctx.lineTo(cxp + dx * cell * 0.52, cyp + dy * cell * 0.52);
+          ctx.stroke();
+        }
+      }
+      ctx.fillStyle = preview ? "#ffc93c" : "#7d8894";
+      ctx.beginPath();
+      ctx.arc(cxp, cyp, cell * 0.19, 0, Math.PI * 2);
+      ctx.fill();
+      if (oil > 0.05) {
+        ctx.fillStyle = fluid === "water" ? "#2e7fd6" : "#2b1d10";
+        ctx.beginPath();
+        ctx.arc(cxp, cyp, cell * 0.13 * Math.min(1, oil / 10 + 0.3), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+    for (const pp of s.pipes) {
+      if (pp.x < x0 || pp.x > x1 || pp.y < y0 || pp.y > y1) continue;
+      if (lod) {
+        const p = worldToScreen(s, w, h, pp.x, pp.y);
+        ctx.fillStyle = pp.fluid === "water" ? "#2e7fd6" : pp.fluid === "oil" ? "#6e4a26" : "#9aa4ae";
+        ctx.fillRect(p.x + cell * 0.25, p.y + cell * 0.25, Math.max(1.2, cell * 0.5), Math.max(1.2, cell * 0.5));
+      } else {
+        drawPipeCell(pp.x, pp.y, pp.oil, false, pp.fluid);
+      }
+    }
+    if (opts.pipePreview) {
+      for (const pp of opts.pipePreview) drawPipeCell(pp.x, pp.y, 0, true);
+    }
+  } else if (opts.pipePreview) {
+    for (const pp of opts.pipePreview) {
+      const p = worldToScreen(s, w, h, pp.x, pp.y);
+      ctx.fillStyle = "rgba(255,201,60,0.5)";
+      ctx.beginPath();
+      ctx.arc(p.x + cell / 2, p.y + cell / 2, cell * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  if (opts.beltPreview) {
+    for (const belt of opts.beltPreview) {
+      const p = worldToScreen(s, w, h, belt.x, belt.y);
+      drawBeltShape(ctx, beltMap, belt, p.x, p.y, cell, opts.time, true);
+    }
+  }
+
+  for (const it of cell >= 8 ? s.items : []) {
+    if (it.x < x0 - 1 || it.x > x1 + 1 || it.y < y0 - 1 || it.y > y1 + 1) continue;
+    const belt = beltMap.get(key(it.x, it.y));
+    if (!belt) continue;
+    const [dx, dy] = DIR_VEC[belt.dir] ?? [1, 0];
+    const wx = it.x + 0.5 + dx * (it.t - 0.5);
+    const wy = it.y + 0.5 + dy * (it.t - 0.5);
+    const p = worldToScreen(s, w, h, wx, wy);
+    drawItemShape(ctx, it.item, p.x, p.y, cell * 0.62);
+  }
+
+  for (const b of s.buildings) {
+    const footprint = buildingSize(b.kind);
+    if (b.x + footprint < x0 - 1 || b.x > x1 + 1 || b.y + footprint < y0 - 1 || b.y > y1 + 1) continue;
+    const p = worldToScreen(s, w, h, b.x, b.y);
+    if (lod) {
+      const st = BUILDING_STYLE[b.kind];
+      const wpx = cell * footprint;
+      ctx.fillStyle = st.body;
+      ctx.fillRect(p.x + 0.5, p.y + 0.5, Math.max(1.5, wpx - 1), Math.max(1.5, wpx - 1));
+      ctx.fillStyle = st.top;
+      ctx.fillRect(p.x + wpx * 0.22, p.y + wpx * 0.22, Math.max(1, wpx * 0.56), Math.max(1, wpx * 0.56));
+      const working = b.state === "trabalhando" || b.state === "minerando" || b.state === "gerando energia" || b.state === "refinando" || b.state.startsWith("bombeando");
+      ctx.fillStyle = b.state === "sem ligação" ? "#f08c2e" : b.state.startsWith("sem ") ? "#e5484d" : working ? "#8fe388" : "rgba(255,255,255,0.55)";
+      ctx.fillRect(p.x + wpx * 0.38, p.y + wpx * 0.38, Math.max(1.2, wpx * 0.24), Math.max(1.2, wpx * 0.24));
+      if (b.id === opts.selectedId) {
+        ctx.strokeStyle = "#ffc93c";
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(p.x + 0.5, p.y + 0.5, wpx - 1, wpx - 1);
+      }
+    } else {
+      const bp = nets.byBuilding.get(b.id);
+      const powered = bp ? bp.factor > 0 : b.burnLeft > 0;
+      drawBuilding(ctx, b, p.x, p.y, cell * footprint, opts.time, powered, b.id === opts.selectedId);
+    }
+  }
+
+  // power cables: thin sagging lines overhead; faint gold when the network
+  // is generating, hairline at wide zoom so the factory stays readable
+  {
+    const anchorOf = (b: Building) => {
+      const c = buildingCenter(b);
+      const lift = b.kind === "powerPole" || b.kind === "bigPowerPole" ? 0.3 : 0.12;
+      return worldToScreen(s, w, h, c.x, c.y - lift);
+    };
+    const drawCableLine = (
+      ax: number, ay: number, bx: number, by: number,
+      style: string, width: number, dashed = false,
+    ) => {
+      const mx = (ax + bx) / 2;
+      const my = (ay + by) / 2 + Math.min(cell * 0.55, Math.hypot(bx - ax, by - ay) * 0.07);
+      ctx.strokeStyle = style;
+      ctx.lineWidth = width;
+      ctx.lineCap = "round";
+      if (dashed) ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.quadraticCurveTo(mx, my, bx, by);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+    for (const cable of s.cables) {
+      const a = buildingMap.get(cable.a);
+      const b = buildingMap.get(cable.b);
+      if (!a || !b) continue;
+      if (Math.max(a.x, b.x) < x0 - 16 || Math.min(a.x, b.x) > x1 + 16 ||
+          Math.max(a.y, b.y) < y0 - 16 || Math.min(a.y, b.y) > y1 + 16) continue;
+      const pa = anchorOf(a);
+      const pb = anchorOf(b);
+      if (lod) {
+        drawCableLine(pa.x, pa.y, pb.x, pb.y, "rgba(40,32,24,0.55)", 1);
+      } else {
+        const netId = nets.byBuilding.get(a.id)?.networkId;
+        const net = netId !== null && netId !== undefined ? netMap.get(netId) : undefined;
+        drawCableLine(pa.x, pa.y, pb.x, pb.y, "rgba(30,24,18,0.9)", Math.max(1.6, cell * 0.055));
+        if (net && net.capacity > 0) {
+          drawCableLine(pa.x, pa.y, pb.x, pb.y, "rgba(255,201,60,0.35)", Math.max(1, cell * 0.03));
+        }
+      }
+    }
+    if (opts.highlightNodes && !lod) {
+      for (const b of s.buildings) {
+        if (!isPowerNode(b.kind)) continue;
+        if (b.x < x0 - 1 || b.x > x1 + 1 || b.y < y0 - 1 || b.y > y1 + 1) continue;
+        const c = buildingCenter(b);
+        const p = worldToScreen(s, w, h, c.x, c.y);
+        ctx.strokeStyle = "rgba(255,217,112,0.9)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, cell * 0.52, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    if (opts.cablePreview && !lod) {
+      const cp = opts.cablePreview;
+      const from = worldToScreen(s, w, h, cp.fromX, cp.fromY);
+      const to = worldToScreen(s, w, h, cp.toX, cp.toY);
+      ctx.strokeStyle = "rgba(255,217,112,0.35)";
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 6]);
+      ctx.beginPath();
+      ctx.arc(from.x, from.y, cp.span * cell, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      drawCableLine(
+        from.x, from.y, to.x, to.y,
+        cp.valid ? "rgba(80,220,90,0.95)" : "rgba(229,72,77,0.95)",
+        Math.max(2, cell * 0.07), true,
+      );
+    }
+  }
+
+  // cargo drones in flight (shadow below, bobbing body, spinning rotors)
+  for (const drone of s.drones) {
+    if (drone.x < x0 - 2 || drone.x > x1 + 2 || drone.y < y0 - 2 || drone.y > y1 + 2) continue;
+    const p = worldToScreen(s, w, h, drone.x, drone.y);
+    if (lod) {
+      ctx.fillStyle = "#ffd970";
+      ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
+      continue;
+    }
+    const bob = Math.sin(opts.time * 5 + drone.id) * cell * 0.05;
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.beginPath();
+    ctx.ellipse(p.x + cell * 0.18, p.y + cell * 0.42, cell * 0.3, cell * 0.13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const dy = p.y - cell * 0.35 + bob;
+    ctx.strokeStyle = "#2e3238";
+    ctx.lineWidth = Math.max(2, cell * 0.06);
+    for (const [ox, oy] of [[-0.3, -0.18], [0.3, -0.18], [-0.3, 0.18], [0.3, 0.18]] as const) {
+      ctx.beginPath();
+      ctx.moveTo(p.x, dy);
+      ctx.lineTo(p.x + ox * cell, dy + oy * cell);
+      ctx.stroke();
+      const a = opts.time * 40 + drone.id;
+      ctx.strokeStyle = "rgba(220,230,240,0.85)";
+      ctx.lineWidth = Math.max(1.5, cell * 0.04);
+      ctx.beginPath();
+      ctx.moveTo(p.x + ox * cell - Math.cos(a) * cell * 0.16, dy + oy * cell - Math.sin(a) * cell * 0.05);
+      ctx.lineTo(p.x + ox * cell + Math.cos(a) * cell * 0.16, dy + oy * cell + Math.sin(a) * cell * 0.05);
+      ctx.stroke();
+      ctx.strokeStyle = "#2e3238";
+      ctx.lineWidth = Math.max(2, cell * 0.06);
+    }
+    ctx.fillStyle = "#e8b13c";
+    ctx.fillRect(p.x - cell * 0.2, dy - cell * 0.13, cell * 0.4, cell * 0.26);
+    ctx.strokeStyle = "rgba(0,0,0,0.5)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(p.x - cell * 0.2, dy - cell * 0.13, cell * 0.4, cell * 0.26);
+    if (drone.item && drone.count > 0) {
+      drawItemShape(ctx, drone.item, p.x, dy + cell * 0.34, cell * 0.42);
+      ctx.fillStyle = "#fff";
+      ctx.font = `bold ${Math.max(9, cell * 0.2)}px Verdana, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`×${drone.count}`, p.x + cell * 0.34, dy + cell * 0.34);
+    }
+  }
+
+  // helper robots: little voxel body, one wheel, blinking eye, cargo on top
+  for (const robot of s.robots) {
+    if (robot.x < x0 - 2 || robot.x > x1 + 2 || robot.y < y0 - 2 || robot.y > y1 + 2) continue;
+    const p = worldToScreen(s, w, h, robot.x, robot.y);
+    if (lod) {
+      ctx.fillStyle = "#ffd970";
+      ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
+      continue;
+    }
+    const bob = robot.phase === "idle" ? Math.sin(opts.time * 2.4 + robot.id) * cell * 0.02 : Math.abs(Math.sin(opts.time * 9 + robot.id)) * cell * 0.045;
+    const by = p.y - bob;
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y + cell * 0.34, cell * 0.3, cell * 0.11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // wheel
+    ctx.fillStyle = "#2e3238";
+    ctx.beginPath();
+    ctx.arc(p.x, by + cell * 0.26, cell * 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#c7d0d9";
+    ctx.lineWidth = Math.max(1.5, cell * 0.04);
+    const wa = opts.time * 7 + robot.id;
+    ctx.beginPath();
+    ctx.moveTo(p.x - Math.cos(wa) * cell * 0.11, by + cell * 0.26 - Math.sin(wa) * cell * 0.11);
+    ctx.lineTo(p.x + Math.cos(wa) * cell * 0.11, by + cell * 0.26 + Math.sin(wa) * cell * 0.11);
+    ctx.stroke();
+    // body
+    ctx.fillStyle = "#e8b13c";
+    ctx.fillRect(p.x - cell * 0.26, by - cell * 0.24, cell * 0.52, cell * 0.42);
+    ctx.fillStyle = "#f5cd6b";
+    ctx.fillRect(p.x - cell * 0.26, by - cell * 0.24, cell * 0.52, cell * 0.14);
+    ctx.strokeStyle = "rgba(0,0,0,0.5)";
+    ctx.lineWidth = Math.max(1.5, cell * 0.04);
+    ctx.strokeRect(p.x - cell * 0.26, by - cell * 0.24, cell * 0.52, cell * 0.42);
+    // antenna + ball
+    ctx.strokeStyle = "#2e3238";
+    ctx.lineWidth = Math.max(1.5, cell * 0.04);
+    ctx.beginPath();
+    ctx.moveTo(p.x, by - cell * 0.24);
+    ctx.lineTo(p.x, by - cell * 0.44);
+    ctx.stroke();
+    ctx.fillStyle = s.robotEnabled ? "#8fe388" : "#8a8a94";
+    ctx.beginPath();
+    ctx.arc(p.x, by - cell * 0.48, cell * 0.07, 0, Math.PI * 2);
+    ctx.fill();
+    // eye (blinks; looks toward travel)
+    const next = robot.path[0];
+    const look = next ? Math.sign(next.x + 0.5 - robot.x) * cell * 0.05 : 0;
+    const blink = (opts.time + robot.id * 0.7) % 3.2 < 0.12;
+    ctx.fillStyle = "#22262c";
+    ctx.beginPath();
+    ctx.arc(p.x + look, by - cell * 0.05, cell * 0.13, 0, Math.PI * 2);
+    ctx.fill();
+    if (!blink) {
+      ctx.fillStyle = "#bfe3ff";
+      ctx.beginPath();
+      ctx.arc(p.x + look, by - cell * 0.05, cell * 0.075, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(p.x + look - cell * 0.025, by - cell * 0.08, cell * 0.028, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // cargo
+    if (robot.carryItem && robot.carryCount > 0) {
+      drawItemShape(ctx, robot.carryItem, p.x, by - cell * 0.62, cell * 0.44);
+      ctx.fillStyle = "#fff";
+      ctx.font = `bold ${Math.max(9, cell * 0.2)}px Verdana, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`×${robot.carryCount}`, p.x + cell * 0.34, by - cell * 0.62);
+    }
+  }
+
+  // day/night veil + lights
+  const darkness = darknessAt(s.dayTime);
+  if (darkness > 0.01) {
+    ctx.fillStyle = `rgba(16,24,64,${darkness})`;
+    ctx.fillRect(0, 0, w, h);
+    if (!lod) drawNightLights(ctx, s, w, h, darkness, opts.time);
+  }
+
+  if (opts.selection) {
+    const sel = opts.selection;
+    const minX = Math.min(sel.x0, sel.x1);
+    const minY = Math.min(sel.y0, sel.y1);
+    const maxX = Math.max(sel.x0, sel.x1);
+    const maxY = Math.max(sel.y0, sel.y1);
+    const p = worldToScreen(s, w, h, minX, minY);
+    ctx.fillStyle = "rgba(255,201,60,0.22)";
+    ctx.fillRect(p.x, p.y, (maxX - minX + 1) * cell, (maxY - minY + 1) * cell);
+    ctx.strokeStyle = "#ffc93c";
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([7, 5]);
+    ctx.strokeRect(p.x, p.y, (maxX - minX + 1) * cell, (maxY - minY + 1) * cell);
+    ctx.setLineDash([]);
+  }
+
+  if (opts.blueprintPreview) {
+    const bp = opts.blueprintPreview;
+    const p = worldToScreen(s, w, h, bp.x, bp.y);
+    ctx.fillStyle = bp.valid ? "rgba(80,220,90,0.16)" : "rgba(229,72,77,0.2)";
+    ctx.fillRect(p.x, p.y, bp.w * cell, bp.h * cell);
+    ctx.strokeStyle = bp.valid ? "#50dc5a" : "#e5484d";
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(p.x, p.y, bp.w * cell, bp.h * cell);
+    ctx.globalAlpha = 0.8;
+    for (const belt of bp.belts) {
+      const bpPos = worldToScreen(s, w, h, bp.x + belt.dx, bp.y + belt.dy);
+      drawBeltShape(
+        ctx,
+        beltMap,
+        { x: bp.x + belt.dx, y: bp.y + belt.dy, dir: belt.dir, tier: belt.tier },
+        bpPos.x,
+        bpPos.y,
+        cell,
+        opts.time,
+        true,
+      );
+    }
+    for (const b of bp.buildings) {
+      const bpPos = worldToScreen(s, w, h, bp.x + b.dx, bp.y + b.dy);
+      drawBuilding(
+        ctx,
+        {
+          id: -1, kind: b.kind, x: bp.x + b.dx, y: bp.y + b.dy, dir: b.dir, resource: null,
+          input: {}, output: {}, storage: {}, fuel: 0, burnLeft: 0, progress: 0,
+          crafting: null, recipe: null, splitIndex: 0, state: "parada", level: 1, oil: 0, fluid: null, charge: 0,
+        },
+        bpPos.x, bpPos.y, cell * buildingSize(b.kind), opts.time, false, false,
+      );
+    }
+    for (const cable of bp.cables ?? []) {
+      const pa = worldToScreen(s, w, h, bp.x + cable.ax + 0.5, bp.y + cable.ay + 0.2);
+      const pb = worldToScreen(s, w, h, bp.x + cable.bx + 0.5, bp.y + cable.by + 0.2);
+      ctx.strokeStyle = "rgba(30,24,18,0.85)";
+      ctx.lineWidth = Math.max(1.6, cell * 0.055);
+      ctx.beginPath();
+      ctx.moveTo(pa.x, pa.y);
+      ctx.quadraticCurveTo((pa.x + pb.x) / 2, (pa.y + pb.y) / 2 + cell * 0.3, pb.x, pb.y);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  for (const f of opts.flashes) {
+    const age = opts.time - f.at;
+    if (age < 0 || age > 0.6) continue;
+    const p = worldToScreen(s, w, h, f.x, f.y);
+    const k = 1 - age / 0.6;
+    ctx.fillStyle = `rgba(255,201,60,${(0.35 * k).toFixed(3)})`;
+    ctx.fillRect(p.x, p.y, cell, cell);
+    ctx.strokeStyle = `rgba(255,217,112,${(0.9 * k).toFixed(3)})`;
+    ctx.lineWidth = 2.5;
+    const inset = 1 + (1 - k) * cell * 0.18;
+    ctx.strokeRect(p.x + inset, p.y + inset, cell - inset * 2, cell - inset * 2);
+  }
+
+  if (opts.ghost) {
+    const g = opts.ghost;
+    const p = worldToScreen(s, w, h, g.x, g.y);
+    const ghostSize = g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "pipe" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable"
+      ? buildingSize(g.kind)
+      : 1;
+    ctx.fillStyle = g.valid ? "rgba(80,220,90,0.35)" : "rgba(229,72,77,0.45)";
+    ctx.fillRect(p.x, p.y, cell * ghostSize, cell * ghostSize);
+    ctx.strokeStyle = g.valid ? "#50dc5a" : "#e5484d";
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(p.x + 1, p.y + 1, cell * ghostSize - 2, cell * ghostSize - 2);
+    if (ghostSize >= 1 && g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "pipe" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable" && !lod) {
+      ctx.globalAlpha = 0.75;
+      drawBuilding(
+        ctx,
+        {
+          id: -1, kind: g.kind, x: g.x, y: g.y, dir: g.dir, resource: null,
+          input: {}, output: {}, storage: {}, fuel: 0, burnLeft: 0, progress: 0,
+          crafting: null, recipe: null, splitIndex: 0, state: "parada", level: 1, oil: 0, fluid: null, charge: 0,
+        },
+        p.x, p.y, cell * ghostSize, opts.time, false, false,
+      );
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  if (opts.cursor) {
+    const p = worldToScreen(s, w, h, opts.cursor.x, opts.cursor.y);
+    const pulse = 0.75 + Math.sin(opts.time * 5) * 0.25;
+    ctx.strokeStyle = `rgba(255,217,112,${pulse.toFixed(3)})`;
+    ctx.lineWidth = Math.max(2, Math.min(3.5, cell * 0.09));
+    const arm = Math.max(5, cell * 0.32);
+    const inset = Math.max(1, cell * 0.04);
+    ctx.beginPath();
+    // four corner brackets: reads as a build cursor at any zoom
+    ctx.moveTo(p.x + inset, p.y + inset + arm);
+    ctx.lineTo(p.x + inset, p.y + inset);
+    ctx.lineTo(p.x + inset + arm, p.y + inset);
+    ctx.moveTo(p.x + cell - inset - arm, p.y + inset);
+    ctx.lineTo(p.x + cell - inset, p.y + inset);
+    ctx.lineTo(p.x + cell - inset, p.y + inset + arm);
+    ctx.moveTo(p.x + cell - inset, p.y + cell - inset - arm);
+    ctx.lineTo(p.x + cell - inset, p.y + cell - inset);
+    ctx.lineTo(p.x + cell - inset - arm, p.y + cell - inset);
+    ctx.moveTo(p.x + inset + arm, p.y + cell - inset);
+    ctx.lineTo(p.x + inset, p.y + cell - inset);
+    ctx.lineTo(p.x + inset, p.y + cell - inset - arm);
+    ctx.stroke();
+  }
+}

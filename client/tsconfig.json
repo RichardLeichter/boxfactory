@@ -1,0 +1,1 @@
+{"extends":"../tsconfig.base.json","compilerOptions":{"lib":["ES2022","DOM"],"jsx":"react-jsx","types":["vite/client","react","react-dom"],"rootDir":"..","tsBuildInfoFile":"./.tsbuildinfo.client"},"include":["src/**/*"]}

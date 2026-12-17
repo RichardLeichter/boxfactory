@@ -1,1 +1,36 @@
-# boxfactory
+# BoxFactory
+
+Jogo de fábrica em blocos, visão de cima: extraia minério, ligue esteiras e máquinas, gere energia e suba do nível 1 (água) ao 7 (vazio). Criado por r_leichter.
+
+## Máquinas
+
+- **Mineradora** — sobre um nó de minério, extrai o recurso e joga na esteira de saída.
+- **Fornalha** — funde minério em lingote (ferro, cobre, ouro, titânio).
+- **Construtora** — fabrica a receita escolhida no painel: placa, fio, parafuso, placa reforçada, cabo, estrutura modular, circuitos.
+- **Montadora** — receitas de 3 ingredientes: liga de titânio, célula de urânio, bateria, computador quântico.
+- **Montadora avançada** — antimatéria e o Núcleo da Fábrica (nível 7).
+- **Refinaria** — petróleo vira plástico, borracha ou combustível.
+- **Bomba d'água** — sobre um poço de água, enche os canos.
+- **Extrator de petróleo** — sobre um poço de petróleo, bombeia para canos e tanques.
+- **Gerador a água (N1)** — 15 MW recebendo água por cano.
+- **Gerador a carvão (N2)** — 30 MW queimando carvão.
+- **Gerador a óleo (N3)** — 50 MW queimando petróleo cru por cano.
+- **Gerador a combustível (N4)** — 90 MW queimando combustível refinado.
+- **Reator nuclear (N5)** — 250 MW com célula de urânio e água de resfriamento; deixa resíduo.
+- **Reator de fusão (N6)** — 600 MW queimando cristal de energia.
+- **Gerador do vazio (N7)** — 1.500 MW queimando antimatéria.
+- **Acumulador de energia** — guarda o excedente da rede e devolve até 120 MW quando ela aperta.
+- **Poste de energia** — máquinas dentro do raio funcionam se o poste estiver ligado por cabo a um gerador. O poste grande tem raio e alcance maiores.
+- **Cabo de energia** — liga postes e geradores, formando redes separadas com produção e consumo próprios.
+- **Esteira** — arraste traçando o caminho, com curvas; níveis 2, 3 e 4 são mais rápidos.
+- **Divisor de esteira** — uma entrada repartida para três saídas.
+- **Misturador de esteira** — até três entradas juntadas numa saída.
+- **Cano** — leva água ou petróleo (sem misturar) entre bomba/extrator, tanques, refinaria e geradores.
+- **Baú de armazenamento** — guarda itens da esteira; o estoque paga construções.
+- **Silo grande** — 2×2, guarda até 5.000 itens e devolve pela saída.
+- **Tanque / tanque grande** — guardam 200 / 2.000 de água ou petróleo.
+- **Terminal de estoque** — armazém central que guarda tudo e paga construções.
+- **Depósito de resíduo** — guarda até 500 resíduos nucleares.
+- **Estação de drone** — itens voam até outra estação e saem pela seta dela.
+- **Terminal de entregas** — recebe os pedidos de entrega, sem prazo, só recompensa.
+- **Robô ajudante** — leva combustível a geradores famintos e esvazia máquinas cheias para o armazenamento.

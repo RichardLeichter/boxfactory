@@ -1,0 +1,15 @@
+{
+  "game": "BoxFactory",
+  "version": "v5+logo+menu",
+  "source": "artifact jogo-de-fabrica (exportClientManifest)",
+  "originalFiles": 20,
+  "binaryAssets": 0,
+  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts verbatim (sha256 do manifesto); api.ts/main.tsx/index.html/theme.css/globals.d.ts adaptados só na camada pública (save localStorage, bootstrap Vite, safe-area).",
+  "originalSha256": {
+    "client/src/App.tsx": "2fe6357bad09f7c4e3f8a67bb6463a4c440fc8f2cf4685733c8afef207f84ee5",
+    "client/src/game.ts": "4abfd3c70f7dd6e20413d09339c7dd046819c503d8d92d2b8157626b483d6522",
+    "client/src/sim.ts": "ad8e0783c6ea01a20a21a091aaa57563abf4690c0b51e202c65e25ec4e1cf77f",
+    "client/src/render.ts": "195a666975fac032137b943d52c7dcc735b3da533b2f5a62435d527ed63e949d",
+    "client/src/audio.ts": "5bfc4f4eb38047eab6e695e8a7ac96dfb985f322e783ccc2add799eaec83a6f3"
+  }
+}

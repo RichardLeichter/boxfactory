@@ -1,0 +1,1047 @@
+// Real-time simulation tick: generators, machines, splitter/merger, belts.
+// Per-tick lookup maps keep hundreds of belts/items cheap on a phone.
+
+import {
+  ACCUMULATOR_CAPACITY,
+  BIG_TANK_CAPACITY,
+  ROBOT_HOME,
+  SILO_CAPACITY,
+  ADVANCED_RECIPES,
+  ASSEMBLER_RECIPES,
+  CONSTRUCTOR_RECIPES,
+  DIR_VEC,
+  FURNACE_RECIPES,
+  PIPE_CAPACITY,
+  REFINERY_RECIPES,
+  TANK_CAPACITY,
+  accepts,
+  buildingById,
+  buildingCells,
+  buildingCenter,
+  computePowerNetworks,
+  countDelivery,
+  deliver,
+  firstItem,
+  key,
+  makeRobot,
+  nodePurity,
+  robotLimit,
+  terrainAt,
+  totalOf,
+  type Belt,
+  type Building,
+  type BuildingKind,
+  type Dir,
+  type GameState,
+  type ItemId,
+  type Recipe,
+  type Robot,
+} from "./game";
+
+export interface SimEvents {
+  onProduce: (item: ItemId) => void;
+  onStore: (item: ItemId) => void;
+  onDelivery?: () => void;
+  onRobotDeliver?: () => void;
+}
+
+const MINER_INTERVAL = 2;
+const BURN_TIME = 8;
+export const BELT_SPEED: Record<1 | 2 | 3 | 4, number> = { 1: 1.4, 2: 2.8, 3: 4.2, 4: 6.3 }; // cells/s
+/** Buildings farther than this from the camera simulate in 0.5s batches. */
+export const NEAR_RADIUS = 42;
+const DAY_LENGTH = 240; // seconds per full day/night cycle
+
+interface Index {
+  buildings: Map<string, Building>;
+  belts: Map<string, Belt>;
+  pipes: Map<string, import("./game").Pipe>;
+  /** cells whose belt entry slot is occupied (item with t < 0.55) */
+  busyEntry: Set<string>;
+}
+
+function buildIndex(s: GameState): Index {
+  const buildings = new Map<string, Building>();
+  for (const b of s.buildings) {
+    for (const cell of buildingCells(b)) buildings.set(key(cell.x, cell.y), b);
+  }
+  const belts = new Map<string, Belt>();
+  for (const b of s.belts) belts.set(key(b.x, b.y), b);
+  const pipes = new Map<string, import("./game").Pipe>();
+  for (const pp of s.pipes) pipes.set(key(pp.x, pp.y), pp);
+  const busyEntry = new Set<string>();
+  for (const i of s.items) if (i.t < 0.55) busyEntry.add(key(i.x, i.y));
+  return { buildings, belts, pipes, busyEntry };
+}
+
+function countProduce(s: GameState, ev: SimEvents, item: ItemId, n = 1) {
+  s.produced[item] = (s.produced[item] ?? 0) + n;
+  for (let i = 0; i < n; i++) ev.onProduce(item);
+}
+
+/** Push one item into a neighbouring cell (building or belt). True if moved. */
+function pushTo(
+  s: GameState,
+  ev: SimEvents,
+  idx: Index,
+  item: ItemId,
+  tx: number,
+  ty: number,
+  travelDir: Dir,
+): boolean {
+  const target = idx.buildings.get(key(tx, ty));
+  if (target) {
+    if (target.kind === "delivery") {
+      if (item !== s.delivery.item) return false;
+      const done = countDelivery(s, item);
+      ev.onStore(item);
+      if (done) ev.onDelivery?.();
+      return true;
+    }
+    if (!accepts(target, item, travelDir)) return false;
+    deliver(target, item);
+    if (target.kind === "chest" || target.kind === "storageTerminal" || target.kind === "silo") {
+      s.storedTotal += 1;
+      ev.onStore(item);
+    }
+    return true;
+  }
+  if (idx.belts.has(key(tx, ty)) && !idx.busyEntry.has(key(tx, ty))) {
+    s.items.push({ id: s.nextId++, item, x: tx, y: ty, t: 0.05 });
+    idx.busyEntry.add(key(tx, ty));
+    return true;
+  }
+  return false;
+}
+
+/** Try to push one item out of a machine's output buffer (front exit). */
+function tryPush(s: GameState, ev: SimEvents, idx: Index, b: Building): void {
+  const item = firstItem(b.output);
+  if (!item) return;
+  const [dx, dy] = DIR_VEC[b.dir] ?? [1, 0];
+  if (pushTo(s, ev, idx, item, b.x + dx, b.y + dy, b.dir)) {
+    b.output[item] = (b.output[item] ?? 0) - 1;
+  }
+}
+
+function tickGenerator(b: Building, dt: number): void {
+  const burnTime = b.kind === "voidGenerator" ? 60 : b.kind === "fusionReactor" ? 45 : b.kind === "fuelGenerator" ? 20 : BURN_TIME;
+  if (b.burnLeft > 0) {
+    b.burnLeft = Math.max(0, b.burnLeft - dt);
+    b.state = "gerando energia";
+  }
+  if (b.burnLeft <= 0) {
+    if (b.fuel > 0) {
+      b.fuel -= 1;
+      b.burnLeft = burnTime;
+      b.state = "gerando energia";
+    } else {
+      b.state = b.kind === "voidGenerator" ? "sem antimatéria" : b.kind === "fusionReactor" ? "sem cristal de energia" : b.kind === "fuelGenerator" ? "sem combustível" : "sem carvão";
+    }
+  }
+}
+
+function tickMiner(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number, factor: number, noPower = "sem energia"): void {
+  tryPush(s, ev, idx, b);
+  if (!b.resource) {
+    b.state = "fora de um nó";
+    return;
+  }
+  if (factor <= 0) {
+    b.state = noPower;
+    return;
+  }
+  if (totalOf(b.output) >= 5) {
+    b.state = "saída cheia";
+    return;
+  }
+  b.state = factor < 1 ? "sobrecarga: lenta" : "minerando";
+  b.progress += dt * factor * nodePurity(b.x, b.y) * (b.level === 2 ? 2 : 1);
+  if (b.progress >= MINER_INTERVAL) {
+    b.progress -= MINER_INTERVAL;
+    b.output[b.resource] = (b.output[b.resource] ?? 0) + 1;
+    countProduce(s, ev, b.resource);
+    tryPush(s, ev, idx, b);
+  }
+}
+
+function pickRecipe(b: Building, recipes: Recipe[]): Recipe | null {
+  if (b.recipe) {
+    return recipes.find((r) => r.out === b.recipe) ?? null;
+  }
+  // automatic: first recipe whose inputs are all present
+  for (const r of recipes) {
+    const ok = Object.entries(r.inputs).every(([k, v]) => (b.input[k as ItemId] ?? 0) >= (v ?? 0));
+    if (ok) return r;
+  }
+  return null;
+}
+
+function tickCrafter(
+  s: GameState,
+  ev: SimEvents,
+  idx: Index,
+  b: Building,
+  dt: number,
+  factor: number,
+  recipes: Recipe[],
+  noPower = "sem energia",
+): void {
+  tryPush(s, ev, idx, b);
+  if (!b.crafting) {
+    if (totalOf(b.input) === 0) {
+      b.state = "sem entrada";
+      return;
+    }
+    const recipe = pickRecipe(b, recipes);
+    if (!recipe) {
+      b.state = b.recipe ? "esperando ingredientes" : "sem receita";
+      return;
+    }
+    if (totalOf(b.output) >= 20) {
+      b.state = "saída cheia";
+      return;
+    }
+    if (factor <= 0) {
+      b.state = noPower;
+      return;
+    }
+    for (const [k, v] of Object.entries(recipe.inputs)) {
+      b.input[k as ItemId] = (b.input[k as ItemId] ?? 0) - (v ?? 0);
+    }
+    b.crafting = recipe.out;
+    b.progress = 0;
+  }
+  if (factor <= 0) {
+    b.state = noPower;
+    return;
+  }
+  const recipe = recipes.find((r) => r.out === b.crafting);
+  if (!recipe) {
+    b.crafting = null;
+    b.progress = 0;
+    return;
+  }
+  b.state = factor < 1 ? "sobrecarga: lenta" : "trabalhando";
+  b.progress += dt * factor * (b.level === 2 ? 2 : 1);
+  if (b.progress >= recipe.time) {
+    b.output[recipe.out] = (b.output[recipe.out] ?? 0) + recipe.n;
+    countProduce(s, ev, recipe.out, recipe.n);
+    b.crafting = null;
+    b.progress = 0;
+    tryPush(s, ev, idx, b);
+  }
+}
+
+/** Splitter: 1 input (behind) → front/left/right, strict round-robin. */
+function tickSplitter(s: GameState, ev: SimEvents, idx: Index, b: Building, factor: number, noPower = "sem energia"): void {
+  const item = firstItem(b.input);
+  if (!item) {
+    b.state = "aguardando itens";
+    return;
+  }
+  if (factor <= 0) {
+    b.state = noPower;
+    return;
+  }
+  const exits: Dir[] = [b.dir, ((b.dir + 3) % 4) as Dir, ((b.dir + 1) % 4) as Dir];
+  // try exits in round-robin order; blocked exits are skipped, item is kept
+  for (let k = 0; k < exits.length; k++) {
+    const exitIdx = (b.splitIndex + k) % exits.length;
+    const dir = exits[exitIdx] ?? b.dir;
+    const [dx, dy] = DIR_VEC[dir] ?? [1, 0];
+    if (pushTo(s, ev, idx, item, b.x + dx, b.y + dy, dir)) {
+      b.input[item] = (b.input[item] ?? 0) - 1;
+      b.splitIndex = (exitIdx + 1) % exits.length;
+      b.state = "repartindo";
+      return;
+    }
+  }
+  b.state = "saídas bloqueadas";
+}
+
+/** Merger: up to 3 inputs → 1 front output. */
+function tickMerger(s: GameState, ev: SimEvents, idx: Index, b: Building, factor: number, noPower = "sem energia"): void {
+  const item = firstItem(b.input);
+  if (!item) {
+    b.state = "aguardando itens";
+    return;
+  }
+  if (factor <= 0) {
+    b.state = noPower;
+    return;
+  }
+  const [dx, dy] = DIR_VEC[b.dir] ?? [1, 0];
+  if (pushTo(s, ev, idx, item, b.x + dx, b.y + dy, b.dir)) {
+    b.input[item] = (b.input[item] ?? 0) - 1;
+    b.state = "juntando";
+  } else {
+    b.state = "saída bloqueada";
+  }
+}
+
+// ---------- oil: extractor -> pipes/tank -> refinery (conserved floats) ----------
+
+type Fluid = "oil" | "water";
+function adjacentPipes(_s: GameState, idx: Index, b: Building, fluid: Fluid) {
+  const out: Array<{ oil: number; fluid: Fluid | null }> = [];
+  const seen = new Set<string>();
+  const own = new Set(buildingCells(b).map((c) => key(c.x, c.y)));
+  for (const cell of buildingCells(b)) {
+    for (let d = 0; d < 4; d++) {
+      const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+      const nx = cell.x + dx;
+      const ny = cell.y + dy;
+      if (own.has(key(nx, ny))) continue;
+      const pipe = idx.pipes.get(key(nx, ny));
+      if (pipe && (pipe.fluid === null || pipe.fluid === fluid) && !seen.has(`p${key(nx, ny)}`)) {
+        seen.add(`p${key(nx, ny)}`);
+        out.push(pipe);
+      }
+      const nb = idx.buildings.get(key(nx, ny));
+      if (nb && (nb.kind === "tank" || nb.kind === "bigTank") && (nb.fluid === null || nb.fluid === fluid) && !seen.has(`b${nb.id}`)) {
+        seen.add(`b${nb.id}`);
+        out.push(nb);
+      }
+    }
+  }
+  return out;
+}
+const oilCapOf = (o: { oil: number } & object) =>
+  "kind" in o && (o as Building).kind === "bigTank" ? BIG_TANK_CAPACITY
+  : "kind" in o && (o as Building).kind === "tank" ? TANK_CAPACITY
+  : PIPE_CAPACITY;
+
+function tickExtractor(s: GameState, idx: Index, b: Building, dt: number, factor: number, noPower = "sem energia"): void {
+  const fluid: Fluid = b.kind === "waterPump" ? "water" : "oil";
+  // push buffered fluid into neighbouring pipes/tanks of the same fluid
+  const targets = adjacentPipes(s, idx, b, fluid);
+  for (const t of targets) {
+    if (b.oil <= 0) break;
+    const move = Math.min(b.oil, oilCapOf(t) - t.oil, 8 * dt + 0.5);
+    if (move > 0) { b.oil -= move; t.oil += move; t.fluid = fluid; }
+  }
+  if (factor <= 0) { b.state = noPower; return; }
+  if (b.oil >= 20) { b.state = fluid === "water" ? "sem saída p/ água" : "sem saída p/ petróleo"; return; }
+  b.state = factor < 1 ? "sobrecarga: lenta" : fluid === "water" ? "bombeando água" : "bombeando petróleo";
+  b.progress += dt * factor * nodePurity(b.x, b.y);
+  if (b.progress >= 2) {
+    b.progress -= 2;
+    b.oil = Math.min(20, b.oil + 1);
+  }
+}
+
+function tickRefinery(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number, factor: number, noPower = "sem energia"): void {
+  tryPush(s, ev, idx, b);
+  const recipe = REFINERY_RECIPES.find((r) => r.out === (b.recipe ?? "plastic")) ?? REFINERY_RECIPES[0]!;
+  if (!b.crafting) {
+    // pull oil from neighbouring pipes/tanks into the intake buffer
+    if (b.oil < recipe.oil) {
+      for (const t of adjacentPipes(s, idx, b, "oil")) {
+        if (b.oil >= recipe.oil) break;
+        const move = Math.min(t.oil, recipe.oil - b.oil, 8 * dt + 0.5);
+        if (move > 0) { t.oil -= move; b.oil += move; if (t.oil <= 0.001) t.fluid = null; }
+      }
+    }
+    if (b.oil < recipe.oil) { b.state = "sem petróleo"; return; }
+    if (factor <= 0) { b.state = noPower; return; }
+    if (totalOf(b.output) >= 20) { b.state = "saída cheia"; return; }
+    b.oil -= recipe.oil;
+    b.crafting = recipe.out;
+    b.progress = 0;
+  }
+  if (factor <= 0) { b.state = noPower; return; }
+  const cur = REFINERY_RECIPES.find((r) => r.out === b.crafting) ?? recipe;
+  b.state = factor < 1 ? "sobrecarga: lenta" : "refinando";
+  b.progress += dt * factor;
+  if (b.progress >= cur.time) {
+    b.output[cur.out] = (b.output[cur.out] ?? 0) + cur.n;
+    countProduce(s, ev, cur.out, cur.n);
+    b.crafting = null;
+    b.progress = 0;
+    tryPush(s, ev, idx, b);
+  }
+}
+
+/** Pipe flow: equalise neighbours (right/down only, so no double moves).
+ *  Oil is conserved exactly — amounts only move between cells/tanks. */
+function tickPipes(s: GameState, idx: Index, dt: number, near: (x: number, y: number) => boolean): void {
+  const rate = 7 * dt;
+  for (const pipe of s.pipes) {
+    if (!near(pipe.x, pipe.y)) continue;
+    for (const [dx, dy] of [[1, 0], [0, 1]] as const) {
+      const nb = idx.pipes.get(key(pipe.x + dx, pipe.y + dy));
+      if (!nb) continue;
+      if (pipe.fluid && nb.fluid && pipe.fluid !== nb.fluid) continue; // never mix
+      const diff = pipe.oil - nb.oil;
+      const move = Math.max(-rate, Math.min(rate, diff * 0.45));
+      const clamped = move > 0 ? Math.min(move, PIPE_CAPACITY - nb.oil, pipe.oil)
+        : Math.max(move, -PIPE_CAPACITY + pipe.oil, -nb.oil);
+      pipe.oil -= clamped;
+      nb.oil += clamped;
+      if (clamped > 0 && pipe.fluid) nb.fluid = pipe.fluid;
+      if (clamped < 0 && nb.fluid) pipe.fluid = nb.fluid;
+      if (pipe.oil <= 0.001) { pipe.oil = Math.max(0, pipe.oil); pipe.fluid = null; }
+      if (nb.oil <= 0.001) { nb.oil = Math.max(0, nb.oil); nb.fluid = null; }
+    }
+    // pipe <-> adjacent tank: balance fill ratios (same fluid only)
+    const seenTanks = new Set<number>();
+    for (let d = 0; d < 4; d++) {
+      const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+      const nb = idx.buildings.get(key(pipe.x + dx, pipe.y + dy));
+      if (!nb || (nb.kind !== "tank" && nb.kind !== "bigTank") || seenTanks.has(nb.id)) continue;
+      seenTanks.add(nb.id);
+      if (pipe.fluid && nb.fluid && pipe.fluid !== nb.fluid) continue;
+      const tankCap = nb.kind === "bigTank" ? BIG_TANK_CAPACITY : TANK_CAPACITY;
+      const pipeRatio = pipe.oil / PIPE_CAPACITY;
+      const tankRatio = nb.oil / tankCap;
+      const diff = (pipeRatio - tankRatio) * PIPE_CAPACITY;
+      const move = Math.max(-rate, Math.min(rate, diff * 0.4));
+      const clamped = move > 0 ? Math.min(move, tankCap - nb.oil, pipe.oil)
+        : Math.max(move, -PIPE_CAPACITY + pipe.oil, -nb.oil);
+      pipe.oil -= clamped;
+      nb.oil += clamped;
+      if (clamped > 0 && pipe.fluid) nb.fluid = pipe.fluid;
+      if (clamped < 0 && nb.fluid) pipe.fluid = nb.fluid;
+      if (pipe.oil <= 0.001) { pipe.oil = Math.max(0, pipe.oil); pipe.fluid = null; }
+      if (nb.oil <= 0.001) { nb.oil = Math.max(0, nb.oil); nb.fluid = null; }
+    }
+  }
+}
+
+/** Fluid generators (N1 water / N3 crude oil): pull from adjacent pipes or
+ *  tank into a small intake, burn 2 fluid per 10s of generation. */
+function tickFluidGenerator(s: GameState, idx: Index, b: Building, dt: number): void {
+  const fluid: Fluid = b.kind === "hydroGenerator" ? "water" : "oil";
+  if (b.oil < 6) {
+    for (const t of adjacentPipes(s, idx, b, fluid)) {
+      if (b.oil >= 6) break;
+      const move = Math.min(t.oil, 6 - b.oil, 8 * dt + 0.5);
+      if (move > 0) { t.oil -= move; b.oil += move; if (t.oil <= 0.001) t.fluid = null; }
+    }
+  }
+  if (b.burnLeft > 0) {
+    b.burnLeft = Math.max(0, b.burnLeft - dt);
+    b.state = "gerando energia";
+  }
+  if (b.burnLeft <= 0) {
+    if (b.oil >= 2) {
+      b.oil -= 2;
+      b.burnLeft = 10;
+      b.state = "gerando energia";
+    } else {
+      b.state = fluid === "water" ? "sem água" : "sem petróleo";
+    }
+  }
+}
+
+/** Nuclear reactor (N5): uranium cell + cooling water -> 250 MW + waste.
+ *  Waste lands in the output buffer; if it cannot leave, the next cycle
+ *  simply waits — logistics, never punishment. */
+function tickNuclear(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number): void {
+  tryPush(s, ev, idx, b);
+  if (b.oil < 20) {
+    for (const t of adjacentPipes(s, idx, b, "water")) {
+      if (b.oil >= 20) break;
+      const move = Math.min(t.oil, 20 - b.oil, 8 * dt + 0.5);
+      if (move > 0) { t.oil -= move; b.oil += move; if (t.oil <= 0.001) t.fluid = null; }
+    }
+  }
+  if (b.burnLeft > 0) {
+    b.burnLeft = Math.max(0, b.burnLeft - dt);
+    b.state = "gerando energia";
+    if (b.burnLeft <= 0) {
+      b.output.nuclearWaste = (b.output.nuclearWaste ?? 0) + 1;
+      countProduce(s, ev, "nuclearWaste");
+      tryPush(s, ev, idx, b);
+    }
+    return;
+  }
+  if (totalOf(b.output) >= 20) { b.state = "resíduo aguardando saída"; return; }
+  if (b.fuel <= 0) { b.state = "sem célula de urânio"; return; }
+  if (b.oil < 5) { b.state = "sem água de resfriamento"; return; }
+  b.fuel -= 1;
+  b.oil -= 5;
+  b.burnLeft = 60;
+  b.state = "gerando energia";
+}
+
+// ---------- cargo drones between pads (no collision, gentle flight) ----------
+
+function tickDrones(s: GameState, ev: SimEvents, idx: Index, dt: number, powerOf: (b: Building) => { factor: number; connected: boolean }): void {
+  const pads = s.buildings.filter((b) => b.kind === "dronePad");
+  for (const pad of pads) {
+    tryPush(s, ev, idx, pad);
+    pad.state = powerOf(pad).factor <= 0
+      ? powerOf(pad).connected ? "sem energia" : "sem ligação"
+      : pads.length < 2 ? "precisa de outra estação" : totalOf(pad.input) > 0 ? "aguardando drone" : "pronta";
+  }
+  // launch: one drone per pad, up to 10 of the first waiting item;
+  // a pad without connection/power simply waits (sem ligação/sem energia)
+  if (pads.length >= 2) {
+    for (const pad of pads) {
+      if (powerOf(pad).factor <= 0) continue;
+      if (s.drones.some((d) => d.fromId === pad.id && d.phase === "go")) continue;
+      const item = firstItem(pad.input);
+      if (!item) continue;
+      let best: Building | null = null;
+      let bestDist = Infinity;
+      for (const other of pads) {
+        if (other.id === pad.id) continue;
+        const dist = Math.hypot(other.x - pad.x, other.y - pad.y);
+        if (dist < bestDist) { bestDist = dist; best = other; }
+      }
+      if (!best) continue;
+      const count = Math.min(pad.level === 2 ? 20 : 10, pad.input[item] ?? 0);
+      pad.input[item] = (pad.input[item] ?? 0) - count;
+      s.drones.push({ id: s.nextId++, x: pad.x + 0.5, y: pad.y + 0.5, fromId: pad.id, toId: best.id, item, count, phase: "go" });
+      pad.state = "drone a caminho";
+    }
+  }
+  const baseSpeed = pads.some((pad) => pad.level === 2) ? 11 : 6;
+  const done = new Set<number>();
+  for (const drone of s.drones) {
+    const target = s.buildings.find((b) => b.id === (drone.phase === "go" ? drone.toId : drone.fromId));
+    if (!target) {
+      // pad demolished mid-flight: cargo returns to inventory, nothing lost
+      if (drone.item && drone.count > 0) s.inventory[drone.item] = (s.inventory[drone.item] ?? 0) + drone.count;
+      done.add(drone.id);
+      continue;
+    }
+    const tx = target.x + 0.5;
+    const ty = target.y + 0.5;
+    const dist = Math.hypot(tx - drone.x, ty - drone.y);
+    const origin = pads.find((pad) => pad.id === drone.fromId);
+    const speed = baseSpeed * Math.max(origin ? powerOf(origin).factor : 0, 0.15); // slow but never stuck
+    const step = speed * dt;
+    if (dist > step) {
+      drone.x += ((tx - drone.x) / dist) * step;
+      drone.y += ((ty - drone.y) / dist) * step;
+      continue;
+    }
+    drone.x = tx;
+    drone.y = ty;
+    if (drone.phase === "go") {
+      if (drone.item && drone.count > 0) {
+        if (totalOf(target.output) + drone.count > 60) continue; // hover until room
+        target.output[drone.item] = (target.output[drone.item] ?? 0) + drone.count;
+        s.droneDeliveries += 1;
+        ev.onStore(drone.item);
+      }
+      drone.item = null;
+      drone.count = 0;
+      drone.phase = "return";
+    } else {
+      done.add(drone.id);
+    }
+  }
+  if (done.size) s.drones = s.drones.filter((d) => !done.has(d.id));
+}
+
+function tickBelts(s: GameState, ev: SimEvents, idx: Index, dt: number, factor: number, near: (x: number, y: number) => boolean): void {
+  if (factor <= 0 || s.items.length === 0) return;
+  const byCell = new Map<string, typeof s.items>();
+  for (const it of s.items) {
+    const k = key(it.x, it.y);
+    const arr = byCell.get(k);
+    if (arr) arr.push(it);
+    else byCell.set(k, [it]);
+  }
+  const ordered = s.items.filter((i) => near(i.x, i.y)).sort((a, b) => b.t - a.t);
+  const removed = new Set<number>();
+  for (const it of ordered) {
+    const belt = idx.belts.get(key(it.x, it.y));
+    if (!belt) {
+      removed.add(it.id);
+      continue;
+    }
+    const [dx, dy] = DIR_VEC[belt.dir] ?? [1, 0];
+    const newT = it.t + BELT_SPEED[belt.tier] * factor * dt;
+    if (newT < 1) {
+      const ahead = (byCell.get(key(it.x, it.y)) ?? []).some(
+        (o) => o.id !== it.id && !removed.has(o.id) && o.t > it.t && o.t - newT < 0.45,
+      );
+      if (!ahead) it.t = newT;
+      continue;
+    }
+    const nx = it.x + dx;
+    const ny = it.y + dy;
+    const targetBuilding = idx.buildings.get(key(nx, ny));
+    if (targetBuilding) {
+      if (targetBuilding.kind === "delivery" && it.item === s.delivery.item) {
+        const done = countDelivery(s, it.item);
+        ev.onStore(it.item);
+        if (done) ev.onDelivery?.();
+        removed.add(it.id);
+      } else if (targetBuilding.kind !== "delivery" && accepts(targetBuilding, it.item, belt.dir)) {
+        deliver(targetBuilding, it.item);
+        if (targetBuilding.kind === "chest" || targetBuilding.kind === "storageTerminal" || targetBuilding.kind === "silo") {
+          s.storedTotal += 1;
+          ev.onStore(it.item);
+        }
+        removed.add(it.id);
+      } else {
+        it.t = 1;
+      }
+      continue;
+    }
+    if (idx.belts.has(key(nx, ny))) {
+      const blocked = (byCell.get(key(nx, ny)) ?? []).some(
+        (o) => o.id !== it.id && !removed.has(o.id) && o.t < 0.55,
+      );
+      if (!blocked) {
+        // move between cell buckets
+        const from = byCell.get(key(it.x, it.y));
+        if (from) {
+          const at = from.indexOf(it);
+          if (at >= 0) from.splice(at, 1);
+        }
+        it.x = nx;
+        it.y = ny;
+        it.t = Math.min(newT - 1, 0.4);
+        const to = byCell.get(key(nx, ny));
+        if (to) to.push(it);
+        else byCell.set(key(nx, ny), [it]);
+      } else {
+        it.t = 1;
+      }
+      continue;
+    }
+    it.t = 1; // end of the line: wait at the edge
+  }
+  if (removed.size > 0) s.items = s.items.filter((i) => !removed.has(i.id));
+}
+
+/** Silo: stores what arrives and feeds stored items out of its arrow side
+ *  (one every 0.5s, belt entry rules still apply). */
+function tickSilo(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number): void {
+  b.state = `guardando ${totalOf(b.storage)}/${SILO_CAPACITY}`;
+  b.progress += dt;
+  if (b.progress < 0.5) return;
+  const item = firstItem(b.storage);
+  if (!item) { b.progress = 0; return; }
+  const tx = b.dir === 0 ? b.x + 2 : b.dir === 2 ? b.x - 1 : b.x;
+  const ty = b.dir === 1 ? b.y + 2 : b.dir === 3 ? b.y - 1 : b.y;
+  if (pushTo(s, ev, idx, item, tx, ty, b.dir)) {
+    b.storage[item] = (b.storage[item] ?? 0) - 1;
+    b.progress = 0;
+  }
+}
+
+function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number, factor: number, noPower = "sem energia"): void {
+  switch (b.kind) {
+    case "miner": tickMiner(s, ev, idx, b, dt, factor, noPower); break;
+    case "furnace": tickCrafter(s, ev, idx, b, dt, factor, FURNACE_RECIPES, noPower); break;
+    case "constructor": tickCrafter(s, ev, idx, b, dt, factor, CONSTRUCTOR_RECIPES, noPower); break;
+    case "assembler": tickCrafter(s, ev, idx, b, dt, factor, ASSEMBLER_RECIPES, noPower); break;
+    case "advancedAssembler": tickCrafter(s, ev, idx, b, dt, factor, ADVANCED_RECIPES, noPower); break;
+    case "silo": tickSilo(s, ev, idx, b, dt); break;
+    case "powerPole":
+    case "bigPowerPole":
+      break; // state (rede X · MW) is set from the network pass in tick()
+    case "nuclearReactor": tickNuclear(s, ev, idx, b, dt); break;
+    case "accumulator": b.state = `carga ${Math.floor(b.charge)}/${ACCUMULATOR_CAPACITY}`; break;
+    case "storageTerminal": b.state = "armazenando"; break;
+    case "wasteStorage": b.state = `resíduo ${totalOf(b.storage)}/500`; break;
+    case "splitter": {
+      // far batches push several times so throughput matches near simulation
+      const tries = Math.max(1, Math.round(dt / 0.05));
+      for (let i = 0; i < tries; i++) tickSplitter(s, ev, idx, b, factor, noPower);
+      break;
+    }
+    case "merger": {
+      const tries = Math.max(1, Math.round(dt / 0.05));
+      for (let i = 0; i < tries; i++) tickMerger(s, ev, idx, b, factor, noPower);
+      break;
+    }
+    case "extractor":
+    case "waterPump": tickExtractor(s, idx, b, dt, factor, noPower); break;
+    case "hydroGenerator":
+    case "oilGenerator": tickFluidGenerator(s, idx, b, dt); break;
+    case "refinery": tickRefinery(s, ev, idx, b, dt, factor, noPower); break;
+    case "tank": b.state = `${b.fluid === "water" ? "água" : "petróleo"} ${Math.floor(b.oil)}/${TANK_CAPACITY}`; break;
+    case "bigTank": b.state = `${b.fluid === "water" ? "água" : "petróleo"} ${Math.floor(b.oil)}/${BIG_TANK_CAPACITY}`; break;
+    case "chest": b.state = "armazenando"; break;
+    case "delivery": b.state = `pedido: ${s.delivery.delivered}/${s.delivery.need}`; break;
+    case "lamp": b.state = "decorando"; break;
+    case "fence": b.state = "decorando"; break;
+    case "sign": b.state = "decorando"; break;
+    case "generator":
+    case "fuelGenerator":
+    case "fusionReactor":
+    case "voidGenerator":
+    case "dronePad":
+      break; // handled globally below
+  }
+}
+
+// ---------- helper robots: calm logistics on little wheels ----------
+// One robot from the start (research adds up to 4). Tasks, in order:
+//  1. a hungry generator (fuel <= 2) gets up to 5 fuel fetched from the
+//     nearest chest/silo/terminal holding it, or from the player's stock;
+//  2. a machine with a full-ish output (>= 8 items) is emptied (up to 10)
+//     into the nearest chest/silo/terminal, or back to the player's stock.
+// Movement is light A* on the grid (buildings/trees/water block, belts and
+// pipes are drive-over); if no path exists the robot trundles straight.
+// Toggle in Extra/menu: off = parked where it is, cargo kept.
+
+const ROBOT_FUEL: Partial<Record<string, { item: ItemId; cap: number }>> = {
+  generator: { item: "coal", cap: 20 },
+  fuelGenerator: { item: "fuel", cap: 20 },
+  nuclearReactor: { item: "uraniumCell", cap: 10 },
+  fusionReactor: { item: "energyCrystal", cap: 10 },
+  voidGenerator: { item: "antimatterCell", cap: 10 },
+};
+const ROBOT_SPEED = 3.4; // cells/s
+
+function robotPassable(blocked: Set<string>, x: number, y: number): boolean {
+  if (x < 0 || y < 0 || x >= 160 || y >= 160) return false;
+  if (blocked.has(key(x, y))) return false;
+  const t = terrainAt(x, y);
+  return t !== "tree" && t !== "water";
+}
+
+/** Light A* between cells; capped expansions, straight-line fallback. */
+function robotPath(s: GameState, from: { x: number; y: number }, to: { x: number; y: number }): Array<{ x: number; y: number }> {
+  const start = { x: Math.floor(from.x), y: Math.floor(from.y) };
+  if (start.x === to.x && start.y === to.y) return [];
+  const blocked = new Set<string>();
+  for (const b of s.buildings) for (const cell of buildingCells(b)) blocked.add(key(cell.x, cell.y));
+  blocked.delete(key(start.x, start.y));
+  if (!robotPassable(blocked, to.x, to.y)) return [to];
+  const open: Array<{ x: number; y: number; f: number }> = [{ ...start, f: 0 }];
+  const came = new Map<string, string>();
+  const gScore = new Map<string, number>([[key(start.x, start.y), 0]]);
+  const closed = new Set<string>();
+  let expansions = 0;
+  while (open.length && expansions < 6000) {
+    let bestIdx = 0;
+    for (let i = 1; i < open.length; i++) if ((open[i]?.f ?? Infinity) < (open[bestIdx]?.f ?? Infinity)) bestIdx = i;
+    const cur = open.splice(bestIdx, 1)[0]!;
+    const ck = key(cur.x, cur.y);
+    if (closed.has(ck)) continue;
+    closed.add(ck);
+    expansions += 1;
+    if (cur.x === to.x && cur.y === to.y) {
+      const path: Array<{ x: number; y: number }> = [];
+      let k = ck;
+      while (k !== key(start.x, start.y)) {
+        const [px = 0, py = 0] = k.split(",").map(Number);
+        path.push({ x: px, y: py });
+        k = came.get(k) ?? key(start.x, start.y);
+      }
+      return path.reverse();
+    }
+    const g = gScore.get(ck) ?? 0;
+    for (let d = 0; d < 4; d++) {
+      const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      if (!robotPassable(blocked, nx, ny)) continue;
+      const nk = key(nx, ny);
+      if (closed.has(nk)) continue;
+      const ng = g + 1;
+      if (ng < (gScore.get(nk) ?? Infinity)) {
+        gScore.set(nk, ng);
+        came.set(nk, ck);
+        open.push({ x: nx, y: ny, f: ng + Math.abs(to.x - nx) + Math.abs(to.y - ny) });
+      }
+    }
+  }
+  return [to]; // no path found: trundle straight (no complex collision)
+}
+
+/** Nearest free cell beside a building footprint, for the robot to stand. */
+function robotStandCell(s: GameState, robot: Robot, b: Building): { x: number; y: number } {
+  const blocked = new Set<string>();
+  for (const o of s.buildings) for (const cell of buildingCells(o)) blocked.add(key(cell.x, cell.y));
+  const own = new Set(buildingCells(b).map((c) => key(c.x, c.y)));
+  let best: { x: number; y: number } | null = null;
+  let bestDist = Infinity;
+  for (const cell of buildingCells(b)) {
+    for (let d = 0; d < 4; d++) {
+      const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+      const nx = cell.x + dx;
+      const ny = cell.y + dy;
+      if (own.has(key(nx, ny)) || !robotPassable(blocked, nx, ny)) continue;
+      const dist = Math.hypot(nx + 0.5 - robot.x, ny + 0.5 - robot.y);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = { x: nx, y: ny };
+      }
+    }
+  }
+  if (best) return best;
+  const c = buildingCenter(b);
+  return { x: Math.floor(c.x), y: Math.floor(c.y) };
+}
+
+function robotStorageSpace(b: Building): number {
+  if (b.kind === "silo") return Math.max(0, SILO_CAPACITY - totalOf(b.storage));
+  return Infinity;
+}
+function isRobotStorage(b: Building): boolean {
+  return b.kind === "chest" || b.kind === "storageTerminal" || b.kind === "silo";
+}
+
+function robotReset(robot: Robot, scan = 0.4): void {
+  robot.phase = "idle";
+  robot.task = null;
+  robot.sourceId = null;
+  robot.targetId = null;
+  robot.path = [];
+  robot.scan = scan;
+}
+
+function robotFindTask(s: GameState, robot: Robot): void {
+  const others = s.robots.filter((r) => r.id !== robot.id);
+  const takenTargets = new Set(others.map((r) => r.targetId).filter((v) => v !== null));
+  const takenSources = new Set(others.map((r) => r.sourceId).filter((v) => v !== null));
+  const distTo = (b: Building) => {
+    const c = buildingCenter(b);
+    return Math.hypot(c.x - robot.x, c.y - robot.y);
+  };
+  // 1) hungry generator
+  const hungry = s.buildings
+    .filter((b) => {
+      const fuel = ROBOT_FUEL[b.kind];
+      return fuel && b.fuel <= 2 && !takenTargets.has(b.id);
+    })
+    .sort((a, b) => distTo(a) - distTo(b));
+  for (const gen of hungry) {
+    const fuel = ROBOT_FUEL[gen.kind]!;
+    const source = s.buildings
+      .filter((b) => isRobotStorage(b) && (b.storage[fuel.item] ?? 0) > 0)
+      .sort((a, b) => distTo(a) - distTo(b))[0];
+    const fromStock = (s.inventory[fuel.item] ?? 0) > 0 || s.creative;
+    if (!source && !fromStock) continue;
+    robot.task = "fuel";
+    robot.carryItem = fuel.item;
+    robot.carryCount = 0;
+    robot.targetId = gen.id;
+    if (source) {
+      robot.sourceId = source.id;
+      robot.phase = "toSource";
+      robot.path = robotPath(s, robot, robotStandCell(s, robot, source));
+    } else {
+      // straight from the player's stock (creative: stock untouched)
+      const want = Math.min(5, fuel.cap - gen.fuel);
+      const take = s.creative ? want : Math.min(want, s.inventory[fuel.item] ?? 0);
+      if (take <= 0) continue;
+      if (!s.creative) s.inventory[fuel.item] = (s.inventory[fuel.item] ?? 0) - take;
+      robot.carryCount = take;
+      robot.sourceId = null;
+      robot.phase = "toTarget";
+      robot.path = robotPath(s, robot, robotStandCell(s, robot, gen));
+    }
+    return;
+  }
+  // 2) full machine output -> storage
+  const full = s.buildings
+    .filter((b) => {
+      const kinds: BuildingKind[] = ["miner", "furnace", "constructor", "assembler", "advancedAssembler", "refinery", "nuclearReactor"];
+      return kinds.includes(b.kind) && !takenSources.has(b.id) &&
+        (totalOf(b.output) >= 8 || b.state === "saída cheia") && totalOf(b.output) > 0;
+    })
+    .sort((a, b) => distTo(a) - distTo(b));
+  const machine = full[0];
+  if (machine) {
+    const dest = s.buildings
+      .filter((b) => isRobotStorage(b) && robotStorageSpace(b) > 0)
+      .sort((a, b) => distTo(a) - distTo(b))[0];
+    robot.task = "collect";
+    robot.carryItem = null;
+    robot.carryCount = 0;
+    robot.sourceId = machine.id;
+    robot.targetId = dest ? dest.id : null;
+    robot.phase = "toSource";
+    robot.path = robotPath(s, robot, robotStandCell(s, robot, machine));
+    return;
+  }
+  robot.scan = 1;
+}
+
+function robotArrive(s: GameState, ev: SimEvents, robot: Robot): void {
+  if (robot.phase === "toSource") {
+    const source = robot.sourceId !== null ? buildingById(s, robot.sourceId) : undefined;
+    if (!source) { robotReset(robot); return; }
+    if (robot.task === "fuel" && robot.carryItem) {
+      const target = robot.targetId !== null ? buildingById(s, robot.targetId) : undefined;
+      const fuel = target ? ROBOT_FUEL[target.kind] : undefined;
+      const want = Math.min(5, fuel && target ? fuel.cap - target.fuel : 5);
+      const take = Math.min(want, source.storage[robot.carryItem] ?? 0);
+      if (take <= 0) { robotReset(robot); return; }
+      source.storage[robot.carryItem] = (source.storage[robot.carryItem] ?? 0) - take;
+      robot.carryCount = take;
+    } else if (robot.task === "collect") {
+      const item = firstItem(source.output);
+      if (!item) { robotReset(robot); return; }
+      const take = Math.min(10, source.output[item] ?? 0);
+      source.output[item] = (source.output[item] ?? 0) - take;
+      robot.carryItem = item;
+      robot.carryCount = take;
+    } else {
+      robotReset(robot);
+      return;
+    }
+    const target = robot.targetId !== null ? buildingById(s, robot.targetId) : undefined;
+    robot.phase = "toTarget";
+    robot.path = target
+      ? robotPath(s, robot, robotStandCell(s, robot, target))
+      : robotPath(s, robot, { x: Math.floor(ROBOT_HOME.x), y: Math.floor(ROBOT_HOME.y) });
+    return;
+  }
+  if (robot.phase === "toTarget") {
+    const item = robot.carryItem;
+    if (item && robot.carryCount > 0) {
+      const target = robot.targetId !== null ? buildingById(s, robot.targetId) : undefined;
+      let left = robot.carryCount;
+      if (target && robot.task === "fuel") {
+        const fuel = ROBOT_FUEL[target.kind];
+        const add = Math.min(left, fuel ? fuel.cap - target.fuel : left);
+        target.fuel += Math.max(0, add);
+        left -= Math.max(0, add);
+      } else if (target && isRobotStorage(target)) {
+        const add = Math.min(left, robotStorageSpace(target));
+        target.storage[item] = (target.storage[item] ?? 0) + add;
+        left -= add;
+        if (add > 0) ev.onStore(item);
+      }
+      if (left > 0) {
+        // leftovers go back to the player's stock (direct: creative-safe)
+        s.inventory[item] = (s.inventory[item] ?? 0) + left;
+        s.inventoryCoal = s.inventory.coal ?? 0;
+      }
+      s.robotDeliveries += 1;
+      ev.onRobotDeliver?.();
+    }
+    robot.carryItem = null;
+    robot.carryCount = 0;
+    robotReset(robot, 0.3);
+    return;
+  }
+  robotReset(robot, 0.8);
+}
+
+function tickRobots(s: GameState, ev: SimEvents, dt: number): void {
+  while (s.robots.length < robotLimit(s)) {
+    s.robots.push(makeRobot(s.nextId++, s.robots.length));
+  }
+  if (!s.robotEnabled) return; // parked, cargo kept
+  for (const robot of s.robots) {
+    if (robot.phase === "idle") {
+      robot.scan -= dt;
+      if (robot.scan <= 0) robotFindTask(s, robot);
+      continue;
+    }
+    const next = robot.path[0];
+    if (!next) {
+      robotArrive(s, ev, robot);
+      continue;
+    }
+    const tx = next.x + 0.5;
+    const ty = next.y + 0.5;
+    const dist = Math.hypot(tx - robot.x, ty - robot.y);
+    const step = ROBOT_SPEED * dt;
+    if (dist <= step) {
+      robot.x = tx;
+      robot.y = ty;
+      robot.path.shift();
+      if (!robot.path.length) robotArrive(s, ev, robot);
+    } else {
+      robot.x += ((tx - robot.x) / dist) * step;
+      robot.y += ((ty - robot.y) / dist) * step;
+    }
+  }
+}
+
+/**
+ * Simulation budget: buildings/belts/pipes near the camera tick every frame;
+ * everything farther accumulates and ticks in one batch every 0.25s with the
+ * full elapsed dt (splitter/merger push repeatedly, belts sub-step), so a
+ * huge world costs roughly the visible area — production far away is real,
+ * just coarser. Items and oil are conserved in both paths.
+ */
+export function tick(s: GameState, ev: SimEvents, dt: number): void {
+  if (dt <= 0) return;
+  s.playSeconds += dt;
+  const explore = Math.hypot(s.camera.x - 8.5, s.camera.y - 8.5);
+  if (explore > s.maxExplore) s.maxExplore = explore;
+  if (s.fixDay) {
+    const target = 0.42;
+    let diff = target - s.dayTime;
+    if (diff > 0.5) diff -= 1;
+    if (diff < -0.5) diff += 1;
+    s.dayTime = (s.dayTime + Math.max(-dt / 20, Math.min(dt / 20, diff)) + 1) % 1;
+  } else {
+    s.dayTime = (s.dayTime + dt / DAY_LENGTH) % 1;
+  }
+  for (const b of s.buildings) {
+    if (b.kind === "generator" || b.kind === "fuelGenerator" || b.kind === "fusionReactor" || b.kind === "voidGenerator") tickGenerator(b, dt);
+  }
+  // separate wired networks: each balances on its own (overload, if any,
+  // slows only that network); unconnected machines simply don't run
+  const nets = computePowerNetworks(s);
+  const powerOf = (b: Building) =>
+    nets.byBuilding.get(b.id) ?? { networkId: null, connected: false, factor: 0 };
+  for (const net of nets.networks) {
+    // accumulators of this network: charge from surplus, drain on deficit
+    const accs = net.accumulatorIds
+      .map((id) => buildingById(s, id))
+      .filter((b): b is Building => Boolean(b));
+    if (accs.length) {
+      const surplus = net.capacity - net.discharge - net.demand;
+      if (surplus > 0) {
+        let budget = Math.min(surplus, 50 * accs.length) * dt * 0.6;
+        for (const acc of accs) {
+          if (budget <= 0) break;
+          const add = Math.min(ACCUMULATOR_CAPACITY - acc.charge, budget);
+          acc.charge += add;
+          budget -= add;
+        }
+      } else if (net.discharge > 0) {
+        let drain = net.discharge * dt * 0.85;
+        for (const acc of accs) {
+          if (drain <= 0) break;
+          const take = Math.min(acc.charge, drain);
+          acc.charge -= take;
+          drain -= take;
+        }
+      }
+    }
+    for (const poleId of net.poleIds) {
+      const pole = buildingById(s, poleId);
+      if (pole) {
+        pole.state = net.generatorIds.length
+          ? `rede ${net.id} · ${Math.round(net.capacity)}/${Math.round(net.demand)} MW`
+          : `rede ${net.id} · sem gerador`;
+      }
+    }
+  }
+  const idx = buildIndex(s);
+  const cx = s.camera.x;
+  const cy = s.camera.y;
+  const near = (x: number, y: number) => Math.abs(x - cx) <= NEAR_RADIUS && Math.abs(y - cy) <= NEAR_RADIUS;
+  const far = (x: number, y: number) => !near(x, y);
+
+  const tickOne = (b: Building, stepDt: number) => {
+    const bp = powerOf(b);
+    tickBuilding(s, ev, idx, b, stepDt, bp.factor, bp.connected ? "sem energia" : "sem ligação");
+  };
+  for (const b of s.buildings) if (near(b.x, b.y)) tickOne(b, dt);
+  tickPipes(s, idx, dt, near);
+  tickBelts(s, ev, idx, dt, 1, near); // belts draw no power; cables are for machines
+  tickDrones(s, ev, idx, dt, powerOf);
+  tickRobots(s, ev, dt);
+
+  s.farAccum += dt;
+  if (s.farAccum >= 0.25) {
+    const farDt = s.farAccum;
+    s.farAccum = 0;
+    for (const b of s.buildings) if (far(b.x, b.y)) tickOne(b, farDt);
+    tickPipes(s, idx, farDt, far);
+    // sub-step far belts so fast tiers keep their speed in batches
+    const steps = Math.max(1, Math.round(farDt / 0.06));
+    for (let i = 0; i < steps; i++) tickBelts(s, ev, idx, farDt / steps, 1, far);
+  }
+}
