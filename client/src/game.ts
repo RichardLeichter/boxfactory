@@ -189,7 +189,8 @@ export type BuildingKind =
   | "powerPole"
   | "bigPowerPole"
   | "silo"
-  | "bigTank";
+  | "bigTank"
+  | "trainStation";
 
 export const BUILDING_LABEL: Record<BuildingKind, string> = {
   miner: "Mineradora",
@@ -223,6 +224,7 @@ export const BUILDING_LABEL: Record<BuildingKind, string> = {
   bigPowerPole: "Poste grande de energia",
   silo: "Silo grande",
   bigTank: "Tanque grande",
+  trainStation: "Estação de trem",
 };
 
 export const BUILDING_DESC: Record<BuildingKind, string> = {
@@ -257,6 +259,7 @@ export const BUILDING_DESC: Record<BuildingKind, string> = {
   bigPowerPole: "Poste grande: raio de cobertura e alcance de cabo bem maiores (14 células). Ideal para ligar áreas distantes da fábrica com poucos postes.",
   silo: "Silo grande 2×2: guarda até 5.000 itens que chegam por esteira, o estoque dele paga construções e ele devolve itens pela seta de saída (gire no painel). Pesquisa Armazenamento grande (nível 3).",
   bigTank: "Tanque grande 2×2: guarda até 2.000 de água ou petróleo (10× o tanque comum). Canos enchem e esvaziam por qualquer lado. Pesquisa Armazenamento grande (nível 3).",
+  trainStation: "Estação da ferrovia (pesquisa Ferrovia, nível 4): coloque encostada num trilho. No modo Carga, esteiras enchem o estoque dela e o trem leva até 50 itens; no modo Descarga, o trem entrega aqui e a seta empurra para a esteira. Compre o trem no painel da estação.",
 };
 
 export const POWER_USE: Record<BuildingKind, number> = {
@@ -291,6 +294,7 @@ export const POWER_USE: Record<BuildingKind, number> = {
   bigPowerPole: 0,
   silo: 0,
   bigTank: 0,
+  trainStation: 0,
 };
 export const HYDRO_MW = 15;
 export const GENERATOR_MW = 30;
@@ -406,8 +410,13 @@ export const BUILD_COST: Record<BuildingKind, Cost> = {
   bigPowerPole: { ironPlate: 6, copperWire: 8, cable: 2 },
   silo: { ironPlate: 40, copperWire: 10 },
   bigTank: { ironPlate: 35, copperWire: 10 },
+  trainStation: { ironPlate: 25, copperWire: 10 },
 };
 export const PIPE_COST: Cost = { ironPlate: 1 };
+export const RAIL_COST: Cost = { ironPlate: 1 };
+export const TRAIN_COST: Cost = { ironPlate: 30, copperWire: 10, modularFrame: 1 };
+export const TRAIN_CAPACITY = 50;
+export const STATION_CAPACITY = 500;
 export const FLOOR_COST: Cost = { ironPlate: 1 };
 export const UPGRADE_COST: Cost = { reinforcedPlate: 2, copperWire: 6 };
 export const BELT_COST: Record<1 | 2 | 3 | 4, Cost> = {
@@ -452,6 +461,8 @@ export interface Building {
   fluid: "oil" | "water" | null;
   /** stored energy (accumulator) */
   charge: number;
+  /** train station mode: load cargo onto trains, or receive deliveries */
+  trainMode?: "load" | "unload";
 }
 
 export interface Belt {
@@ -470,6 +481,31 @@ export interface Pipe {
   fluid: "oil" | "water" | null;
 }
 
+/** Railway track cell; trains path over connected rail cells. */
+export interface Rail {
+  x: number;
+  y: number;
+}
+
+/** Cargo train shuttling between load and unload stations on the rails. */
+export interface Train {
+  id: number;
+  x: number;
+  y: number;
+  /** heading for rendering/sound, radians */
+  angle: number;
+  cargoItem: ItemId | null;
+  cargoCount: number;
+  phase: "idle" | "travel" | "loading" | "unloading";
+  /** station building it is serving / heading to */
+  stationId: number | null;
+  path: Array<{ x: number; y: number }>;
+  /** seconds left loading/unloading, or until the next route scan */
+  wait: number;
+  /** current speed in cells/s (for the rolling sound) */
+  speed: number;
+}
+
 export type DecorKind = "lamp" | "fence" | "sign";
 
 export interface BeltItem {
@@ -479,6 +515,12 @@ export interface BeltItem {
   y: number;
   /** 0 = entering the cell, 1 = at the exit edge */
   t: number;
+  /** seconds spent stuck at the exit edge (overflow routing timer) */
+  wait?: number;
+  /** junction diversions since the last long main-path run (anti-loop) */
+  hops?: number;
+  /** consecutive main-path cell exits since the last diversion */
+  mainRun?: number;
 }
 
 /** A power cable between two node buildings (pole/generator/accumulator). */
@@ -494,6 +536,11 @@ export interface Robot {
   id: number;
   x: number;
   y: number;
+  /** individual on/off (the player can park one robot and keep the rest);
+      undefined in old saves = on */
+  enabled?: boolean;
+  /** phase to resume after a parked robot is switched back on */
+  resumePhase?: "idle" | "toSource" | "toTarget";
   phase: "idle" | "toSource" | "toTarget" | "returnHome";
   task: "fuel" | "collect" | null;
   carryItem: ItemId | null;
@@ -512,6 +559,7 @@ export function makeRobot(id: number, slot = 0): Robot {
     id,
     x: ROBOT_HOME.x + (slot % 2) * 1.2,
     y: ROBOT_HOME.y + Math.floor(slot / 2) * 1.2,
+    enabled: true,
     phase: "idle",
     task: null,
     carryItem: null,
@@ -522,9 +570,16 @@ export function makeRobot(id: number, slot = 0): Robot {
     scan: slot * 0.4,
   };
 }
-/** 1 robot from the start; research adds more (2, then 4). */
+/** Progression level that unlocks each robot slot: the 1st comes with the
+ *  factory, the 2nd at level 3, the 3rd at level 6. */
+export const ROBOT_UNLOCK_LEVELS = [1, 3, 6];
+/** 1 robot from the start, +1 at level 3, +1 at level 6 (3 total).
+ *  Replaces the old research unlocks (Robôs ajudantes N2 / Frota N5): a
+ *  save that already earned extra robots through research keeps them all —
+ *  the limit never drops below the robots already in the world. */
 export function robotLimit(s: GameState): number {
-  return 1 + (hasResearch(s, "robots") ? 1 : 0) + (hasResearch(s, "robotFleet") ? 2 : 0);
+  const byLevel = 1 + (s.level >= 3 ? 1 : 0) + (s.level >= 6 ? 1 : 0);
+  return Math.max(byLevel, s.robots.length);
 }
 
 export interface BlueprintBuilding {
@@ -616,6 +671,10 @@ export interface GameState {
   /** player choice: on-screen D-pad for camera movement */
   showDpad: boolean;
   dpadChosen: boolean;
+  /** player choice: construction grid while a build tool is selected */
+  showGrid: boolean;
+  /** player choice: build hotbar minimized to a small tab (more map) */
+  hotbarMinimized: boolean;
   /** accumulated far-simulation time (batching) */
   farAccum: number;
   /** progression level unlocked, 1..7 (grade de evolução) */
@@ -634,6 +693,12 @@ export interface GameState {
   creativePower: boolean;
   /** one-time notice after the v5 cable migration of an old save */
   powerNotice: boolean;
+  /** railway track cells and cargo trains (pesquisa Ferrovia, N4) */
+  rails: Rail[];
+  trains: Train[];
+  /** gentle weather on/off (player choice) and the current sky */
+  weatherOn: boolean;
+  weather: { kind: "clear" | "rain" | "wind"; until: number; intensity: number };
 }
 
 export const key = (x: number, y: number) => `${x},${y}`;
@@ -937,7 +1002,6 @@ export interface ResearchDef {
 export const RESEARCH: ResearchDef[] = [
   { id: "water", level: 1, name: "Energia a água (N1)", desc: "Bomba d'água no poço azul + canos + gerador a água de 15 MW, ligado por cabo a um poste perto das máquinas. O primeiro degrau da escada: água 15 → carvão 30 → óleo 50 → combustível 90 → nuclear 250 → fusão 600 → vazio 1.500.", cost: { ironPlate: 10 }, requires: null },
   { id: "decor", level: 1, name: "Decoração", desc: "Piso de fábrica, poste de luz, cerca e placa para deixar a base bonita.", cost: { ironPlate: 10 }, requires: null },
-  { id: "robots", level: 2, name: "Robôs ajudantes", desc: "Um segundo robozinho ajudante (o primeiro já vem com a fábrica): eles levam combustível a geradores famintos e esvaziam máquinas cheias para o baú/silo mais próximo. Liga/desliga na aba Extra.", cost: { ironPlate: 30, copperWire: 20, modularFrame: 1 }, requires: null },
   { id: "drone", level: 2, name: "Drone de carga", desc: "Estações de drone levam até 10 itens voando entre dois pontos — longe sem esteira infinita.", cost: { ironPlate: 40, copperWire: 20 }, requires: null },
   { id: "oil", level: 3, name: "Petróleo e canos", desc: "Extrator em poço de petróleo, refinaria (plástico, borracha e combustível), gerador a óleo de 50 MW (N3).", cost: { ironPlate: 30, copperWire: 30 }, requires: null },
   { id: "bigStorage", level: 3, name: "Armazenamento grande", desc: "Silo grande 2×2 (5.000 itens, devolve pela seta de saída) e tanque grande 2×2 (2.000 de água ou petróleo). Para a fábrica crescer sem baú espalhado por todo lado.", cost: { ironPlate: 60, copperWire: 30 }, requires: null },
@@ -946,10 +1010,10 @@ export const RESEARCH: ResearchDef[] = [
   { id: "bigPole", level: 4, name: "Poste grande de energia", desc: "Poste com raio de cobertura e alcance de cabo bem maiores (14 células): liga áreas distantes com poucos postes e cabos longos por cima da fábrica.", cost: { ironPlate: 40, copperWire: 30 }, requires: null },
   { id: "belt3", level: 4, name: "Esteira nível 3", desc: "Esteira com trilhos ciano, 3× a velocidade da comum. Arraste sobre as antigas para melhorar.", cost: { ironPlate: 30, copperWire: 20 }, requires: null },
   { id: "machines2", level: 4, name: "Máquinas nível 2", desc: "Melhorar mineradora, fornalha, construtora e montadora no lugar: o dobro de velocidade, visual dourado.", cost: { ironPlate: 30, copperWire: 20, screw: 10 }, requires: null },
+  { id: "railway", level: 4, name: "Ferrovia", desc: "Trilhos e estações de trem: arraste trilhos como esteira, coloque uma estação de Carga e outra de Descarga encostadas nos trilhos e compre um trem no painel da estação — ele leva até 50 itens entre elas, ida e volta, sem gastar energia.", cost: { ironPlate: 40, copperWire: 20, modularFrame: 2 }, requires: null },
   { id: "advancedElectronics", level: 4, name: "Eletrônica avançada", desc: "Circuito avançado na construtora (circuito + cristal + lingote de ouro) e o gerador a combustível refinado de 90 MW (N4).", cost: { circuit: 6, crystal: 4 }, requires: "electronics" },
   { id: "titanium", level: 5, name: "Titânio e montadora", desc: "Minerar titânio longe da base, fundir lingotes e montar liga de titânio na Montadora (receitas de 3 ingredientes).", cost: { advancedCircuit: 4, modularFrame: 2 }, requires: "advancedElectronics" },
   { id: "nuclear", level: 5, name: "Energia nuclear (N5)", desc: "Minerar urânio (raro, bem longe), montar células de urânio e ligar o Reator nuclear: 250 MW com água de resfriamento e resíduo para guardar.", cost: { titaniumAlloy: 4, advancedCircuit: 6 }, requires: "titanium" },
-  { id: "robotFleet", level: 5, name: "Frota de robôs", desc: "Mais dois robozinhos ajudantes (quatro no total) cuidando de combustível e máquinas cheias pela fábrica inteira.", cost: { titaniumAlloy: 2, advancedCircuit: 4 }, requires: "robots" },
   { id: "fusion", level: 6, name: "Fusão e cristais (N6)", desc: "Minerar cristais de energia (nós ciano longe), Reator de fusão de 600 MW, bateria, computador quântico e o acumulador de energia.", cost: { titaniumAlloy: 6, advancedCircuit: 8, crystal: 10 }, requires: "nuclear" },
   { id: "belt4", level: 6, name: "Esteira nível 4", desc: "Trilhos roxos, a mais rápida de todas (usa borracha). Arraste sobre as antigas para melhorar.", cost: { rubber: 20, copperWire: 30 }, requires: "fusion" },
   { id: "fastDrone", level: 6, name: "Drone rápido", desc: "Melhorar estações de drone no lugar: levam 20 itens e voam bem mais rápido.", cost: { rubber: 10, advancedCircuit: 4 }, requires: "fusion" },
@@ -974,6 +1038,7 @@ export function researchGate(tool: string): string | null {
     case "fusionReactor": case "accumulator": return "fusion";
     case "advancedAssembler": case "voidGenerator": return "exotic";
     case "silo": case "bigTank": return "bigStorage";
+    case "rail": case "trainStation": return "railway";
     case "bigPowerPole": return "bigPole";
     default: return null;
   }
@@ -996,11 +1061,11 @@ export interface LevelDef {
 }
 export const LEVELS: LevelDef[] = [
   { level: 1, name: "Água", energy: "Gerador a água · 15 MW", resources: "Ferro, cobre, carvão e água (poço azul)", machines: "Mineradora, fornalha, construtora · poste e cabo de energia · placa, fio, parafuso", objective: { ironPlate: 20 }, objectiveText: "Entregue 20 placas de ferro no Terminal de entregas", reward: { copperWire: 20, coal: 20 } },
-  { level: 2, name: "Carvão", energy: "Gerador a carvão · 30 MW", resources: "Os mesmos, em nós ricos e puros longe da base", machines: "Esteira N2, divisor, misturador, terminal de estoque, drone, 2º robô ajudante · placa reforçada, cabo, estrutura modular", objective: { modularFrame: 2 }, objectiveText: "Entregue 2 estruturas modulares", reward: { ironPlate: 40, copperWire: 30 } },
-  { level: 3, name: "Óleo", energy: "Gerador a óleo · 50 MW", resources: "Petróleo (poço preto) → plástico e borracha", machines: "Extrator, canos, tanque, refinaria · silo e tanque grandes (pesquisa) · circuito simples", objective: { circuit: 6 }, objectiveText: "Entregue 6 circuitos", reward: { plastic: 10, ironPlate: 40 } },
-  { level: 4, name: "Combustível, quartzo e ouro", energy: "Gerador a combustível refinado · 90 MW", resources: "Quartzo → cristal · ouro → lingote de ouro", machines: "Esteira N3, máquinas N2, poste grande de energia · circuito avançado", objective: { advancedCircuit: 4 }, objectiveText: "Entregue 4 circuitos avançados", reward: { crystal: 6, goldIngot: 6, copperWire: 40 } },
-  { level: 5, name: "Nuclear", energy: "Reator nuclear · 250 MW (água de resfriamento)", resources: "Titânio → liga de titânio · urânio raro → célula de urânio", machines: "Montadora (3 ingredientes), depósito de resíduo, frota de robôs", objective: { titaniumAlloy: 6 }, objectiveText: "Entregue 6 ligas de titânio", reward: { advancedCircuit: 6, crystal: 8 } },
-  { level: 6, name: "Fusão e cristais", energy: "Reator de fusão · 600 MW + acumulador", resources: "Cristal de energia (nós ciano longe)", machines: "Esteira N4, drone rápido · bateria e computador quântico", objective: { quantumComputer: 2 }, objectiveText: "Entregue 2 computadores quânticos", reward: { titaniumAlloy: 6, energyCrystal: 4 } },
+  { level: 2, name: "Carvão", energy: "Gerador a carvão · 30 MW", resources: "Os mesmos, em nós ricos e puros longe da base", machines: "Esteira N2, divisor, misturador, terminal de estoque, drone · placa reforçada, cabo, estrutura modular", objective: { modularFrame: 2 }, objectiveText: "Entregue 2 estruturas modulares", reward: { ironPlate: 40, copperWire: 30 } },
+  { level: 3, name: "Óleo", energy: "Gerador a óleo · 50 MW", resources: "Petróleo (poço preto) → plástico e borracha", machines: "Extrator, canos, tanque, refinaria · silo e tanque grandes (pesquisa) · circuito simples · 2º robô ajudante", objective: { circuit: 6 }, objectiveText: "Entregue 6 circuitos", reward: { plastic: 10, ironPlate: 40 } },
+  { level: 4, name: "Combustível, quartzo e ouro", energy: "Gerador a combustível refinado · 90 MW", resources: "Quartzo → cristal · ouro → lingote de ouro", machines: "Esteira N3, máquinas N2, poste grande de energia, ferrovia (trilho, estação e trem) · circuito avançado", objective: { advancedCircuit: 4 }, objectiveText: "Entregue 4 circuitos avançados", reward: { crystal: 6, goldIngot: 6, copperWire: 40 } },
+  { level: 5, name: "Nuclear", energy: "Reator nuclear · 250 MW (água de resfriamento)", resources: "Titânio → liga de titânio · urânio raro → célula de urânio", machines: "Montadora (3 ingredientes), depósito de resíduo", objective: { titaniumAlloy: 6 }, objectiveText: "Entregue 6 ligas de titânio", reward: { advancedCircuit: 6, crystal: 8 } },
+  { level: 6, name: "Fusão e cristais", energy: "Reator de fusão · 600 MW + acumulador", resources: "Cristal de energia (nós ciano longe)", machines: "Esteira N4, drone rápido · bateria e computador quântico · 3º robô ajudante", objective: { quantumComputer: 2 }, objectiveText: "Entregue 2 computadores quânticos", reward: { titaniumAlloy: 6, energyCrystal: 4 } },
   { level: 7, name: "Vazio exótico", energy: "Gerador do vazio · 1.500 MW", resources: "Matéria exótica (cantos do mundo) → antimatéria", machines: "Montadora avançada · Núcleo da Fábrica, o item final", objective: { factoryCore: 1 }, objectiveText: "Entregue 1 Núcleo da Fábrica — o objetivo supremo. Depois, modo livre com pedidos infinitos!", reward: { ironPlate: 200, copperWire: 200, titaniumAlloy: 10 } },
 ];
 export function levelDef(level: number): LevelDef {
@@ -1149,6 +1214,8 @@ export function freshState(): GameState {
     maxExplore: 0,
     showDpad: false,
     dpadChosen: false,
+    showGrid: true,
+    hotbarMinimized: false,
     farAccum: 0,
     level: 1,
     coresDelivered: 0,
@@ -1159,6 +1226,10 @@ export function freshState(): GameState {
     creative: false,
     creativePower: false,
     powerNotice: false,
+    rails: [],
+    trains: [],
+    weatherOn: true,
+    weather: { kind: "clear", until: 150, intensity: 0 },
   };
 }
 
@@ -1186,6 +1257,7 @@ export function makeBuilding(id: number, kind: BuildingKind, x: number, y: numbe
       : kind === "extractor" || kind === "refinery" || kind === "oilGenerator" ? "oil"
       : null,
     charge: 0,
+    trainMode: kind === "trainStation" ? "load" : undefined,
   };
 }
 
@@ -1206,13 +1278,22 @@ export function pipeAt(s: GameState, x: number, y: number): Pipe | undefined {
   return s.pipes.find((pp) => pp.x === x && pp.y === y);
 }
 
-export function canPlaceBuilding(s: GameState, kind: BuildingKind, x: number, y: number): boolean {
+export function canPlaceBuilding(
+  s: GameState,
+  kind: BuildingKind,
+  x: number,
+  y: number,
+  /** relocating: the building being moved does not block its own footprint,
+      and an existing miner is not re-checked against research gates */
+  ignoreId?: number,
+): boolean {
   const size = buildingSize(kind);
   for (let dy = 0; dy < size; dy++) {
     for (let dx = 0; dx < size; dx++) {
       const cx = x + dx;
       const cy = y + dy;
-      if (!inGrid(cx, cy) || buildingAt(s, cx, cy) || beltAt(s, cx, cy) || pipeAt(s, cx, cy)) return false;
+      const occupant = buildingAt(s, cx, cy);
+      if (!inGrid(cx, cy) || (occupant && occupant.id !== ignoreId) || beltAt(s, cx, cy) || pipeAt(s, cx, cy) || railAt(s, cx, cy)) return false;
       const t = terrainAt(cx, cy);
       if (t === "tree" || t === "water") return false;
     }
@@ -1221,7 +1302,7 @@ export function canPlaceBuilding(s: GameState, kind: BuildingKind, x: number, y:
     const ore = oreAt(x, y);
     if (!ore) return false;
     const gate = mineGate(ore);
-    if (gate && !hasResearch(s, gate)) return false;
+    if (ignoreId === undefined && gate && !hasResearch(s, gate)) return false;
     return true;
   }
   if (kind === "extractor") return isOilAt(x, y);
@@ -1234,14 +1315,95 @@ export function canPlaceBuilding(s: GameState, kind: BuildingKind, x: number, y:
   return true;
 }
 
+/** Whether an existing building can be moved to (x, y): same placement
+ *  rules as building it there, except it does not block itself. */
+export function canRelocateBuilding(s: GameState, b: Building, x: number, y: number): boolean {
+  return canPlaceBuilding(s, b.kind, x, y, b.id);
+}
+
+export interface RelocateResult {
+  ok: boolean;
+  /** cables that were attached and got disconnected by the move */
+  removedCables: Cable[];
+  /** wire refunded for those cables (empty in creative) */
+  refund: Cost;
+}
+
+/**
+ * Move a building to a new cell, free of charge, preserving everything
+ * inside it: stored items, input/output buffers, fluid, recipe, fuel,
+ * charge, level and crafting progress all travel with it (it is the same
+ * building, only x/y/dir — and a miner's resource — change). Belts and
+ * pipes stay where they are; attached power cables disconnect and their
+ * wire returns to stock, ready to reconnect at the new spot. Dropping it
+ * back on its own cell only applies the rotation and disconnects nothing.
+ */
+export function relocateBuilding(s: GameState, id: number, x: number, y: number, dir: Dir): RelocateResult {
+  const b = buildingById(s, id);
+  if (!b || !canRelocateBuilding(s, b, x, y)) return { ok: false, removedCables: [], refund: {} };
+  if (b.x === x && b.y === y) {
+    b.dir = dir;
+    return { ok: true, removedCables: [], refund: {} };
+  }
+  const removedCables = s.cables.filter((c) => c.a === id || c.b === id);
+  const refund: Cost = {};
+  for (const cable of removedCables) {
+    const a = buildingById(s, cable.a);
+    const other = buildingById(s, cable.b);
+    if (a && other) {
+      for (const [k, v] of Object.entries(cableCost(a, other))) {
+        const item = k as ItemId;
+        refund[item] = (refund[item] ?? 0) + (v ?? 0);
+      }
+    }
+  }
+  grantItems(s, refund); // no-op in creative, like demolish refunds
+  if (removedCables.length) {
+    const gone = new Set(removedCables.map((c) => c.id));
+    s.cables = s.cables.filter((c) => !gone.has(c.id));
+  }
+  b.x = x;
+  b.y = y;
+  b.dir = dir;
+  if (b.kind === "miner") b.resource = oreAt(x, y);
+  // a robot walking to/from the old spot starts over; cargo is conserved
+  for (const robot of s.robots) {
+    if (robot.sourceId === id || robot.targetId === id) {
+      if (robot.carryItem && robot.carryCount > 0) {
+        s.inventory[robot.carryItem] = (s.inventory[robot.carryItem] ?? 0) + robot.carryCount;
+        s.inventoryCoal = s.inventory.coal ?? 0;
+      }
+      robot.phase = "idle";
+      robot.task = null;
+      robot.sourceId = null;
+      robot.targetId = null;
+      robot.carryItem = null;
+      robot.carryCount = 0;
+      robot.path = [];
+      robot.scan = 0.5;
+    }
+  }
+  return { ok: true, removedCables, refund: s.creative ? {} : refund };
+}
+
+export function railAt(s: GameState, x: number, y: number): Rail | undefined {
+  return s.rails.find((r) => r.x === x && r.y === y);
+}
+
 export function canPlaceBelt(s: GameState, x: number, y: number): boolean {
-  if (!inGrid(x, y) || buildingAt(s, x, y) || pipeAt(s, x, y)) return false;
+  if (!inGrid(x, y) || buildingAt(s, x, y) || pipeAt(s, x, y) || railAt(s, x, y)) return false;
   const t = terrainAt(x, y);
   return t !== "tree" && t !== "water" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
 }
 
 export function canPlacePipe(s: GameState, x: number, y: number): boolean {
-  if (!inGrid(x, y) || buildingAt(s, x, y) || beltAt(s, x, y)) return false;
+  if (!inGrid(x, y) || buildingAt(s, x, y) || beltAt(s, x, y) || railAt(s, x, y)) return false;
+  const t = terrainAt(x, y);
+  return t !== "tree" && t !== "water" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+}
+
+export function canPlaceRail(s: GameState, x: number, y: number): boolean {
+  if (!inGrid(x, y) || buildingAt(s, x, y) || beltAt(s, x, y) || pipeAt(s, x, y)) return false;
   const t = terrainAt(x, y);
   return t !== "tree" && t !== "water" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
 }
@@ -1305,6 +1467,8 @@ export function accepts(b: Building, item: ItemId, fromDir?: Dir): boolean {
       return false;
     case "silo":
       return totalOf(b.storage) < SILO_CAPACITY;
+    case "trainStation":
+      return totalOf(b.storage) < STATION_CAPACITY;
     case "chest":
     case "storageTerminal":
       return true;
@@ -1320,7 +1484,7 @@ export function accepts(b: Building, item: ItemId, fromDir?: Dir): boolean {
 }
 
 export function deliver(b: Building, item: ItemId): void {
-  if (b.kind === "chest" || b.kind === "storageTerminal" || b.kind === "wasteStorage" || b.kind === "silo") b.storage[item] = (b.storage[item] ?? 0) + 1;
+  if (b.kind === "chest" || b.kind === "storageTerminal" || b.kind === "wasteStorage" || b.kind === "silo" || b.kind === "trainStation") b.storage[item] = (b.storage[item] ?? 0) + 1;
   else if (
     b.kind === "generator" || b.kind === "fuelGenerator" || b.kind === "nuclearReactor" ||
     b.kind === "fusionReactor" || b.kind === "voidGenerator"
@@ -1898,71 +2062,200 @@ export function cableAtCell(s: GameState, x: number, y: number): Cable | undefin
   return best;
 }
 
+export interface DemolishPlan {
+  buildingIds: number[];
+  cableIds: number[];
+  pipeKeys: string[];
+  railKeys: string[];
+  beltKeys: string[];
+  floorKeys: string[];
+  /** 2x2 buildings swept by a drag: highlighted, never deleted by the drag */
+  protectedBuildingIds: number[];
+  /** cells to paint red in the preview (building footprints expanded) */
+  highlightCells: Array<{ x: number; y: number }>;
+  protectedCells: Array<{ x: number; y: number }>;
+  /** full refund the commit will grant (creative grants nothing) */
+  refund: Cost;
+  counts: { buildings: number; cables: number; pipes: number; rails: number; belts: number; floors: number };
+  total: number;
+}
+
+/**
+ * Plan a demolition over a set of cells without mutating anything, so the
+ * UI can preview exactly what will go and the total refund before commit.
+ * Per cell the priority matches the old single-cell demolish: building
+ * (plus its cables), cable, pipe, belt, floor. With includeLarge=false
+ * (a drag sweep) 2x2 buildings (silo, big tank) are protected: reported
+ * separately and left standing — deleting one takes a direct tap.
+ */
+export function planDemolish(
+  s: GameState,
+  cells: Array<{ x: number; y: number }>,
+  includeLarge = true,
+  allLayers = false,
+): DemolishPlan {
+  const buildingIds = new Set<number>();
+  const cableIds = new Set<number>();
+  const pipeKeys = new Set<string>();
+  const railKeys = new Set<string>();
+  const beltKeys = new Set<string>();
+  const floorKeys = new Set<string>();
+  const protectedBuildingIds = new Set<number>();
+  const highlight = new Map<string, { x: number; y: number }>();
+  const protectedCells = new Map<string, { x: number; y: number }>();
+  const seenCells = new Set<string>();
+  for (const cell of cells) {
+    const ck = key(cell.x, cell.y);
+    if (seenCells.has(ck) || !inGrid(cell.x, cell.y)) continue;
+    seenCells.add(ck);
+    const b = buildingAt(s, cell.x, cell.y);
+    if (b) {
+      const large = buildingSize(b.kind) > 1;
+      const target = large && !includeLarge ? protectedCells : highlight;
+      for (const c of buildingCells(b)) target.set(key(c.x, c.y), c);
+      if (large && !includeLarge) protectedBuildingIds.add(b.id);
+      else buildingIds.add(b.id);
+      if (!allLayers) continue;
+    }
+    const cable = cableAtCell(s, cell.x, cell.y);
+    if (cable) {
+      cableIds.add(cable.id);
+      highlight.set(ck, cell);
+      if (!allLayers) continue;
+    }
+    if (!b && pipeAt(s, cell.x, cell.y)) {
+      pipeKeys.add(ck);
+      highlight.set(ck, cell);
+      if (!allLayers) continue;
+    }
+    if (!b && railAt(s, cell.x, cell.y)) {
+      railKeys.add(ck);
+      highlight.set(ck, cell);
+      if (!allLayers) continue;
+    }
+    if (!b && beltAt(s, cell.x, cell.y)) {
+      beltKeys.add(ck);
+      highlight.set(ck, cell);
+      if (!allLayers) continue;
+    }
+    if (s.floors.includes(ck)) {
+      floorKeys.add(ck);
+      highlight.set(ck, cell);
+    }
+  }
+  // cables attached to demolished buildings go with them (and refund)
+  for (const cable of s.cables) {
+    if (buildingIds.has(cable.a) || buildingIds.has(cable.b)) cableIds.add(cable.id);
+  }
+  const refund: Cost = {};
+  const addRefund = (cost: Cost) => {
+    for (const [k, v] of Object.entries(cost)) {
+      const item = k as ItemId;
+      refund[item] = (refund[item] ?? 0) + (v ?? 0);
+    }
+  };
+  for (const id of buildingIds) {
+    const b = buildingById(s, id);
+    if (!b) continue;
+    addRefund(BUILD_COST[b.kind]);
+    if (b.level === 2) addRefund(b.kind === "dronePad" ? DRONE_UPGRADE_COST : UPGRADE_COST);
+    if (b.kind === "chest" || b.kind === "storageTerminal" || b.kind === "silo" || b.kind === "wasteStorage" || b.kind === "trainStation") {
+      addRefund(b.storage); // contents come back, nothing is lost
+    }
+  }
+  for (const id of cableIds) {
+    const cable = s.cables.find((c) => c.id === id);
+    if (!cable) continue;
+    const a = buildingById(s, cable.a);
+    const b = buildingById(s, cable.b);
+    if (a && b) addRefund(cableCost(a, b));
+  }
+  for (const _k of pipeKeys) addRefund(PIPE_COST);
+  for (const _k of railKeys) addRefund(RAIL_COST);
+  for (const bk of beltKeys) {
+    const [bx = 0, by = 0] = bk.split(",").map(Number);
+    const belt = beltAt(s, bx, by);
+    if (belt) addRefund(BELT_COST[belt.tier]);
+  }
+  for (const _k of floorKeys) addRefund(FLOOR_COST);
+  const counts = {
+    buildings: buildingIds.size,
+    cables: cableIds.size,
+    pipes: pipeKeys.size,
+    rails: railKeys.size,
+    belts: beltKeys.size,
+    floors: floorKeys.size,
+  };
+  return {
+    buildingIds: [...buildingIds],
+    cableIds: [...cableIds],
+    pipeKeys: [...pipeKeys],
+    railKeys: [...railKeys],
+    beltKeys: [...beltKeys],
+    floorKeys: [...floorKeys],
+    protectedBuildingIds: [...protectedBuildingIds],
+    highlightCells: [...highlight.values()],
+    protectedCells: [...protectedCells.values()],
+    refund,
+    counts,
+    total: counts.buildings + counts.cables + counts.pipes + counts.rails + counts.belts + counts.floors,
+  };
+}
+
+/** Apply a demolition plan: refund in full, remove exactly the planned
+ *  pieces. Demolishing a pole never deletes machines; they just lose
+ *  connection. In creative nothing is granted back. */
+export function applyDemolishPlan(s: GameState, plan: DemolishPlan): void {
+  if (!plan.total) return;
+  grantItems(s, plan.refund);
+  const buildingIds = new Set(plan.buildingIds);
+  const cableIds = new Set(plan.cableIds);
+  const pipeKeys = new Set(plan.pipeKeys);
+  const railKeys = new Set(plan.railKeys ?? []);
+  const beltKeys = new Set(plan.beltKeys);
+  const floorKeys = new Set(plan.floorKeys);
+  s.cables = s.cables.filter((c) => !cableIds.has(c.id));
+  s.buildings = s.buildings.filter((b) => !buildingIds.has(b.id));
+  s.pipes = s.pipes.filter((pp) => !pipeKeys.has(key(pp.x, pp.y)));
+  s.rails = s.rails.filter((r) => !railKeys.has(key(r.x, r.y)));
+  s.belts = s.belts.filter((belt) => !beltKeys.has(key(belt.x, belt.y)));
+  s.items = s.items.filter((i) => !beltKeys.has(key(i.x, i.y)));
+  s.floors = s.floors.filter((fk) => !floorKeys.has(fk));
+  for (const robot of s.robots) {
+    if (
+      (robot.sourceId !== null && buildingIds.has(robot.sourceId)) ||
+      (robot.targetId !== null && buildingIds.has(robot.targetId))
+    ) {
+      robot.phase = "idle";
+      robot.task = null;
+      robot.sourceId = null;
+      robot.targetId = null;
+      robot.path = [];
+      robot.scan = 0.5;
+    }
+  }
+}
+
 /**
  * Demolish whatever is at a cell (Editar tool only in the UI): building
  * (plus its cables), cable, pipe, belt or floor. Refunds the full cost —
  * and stored contents — except in creative, where nothing is granted.
- * Demolishing a pole never deletes machines; they just lose connection.
  */
 export function demolishAtCell(
   s: GameState,
   x: number,
   y: number,
 ): { kind: "building" | "cable" | "pipe" | "belt" | "floor" | null; buildingId: number | null } {
-  const b = buildingAt(s, x, y);
-  if (b) {
-    grantItems(s, BUILD_COST[b.kind]);
-    if (b.level === 2) grantItems(s, b.kind === "dronePad" ? DRONE_UPGRADE_COST : UPGRADE_COST);
-    if (b.kind === "chest" || b.kind === "storageTerminal" || b.kind === "silo" || b.kind === "wasteStorage") {
-      grantItems(s, b.storage); // contents come back, nothing is lost
-    }
-    const attached = s.cables.filter((c) => c.a === b.id || c.b === b.id);
-    for (const cable of attached) {
-      const other = buildingById(s, cable.a === b.id ? cable.b : cable.a);
-      if (other) grantItems(s, cableCost(b, other));
-    }
-    s.cables = s.cables.filter((c) => c.a !== b.id && c.b !== b.id);
-    s.buildings = s.buildings.filter((o) => o.id !== b.id);
-    for (const robot of s.robots) {
-      if (robot.sourceId === b.id || robot.targetId === b.id) {
-        robot.phase = "idle";
-        robot.task = null;
-        robot.sourceId = null;
-        robot.targetId = null;
-        robot.path = [];
-        robot.scan = 0.5;
-      }
-    }
-    return { kind: "building", buildingId: b.id };
-  }
-  const cable = cableAtCell(s, x, y);
-  if (cable) {
-    const a = buildingById(s, cable.a);
-    const bb = buildingById(s, cable.b);
-    if (a && bb) grantItems(s, cableCost(a, bb));
-    s.cables = s.cables.filter((c) => c.id !== cable.id);
-    return { kind: "cable", buildingId: null };
-  }
-  const pipe = pipeAt(s, x, y);
-  if (pipe) {
-    grantItems(s, PIPE_COST);
-    s.pipes = s.pipes.filter((o) => !(o.x === x && o.y === y));
-    return { kind: "pipe", buildingId: null };
-  }
-  const belt = beltAt(s, x, y);
-  if (belt) {
-    grantItems(s, BELT_COST[belt.tier]);
-    s.belts = s.belts.filter((o) => !(o.x === x && o.y === y));
-    s.items = s.items.filter((i) => !(i.x === x && i.y === y));
-    return { kind: "belt", buildingId: null };
-  }
-  const fk = key(x, y);
-  if (s.floors.includes(fk)) {
-    grantItems(s, FLOOR_COST);
-    s.floors = s.floors.filter((o) => o !== fk);
-    return { kind: "floor", buildingId: null };
-  }
-  return { kind: null, buildingId: null };
+  const plan = planDemolish(s, [{ x, y }], true);
+  if (!plan.total) return { kind: null, buildingId: null };
+  const kind = plan.buildingIds.length ? "building"
+    : plan.cableIds.length ? "cable"
+    : plan.pipeKeys.length ? "pipe"
+    : plan.beltKeys.length ? "belt"
+    : "floor";
+  const buildingId = plan.buildingIds[0] ?? null;
+  applyDemolishPlan(s, plan);
+  return { kind, buildingId };
 }
 
 /**
@@ -2317,6 +2610,8 @@ export function deserialize(raw: string | null): GameState | null {
       maxExplore: parsed.maxExplore ?? 0,
       showDpad: parsed.showDpad === true,
       dpadChosen: parsed.dpadChosen === true,
+      showGrid: parsed.showGrid !== false,
+      hotbarMinimized: parsed.hotbarMinimized === true,
       farAccum: 0,
       level: typeof parsed.level === "number" ? Math.min(7, Math.max(1, parsed.level)) : 1,
       coresDelivered: typeof parsed.coresDelivered === "number" ? parsed.coresDelivered : 0,
@@ -2329,6 +2624,13 @@ export function deserialize(raw: string | null): GameState | null {
       creative: parsed.creative === true,
       creativePower: parsed.creativePower === true,
       powerNotice: parsed.powerNotice === true,
+      rails: Array.isArray(parsed.rails) ? parsed.rails : [],
+      trains: Array.isArray(parsed.trains) ? parsed.trains : [],
+      weatherOn: parsed.weatherOn !== false,
+      weather:
+        parsed.weather && (parsed.weather.kind === "rain" || parsed.weather.kind === "wind" || parsed.weather.kind === "clear")
+          ? parsed.weather
+          : { kind: "clear", until: 150, intensity: 0 },
     } as GameState;
     // normalize fields added after v1
     for (const b of state.buildings) {
@@ -2377,6 +2679,7 @@ export function deserialize(raw: string | null): GameState | null {
     if (hasKind("fuelGenerator") || made("fuel")) { grantResearch("electronics"); grantResearch("advancedElectronics"); }
     if (hasKind("assembler") || made("titaniumAlloy") || made("titaniumIngot")) grantResearch("titanium");
     if (hasKind("nuclearReactor") || hasKind("wasteStorage") || made("uraniumCell")) { grantResearch("titanium"); grantResearch("nuclear"); }
+    if (state.rails.length || hasKind("trainStation") || state.trains.length) grantResearch("railway");
     if (hasKind("fusionReactor") || hasKind("accumulator") || made("battery") || made("quantumComputer")) grantResearch("fusion");
     if (hasKind("advancedAssembler") || hasKind("voidGenerator") || made("antimatterCell") || made("factoryCore")) grantResearch("exotic");
     let inferred = 1;
@@ -2425,9 +2728,28 @@ export function deserialize(raw: string | null): GameState | null {
       robot.path = Array.isArray(robot.path) ? robot.path : [];
       robot.carryCount = typeof robot.carryCount === "number" ? robot.carryCount : 0;
       robot.scan = typeof robot.scan === "number" ? robot.scan : 0;
+      robot.enabled = robot.enabled !== false;
       if (robot.sourceId !== null && !buildingIds.has(robot.sourceId)) robot.sourceId = null;
       if (robot.targetId !== null && !buildingIds.has(robot.targetId)) robot.targetId = null;
     }
+    // Robots now unlock by level (1st from the start, 2nd at N3, 3rd at N6)
+    // instead of the old Robôs/Frota researches: drop those retired ids so
+    // research counts stay honest. Robots already earned stay in the world
+    // (robotLimit never drops below the current team). Done after the level
+    // inference above so an old save keeps the level it had earned.
+    for (const train of state.trains) {
+      train.path = Array.isArray(train.path) ? train.path : [];
+      train.cargoCount = typeof train.cargoCount === "number" ? train.cargoCount : 0;
+      train.wait = typeof train.wait === "number" ? train.wait : 0;
+      train.speed = 0;
+      train.angle = typeof train.angle === "number" ? train.angle : 0;
+      if (train.stationId !== null && !buildingIds.has(train.stationId)) train.stationId = null;
+    }
+    for (const b of state.buildings) {
+      if (b.kind === "trainStation" && b.trainMode !== "unload") b.trainMode = "load";
+    }
+    const knownResearch = new Set(RESEARCH.map((r) => r.id));
+    state.research = state.research.filter((id) => knownResearch.has(id));
     state.inventoryCoal = state.inventory.coal ?? 0;
     state.camera.x = Math.min(GRID_W, Math.max(0, state.camera.x));
     state.camera.y = Math.min(GRID_H, Math.max(0, state.camera.y));

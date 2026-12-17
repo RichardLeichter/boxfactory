@@ -34,3 +34,5 @@ Jogo de fábrica em blocos, visão de cima: extraia minério, ligue esteiras e m
 - **Estação de drone** — itens voam até outra estação e saem pela seta dela.
 - **Terminal de entregas** — recebe os pedidos de entrega, sem prazo, só recompensa.
 - **Robô ajudante** — leva combustível a geradores famintos e esvazia máquinas cheias para o armazenamento.
+- **Trilho** — arraste traçando a linha férrea, com curvas; o trem anda sobre ele.
+- **Estação de trem** — carga ou descarga: o trem leva até 50 itens entre estações e as esteiras ligadas a elas.

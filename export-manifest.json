@@ -1,15 +1,16 @@
 {
   "game": "BoxFactory",
-  "version": "v5+logo+menu",
+  "version": "v6-slots-trem-sons-confirmar",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
   "originalFiles": 20,
   "binaryAssets": 0,
-  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts verbatim (sha256 do manifesto); api.ts/main.tsx/index.html/theme.css/globals.d.ts adaptados só na camada pública (save localStorage, bootstrap Vite, safe-area).",
+  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/theme.css verbatim (sha256 do manifesto; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage com 6 slots, slot 1 = chave antiga, bootstrap Vite, safe-area).",
   "originalSha256": {
-    "client/src/App.tsx": "2fe6357bad09f7c4e3f8a67bb6463a4c440fc8f2cf4685733c8afef207f84ee5",
-    "client/src/game.ts": "4abfd3c70f7dd6e20413d09339c7dd046819c503d8d92d2b8157626b483d6522",
-    "client/src/sim.ts": "ad8e0783c6ea01a20a21a091aaa57563abf4690c0b51e202c65e25ec4e1cf77f",
-    "client/src/render.ts": "195a666975fac032137b943d52c7dcc735b3da533b2f5a62435d527ed63e949d",
-    "client/src/audio.ts": "5bfc4f4eb38047eab6e695e8a7ac96dfb985f322e783ccc2add799eaec83a6f3"
+    "client/src/App.tsx": "b0f5141121275180f908fd2b6ff2f6a24c44a5baca6f249a7125669066361169",
+    "client/src/game.ts": "90a8ed306ba751c0c77484cf775bb322f176051fed1f9335bcc50ee37f4df491",
+    "client/src/sim.ts": "6caf1b16607564d38d5f70bc1aff70110f9eacff05b32e24cbdbd18b9abdb571",
+    "client/src/render.ts": "51a829f234588632e3033cd102209d692c0820bce2ac0bb992fb438d89615afb",
+    "client/src/audio.ts": "cc9ad02f823afd183920497dc7d418cc633c98680a6fb03eccc08778e5a07e00",
+    "client/src/theme.css": "56152ca798df0056a14da6e4827482a69ef3bd30bb836eabda7b53d9575ce4c9"
   }
 }

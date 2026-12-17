@@ -104,3 +104,43 @@ body {
 .action-btn:active {
   background: #484e57;
 }
+
+/* BoxFactory title logo decorations */
+@keyframes logo-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes logo-spin-rev {
+  to { transform: rotate(-360deg); }
+}
+@keyframes logo-glow {
+  0%, 100% { opacity: 0.75; }
+  50% { opacity: 1; }
+}
+@keyframes logo-belt-move {
+  from { transform: translateX(-36px); }
+  to { transform: translateX(min(92vw, 600px)); }
+}
+.logo-gear { animation: logo-spin 14s linear infinite; transform-origin: center; }
+.logo-gear-rev { animation: logo-spin-rev 10s linear infinite; transform-origin: center; }
+.logo-furnace-glow { animation: logo-glow 2.2s ease-in-out infinite; }
+.logo-belt-item { animation: logo-belt-move 7s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .logo-gear, .logo-gear-rev, .logo-furnace-glow, .logo-belt-item { animation: none; }
+}
+
+/* Fullscreen game root (menu button; exits only via button or native Esc) */
+.game-root:fullscreen {
+  width: 100%;
+  height: 100%;
+  background: #1c1f24;
+}
+
+/* Hotbar minimize/expand: short slide, tab and bar share it */
+@keyframes hotbar-in {
+  from { opacity: 0.4; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.hotbar-anim { animation: hotbar-in 0.18s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .hotbar-anim { animation: none; }
+}

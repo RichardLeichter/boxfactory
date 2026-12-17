@@ -6,6 +6,8 @@ import {
   BIG_TANK_CAPACITY,
   ROBOT_HOME,
   SILO_CAPACITY,
+  STATION_CAPACITY,
+  TRAIN_CAPACITY,
   ADVANCED_RECIPES,
   ASSEMBLER_RECIPES,
   CONSTRUCTOR_RECIPES,
@@ -36,6 +38,7 @@ import {
   type ItemId,
   type Recipe,
   type Robot,
+  type Train,
 } from "./game";
 
 export interface SimEvents {
@@ -43,6 +46,8 @@ export interface SimEvents {
   onStore: (item: ItemId) => void;
   onDelivery?: () => void;
   onRobotDeliver?: () => void;
+  /** train leaving a station (whistle, volume by camera distance) */
+  onTrainDepart?: (x: number, y: number) => void;
 }
 
 const MINER_INTERVAL = 2;
@@ -538,6 +543,25 @@ function tickDrones(s: GameState, ev: SimEvents, idx: Index, dt: number, powerOf
   if (done.size) s.drones = s.drones.filter((d) => !done.has(d.id));
 }
 
+/** Overflow routing at belt junctions (T/cross): the front exit is the
+ *  main path and always wins. If it cannot absorb the item — destination
+ *  machine full/refusing, or the next belt entry jammed — the item waits
+ *  at the edge for OVERFLOW_WAIT seconds (so normal momentary queues do
+ *  not spill sideways), then diverts to a connected alternative exit:
+ *  right, then left, then back. An alternative is a neighbouring belt
+ *  that does not point back into this cell (never against the flow, so
+ *  merging lanes are not entered backwards) with a free entry slot, or a
+ *  neighbouring building that accepts the item. If the front is simply
+ *  the end of the line (no belt/building), the item turns into an
+ *  alternative immediately. Anti-loop: at most MAX_DIVERTS diversions
+ *  without a long main-path run (MAIN_RUN_RESET cells) in between; after
+ *  that the item waits for the main path like before, so diversion
+ *  ping-pong between lanes cannot circle forever. Items are only ever
+ *  moved between cells or delivered — never created/lost. */
+export const OVERFLOW_WAIT = 0.6;
+export const MAX_DIVERTS = 8;
+export const MAIN_RUN_RESET = 24;
+
 function tickBelts(s: GameState, ev: SimEvents, idx: Index, dt: number, factor: number, near: (x: number, y: number) => boolean): void {
   if (factor <= 0 || s.items.length === 0) return;
   const byCell = new Map<string, typeof s.items>();
@@ -549,21 +573,11 @@ function tickBelts(s: GameState, ev: SimEvents, idx: Index, dt: number, factor: 
   }
   const ordered = s.items.filter((i) => near(i.x, i.y)).sort((a, b) => b.t - a.t);
   const removed = new Set<number>();
-  for (const it of ordered) {
-    const belt = idx.belts.get(key(it.x, it.y));
-    if (!belt) {
-      removed.add(it.id);
-      continue;
-    }
-    const [dx, dy] = DIR_VEC[belt.dir] ?? [1, 0];
-    const newT = it.t + BELT_SPEED[belt.tier] * factor * dt;
-    if (newT < 1) {
-      const ahead = (byCell.get(key(it.x, it.y)) ?? []).some(
-        (o) => o.id !== it.id && !removed.has(o.id) && o.t > it.t && o.t - newT < 0.45,
-      );
-      if (!ahead) it.t = newT;
-      continue;
-    }
+
+  type ExitResult = "moved" | "blocked" | "void";
+  /** Try to leave the current cell towards `dir`. Mutates only on "moved". */
+  const tryExit = (it: (typeof s.items)[number], dir: Dir, newT: number): ExitResult => {
+    const [dx, dy] = DIR_VEC[dir] ?? [1, 0];
     const nx = it.x + dx;
     const ny = it.y + dy;
     const targetBuilding = idx.buildings.get(key(nx, ny));
@@ -573,41 +587,84 @@ function tickBelts(s: GameState, ev: SimEvents, idx: Index, dt: number, factor: 
         ev.onStore(it.item);
         if (done) ev.onDelivery?.();
         removed.add(it.id);
-      } else if (targetBuilding.kind !== "delivery" && accepts(targetBuilding, it.item, belt.dir)) {
+        return "moved";
+      }
+      if (targetBuilding.kind !== "delivery" && accepts(targetBuilding, it.item, dir)) {
         deliver(targetBuilding, it.item);
         if (targetBuilding.kind === "chest" || targetBuilding.kind === "storageTerminal" || targetBuilding.kind === "silo") {
           s.storedTotal += 1;
           ev.onStore(it.item);
         }
         removed.add(it.id);
-      } else {
-        it.t = 1;
+        return "moved";
       }
-      continue;
+      return "blocked";
     }
-    if (idx.belts.has(key(nx, ny))) {
+    const targetBelt = idx.belts.get(key(nx, ny));
+    if (targetBelt) {
       const blocked = (byCell.get(key(nx, ny)) ?? []).some(
         (o) => o.id !== it.id && !removed.has(o.id) && o.t < 0.55,
       );
-      if (!blocked) {
-        // move between cell buckets
-        const from = byCell.get(key(it.x, it.y));
-        if (from) {
-          const at = from.indexOf(it);
-          if (at >= 0) from.splice(at, 1);
-        }
-        it.x = nx;
-        it.y = ny;
-        it.t = Math.min(newT - 1, 0.4);
-        const to = byCell.get(key(nx, ny));
-        if (to) to.push(it);
-        else byCell.set(key(nx, ny), [it]);
-      } else {
-        it.t = 1;
+      if (blocked) return "blocked";
+      // move between cell buckets
+      const from = byCell.get(key(it.x, it.y));
+      if (from) {
+        const at = from.indexOf(it);
+        if (at >= 0) from.splice(at, 1);
+      }
+      it.x = nx;
+      it.y = ny;
+      it.t = Math.min(newT - 1, 0.4);
+      const to = byCell.get(key(nx, ny));
+      if (to) to.push(it);
+      else byCell.set(key(nx, ny), [it]);
+      return "moved";
+    }
+    return "void";
+  };
+
+  for (const it of ordered) {
+    const belt = idx.belts.get(key(it.x, it.y));
+    if (!belt) {
+      removed.add(it.id);
+      continue;
+    }
+    const newT = it.t + BELT_SPEED[belt.tier] * factor * dt;
+    if (newT < 1) {
+      const ahead = (byCell.get(key(it.x, it.y)) ?? []).some(
+        (o) => o.id !== it.id && !removed.has(o.id) && o.t > it.t && o.t - newT < 0.45,
+      );
+      if (!ahead) {
+        it.t = newT;
+        it.wait = 0;
       }
       continue;
     }
-    it.t = 1; // end of the line: wait at the edge
+    const main = tryExit(it, belt.dir, newT);
+    if (main === "moved") {
+      it.wait = 0;
+      it.mainRun = (it.mainRun ?? 0) + 1;
+      if (it.mainRun >= MAIN_RUN_RESET) it.hops = 0;
+      continue;
+    }
+    it.t = 1;
+    it.wait = (it.wait ?? 0) + dt;
+    const mayDivert = (it.hops ?? 0) < MAX_DIVERTS &&
+      (main === "void" || it.wait >= OVERFLOW_WAIT);
+    if (!mayDivert) continue;
+    // alternative exits: right, left, back — never into a belt that
+    // points back at this cell (that lane flows into the junction)
+    for (const dir of [((belt.dir + 1) % 4) as Dir, ((belt.dir + 3) % 4) as Dir, ((belt.dir + 2) % 4) as Dir]) {
+      const [dx, dy] = DIR_VEC[dir] ?? [1, 0];
+      const nb = idx.belts.get(key(it.x + dx, it.y + dy));
+      if (nb && nb.dir === ((dir + 2) % 4)) continue;
+      if (tryExit(it, dir, newT) === "moved") {
+        it.hops = (it.hops ?? 0) + 1;
+        it.mainRun = 0;
+        it.wait = 0;
+        break;
+      }
+    }
   }
   if (removed.size > 0) s.items = s.items.filter((i) => !removed.has(i.id));
 }
@@ -662,6 +719,7 @@ function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
     case "tank": b.state = `${b.fluid === "water" ? "água" : "petróleo"} ${Math.floor(b.oil)}/${TANK_CAPACITY}`; break;
     case "bigTank": b.state = `${b.fluid === "water" ? "água" : "petróleo"} ${Math.floor(b.oil)}/${BIG_TANK_CAPACITY}`; break;
     case "chest": b.state = "armazenando"; break;
+    case "trainStation": tickStation(s, ev, idx, b, dt); break;
     case "delivery": b.state = `pedido: ${s.delivery.delivered}/${s.delivery.need}`; break;
     case "lamp": b.state = "decorando"; break;
     case "fence": b.state = "decorando"; break;
@@ -676,14 +734,16 @@ function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
 }
 
 // ---------- helper robots: calm logistics on little wheels ----------
-// One robot from the start (research adds up to 4). Tasks, in order:
+// One robot from the start, +1 at level 3, +1 at level 6 (legacy research
+// robots are kept). Tasks, in order:
 //  1. a hungry generator (fuel <= 2) gets up to 5 fuel fetched from the
 //     nearest chest/silo/terminal holding it, or from the player's stock;
 //  2. a machine with a full-ish output (>= 8 items) is emptied (up to 10)
 //     into the nearest chest/silo/terminal, or back to the player's stock.
 // Movement is light A* on the grid (buildings/trees/water block, belts and
 // pipes are drive-over); if no path exists the robot trundles straight.
-// Toggle in Extra/menu: off = parked where it is, cargo kept.
+// Toggle in Extra/menu, general or per robot: off = it returns to its home
+// corner by the base and parks there, cargo kept, task resumed when back on.
 
 const ROBOT_FUEL: Partial<Record<string, { item: ItemId; cap: number }>> = {
   generator: { item: "coal", cap: 20 },
@@ -794,7 +854,10 @@ function robotReset(robot: Robot, scan = 0.4): void {
 }
 
 function robotFindTask(s: GameState, robot: Robot): void {
-  const others = s.robots.filter((r) => r.id !== robot.id);
+  // parked (switched-off) robots hold no claim: their targets are free again
+  const others = s.robots.filter(
+    (r) => r.id !== robot.id && s.robotEnabled && r.enabled !== false && r.phase !== "returnHome",
+  );
   const takenTargets = new Set(others.map((r) => r.targetId).filter((v) => v !== null));
   const takenSources = new Set(others.map((r) => r.sourceId).filter((v) => v !== null));
   const distTo = (b: Building) => {
@@ -927,17 +990,48 @@ function tickRobots(s: GameState, ev: SimEvents, dt: number): void {
   while (s.robots.length < robotLimit(s)) {
     s.robots.push(makeRobot(s.nextId++, s.robots.length));
   }
-  if (!s.robotEnabled) return; // parked, cargo kept
-  for (const robot of s.robots) {
+  s.robots.forEach((robot, slot) => {
+    const active = s.robotEnabled && robot.enabled !== false;
+    if (!active) {
+      // switched off (general or individual): trundle back to its home
+      // corner by the base and park there, cargo kept; the interrupted
+      // task resumes when switched back on
+      if (robot.phase !== "returnHome") {
+        robot.resumePhase = robot.phase;
+        robot.phase = "returnHome";
+        robot.path = robotPath(s, robot, {
+          x: Math.floor(ROBOT_HOME.x + (slot % 2) * 1.2),
+          y: Math.floor(ROBOT_HOME.y + Math.floor(slot / 2) * 1.2),
+        });
+      }
+    } else if (robot.phase === "returnHome") {
+      // switched back on: resume the interrupted task from wherever it parked
+      robot.phase = robot.resumePhase ?? "idle";
+      robot.resumePhase = undefined;
+      if (robot.phase === "idle") {
+        robot.path = [];
+        robot.scan = Math.min(robot.scan, 0.3);
+      } else {
+        const buildingId = robot.phase === "toSource" ? robot.sourceId : robot.targetId;
+        const building = buildingId !== null ? buildingById(s, buildingId) : undefined;
+        robot.path = building
+          ? robotPath(s, robot, robotStandCell(s, robot, building))
+          : robot.phase === "toTarget"
+            ? robotPath(s, robot, { x: Math.floor(ROBOT_HOME.x), y: Math.floor(ROBOT_HOME.y) })
+            : []; // source gone: robotArrive resets cleanly
+      }
+    }
     if (robot.phase === "idle") {
-      robot.scan -= dt;
-      if (robot.scan <= 0) robotFindTask(s, robot);
-      continue;
+      if (active) {
+        robot.scan -= dt;
+        if (robot.scan <= 0) robotFindTask(s, robot);
+      }
+      return;
     }
     const next = robot.path[0];
     if (!next) {
-      robotArrive(s, ev, robot);
-      continue;
+      if (robot.phase !== "returnHome") robotArrive(s, ev, robot);
+      return; // parked at home
     }
     const tx = next.x + 0.5;
     const ty = next.y + 0.5;
@@ -947,10 +1041,204 @@ function tickRobots(s: GameState, ev: SimEvents, dt: number): void {
       robot.x = tx;
       robot.y = ty;
       robot.path.shift();
-      if (!robot.path.length) robotArrive(s, ev, robot);
+      if (!robot.path.length && robot.phase !== "returnHome") robotArrive(s, ev, robot);
     } else {
       robot.x += ((tx - robot.x) / dist) * step;
       robot.y += ((ty - robot.y) / dist) * step;
+    }
+  });
+}
+
+
+// ---------- gentle weather: atmosphere only, never touches production ----------
+// Clear spells alternate with light rain or a breeze. The sky is part of the
+// save; switching weather off in settings just renders/sounds clear.
+function tickWeather(s: GameState): void {
+  if (s.playSeconds < s.weather.until) return;
+  const roll = Math.random();
+  if (s.weather.kind !== "clear" || roll < 0.55) {
+    s.weather = { kind: "clear", until: s.playSeconds + 100 + Math.random() * 160, intensity: 0 };
+  } else if (roll < 0.8) {
+    s.weather = { kind: "rain", until: s.playSeconds + 45 + Math.random() * 50, intensity: 0.45 + Math.random() * 0.4 };
+  } else {
+    s.weather = { kind: "wind", until: s.playSeconds + 40 + Math.random() * 45, intensity: 0.4 + Math.random() * 0.45 };
+  }
+}
+
+// ---------- railway: trains shuttle cargo between stations ----------
+// A load station collects items from belts into its storage; the train
+// (bought at a station) loads up to TRAIN_CAPACITY of one item type, paths
+// over connected rail cells to the nearest unload station, delivers into
+// its storage (which feeds belts out of its arrow), then returns empty to
+// the nearest load station. Items are conserved at every step; a broken
+// line just makes the train wait and retry — nothing is lost.
+
+const TRAIN_SPEED = 6; // cells/s
+const TRAIN_DOCK_TIME = 1.4; // seconds loading/unloading at a station
+
+/** Station buffer: unload stations feed belts out of the arrow side. */
+function tickStation(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number): void {
+  const stored = totalOf(b.storage);
+  b.state = b.trainMode === "unload"
+    ? `descarga · ${stored}/${STATION_CAPACITY}`
+    : `carga · ${stored}/${STATION_CAPACITY}`;
+  if (b.trainMode !== "unload") return;
+  b.progress += dt;
+  if (b.progress < 0.4) return;
+  const item = firstItem(b.storage);
+  if (!item) { b.progress = 0; return; }
+  const [dx, dy] = DIR_VEC[b.dir] ?? [1, 0];
+  if (pushTo(s, ev, idx, item, b.x + dx, b.y + dy, b.dir)) {
+    b.storage[item] = (b.storage[item] ?? 0) - 1;
+    b.progress = 0;
+  }
+}
+
+/** Rail cells touching a station (where a train docks). */
+function stationRailCells(s: GameState, station: Building): Array<{ x: number; y: number }> {
+  const rails = new Set(s.rails.map((r) => key(r.x, r.y)));
+  const cells: Array<{ x: number; y: number }> = [];
+  for (let d = 0; d < 4; d++) {
+    const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+    const x = station.x + dx;
+    const y = station.y + dy;
+    if (rails.has(key(x, y))) cells.push({ x, y });
+  }
+  return cells;
+}
+
+/** BFS over rail cells; returns the path (excluding the start cell). */
+function railPath(
+  s: GameState,
+  from: { x: number; y: number },
+  targets: Array<{ x: number; y: number }>,
+): Array<{ x: number; y: number }> | null {
+  const rails = new Set(s.rails.map((r) => key(r.x, r.y)));
+  const targetKeys = new Set(targets.map((c) => key(c.x, c.y)));
+  if (targetKeys.has(key(from.x, from.y))) return [];
+  if (!rails.has(key(from.x, from.y))) return null;
+  const came = new Map<string, string>();
+  const queue: Array<{ x: number; y: number }> = [from];
+  const seen = new Set<string>([key(from.x, from.y)]);
+  while (queue.length) {
+    const cur = queue.shift()!;
+    for (let d = 0; d < 4; d++) {
+      const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      const nk = key(nx, ny);
+      if (seen.has(nk) || !rails.has(nk)) continue;
+      seen.add(nk);
+      came.set(nk, key(cur.x, cur.y));
+      if (targetKeys.has(nk)) {
+        const path: Array<{ x: number; y: number }> = [];
+        let k = nk;
+        while (k !== key(from.x, from.y)) {
+          const [px = 0, py = 0] = k.split(",").map(Number);
+          path.push({ x: px, y: py });
+          k = came.get(k) ?? key(from.x, from.y);
+        }
+        return path.reverse();
+      }
+      queue.push({ x: nx, y: ny });
+    }
+  }
+  return null;
+}
+
+/** Pick the nearest reachable station of the wanted mode and route to it. */
+function trainRoute(s: GameState, ev: SimEvents, train: Train): boolean {
+  const wantMode = train.cargoCount > 0 ? "unload" : "load";
+  const from = { x: Math.floor(train.x), y: Math.floor(train.y) };
+  const useful = (b: Building) =>
+    wantMode === "load" ? totalOf(b.storage) > 0 : totalOf(b.storage) < STATION_CAPACITY;
+  const stations = s.buildings
+    .filter((b) => b.kind === "trainStation" && (b.trainMode ?? "load") === wantMode)
+    .sort((a, b) =>
+      Number(useful(b)) - Number(useful(a)) ||
+      Math.hypot(a.x + 0.5 - train.x, a.y + 0.5 - train.y) -
+      Math.hypot(b.x + 0.5 - train.x, b.y + 0.5 - train.y));
+  for (const station of stations) {
+    const dockCells = stationRailCells(s, station);
+    if (!dockCells.length) continue;
+    const path = railPath(s, from, dockCells);
+    if (path === null) continue;
+    train.stationId = station.id;
+    train.path = path;
+    train.phase = path.length ? "travel" : wantMode === "load" ? "loading" : "unloading";
+    train.wait = TRAIN_DOCK_TIME;
+    if (path.length) ev.onTrainDepart?.(train.x, train.y);
+    return true;
+  }
+  return false;
+}
+
+function tickTrains(s: GameState, ev: SimEvents, dt: number): void {
+  for (const train of s.trains) {
+    train.speed = 0;
+    if (train.phase === "idle") {
+      train.wait -= dt;
+      if (train.wait > 0) continue;
+      if (!trainRoute(s, ev, train)) train.wait = 1.5; // no line yet: retry calmly
+      continue;
+    }
+    if (train.phase === "loading" || train.phase === "unloading") {
+      train.wait -= dt;
+      if (train.wait > 0) continue;
+      const station = train.stationId !== null ? buildingById(s, train.stationId) : undefined;
+      if (station && train.phase === "loading" && train.cargoCount === 0) {
+        const item = firstItem(station.storage);
+        if (item) {
+          const take = Math.min(TRAIN_CAPACITY, station.storage[item] ?? 0);
+          station.storage[item] = (station.storage[item] ?? 0) - take;
+          train.cargoItem = item;
+          train.cargoCount = take;
+        }
+      } else if (station && train.phase === "unloading" && train.cargoItem && train.cargoCount > 0) {
+        const space = Math.max(0, STATION_CAPACITY - totalOf(station.storage));
+        const give = Math.min(space, train.cargoCount);
+        if (give > 0) {
+          station.storage[train.cargoItem] = (station.storage[train.cargoItem] ?? 0) + give;
+          train.cargoCount -= give;
+          ev.onStore(train.cargoItem);
+        }
+        if (train.cargoCount > 0) {
+          train.wait = 2; // station full: wait with the cargo aboard
+          continue;
+        }
+        train.cargoItem = null;
+      }
+      train.phase = "idle";
+      train.wait = 0.2;
+      continue;
+    }
+    // travel along the rail path
+    const next = train.path[0];
+    if (!next) {
+      const station = train.stationId !== null ? buildingById(s, train.stationId) : undefined;
+      train.phase = station && (station.trainMode ?? "load") === "unload" ? "unloading" : "loading";
+      train.wait = TRAIN_DOCK_TIME;
+      continue;
+    }
+    const tx = next.x + 0.5;
+    const ty = next.y + 0.5;
+    const dist = Math.hypot(tx - train.x, ty - train.y);
+    const step = TRAIN_SPEED * dt;
+    train.speed = TRAIN_SPEED;
+    if (dist > 0.001) train.angle = Math.atan2(ty - train.y, tx - train.x);
+    if (dist <= step) {
+      train.x = tx;
+      train.y = ty;
+      train.path.shift();
+      if (!train.path.length) {
+        const station = train.stationId !== null ? buildingById(s, train.stationId) : undefined;
+        train.phase = station && (station.trainMode ?? "load") === "unload" ? "unloading" : "loading";
+        train.wait = TRAIN_DOCK_TIME;
+        train.speed = 0;
+      }
+    } else {
+      train.x += ((tx - train.x) / dist) * step;
+      train.y += ((ty - train.y) / dist) * step;
     }
   }
 }
@@ -1033,6 +1321,8 @@ export function tick(s: GameState, ev: SimEvents, dt: number): void {
   tickBelts(s, ev, idx, dt, 1, near); // belts draw no power; cables are for machines
   tickDrones(s, ev, idx, dt, powerOf);
   tickRobots(s, ev, dt);
+  tickTrains(s, ev, dt);
+  tickWeather(s);
 
   s.farAccum += dt;
   if (s.farAccum >= 0.25) {

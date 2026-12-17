@@ -30,25 +30,33 @@ import {
   RECIPE_GATE,
   SILO_CAPACITY,
   REFINERY_RECIPES,
+  RAIL_COST,
   RESEARCH,
+  ROBOT_UNLOCK_LEVELS,
+  TRAIN_CAPACITY,
+  TRAIN_COST,
   UPGRADE_COST,
+  applyDemolishPlan,
   availableOf,
   beltAt,
   biomeAt,
   buildingCenter,
   blueprintCost,
   buildingAt,
+  buildingSize,
   canAfford,
   canPasteBlueprint,
   canPlaceBelt,
   canPlaceBuilding,
   canPlaceFloor,
   canPlacePipe,
+  canPlaceRail,
+  canRelocateBuilding,
   cableAtCell,
+  cableCost,
   computePowerNetworks,
   countDelivery,
   createCable,
-  demolishAtCell,
   captureBlueprint,
   costText,
   deserialize,
@@ -70,39 +78,51 @@ import {
   oreAt,
   pasteBlueprint,
   pipeAt,
+  planDemolish,
   poleRadius,
+  railAt,
   researchGate,
   robotLimit,
   payCost,
   powerInfo,
   recipeText,
+  relocateBuilding,
   rotateBlueprint,
   serialize,
   terrainAt,
   tryAdvanceLevel,
   totalOf,
   type Belt,
+  type BeltItem,
   type Blueprint,
+  type Cable,
+  type DemolishPlan,
+  type Drone,
   type Building,
   type BuildingKind,
   type Cost,
   type Dir,
   type GameState,
   type ItemId,
+  type Pipe,
+  type Rail,
+  type Robot,
 } from "./game";
 import { BELT_SPEED, tick } from "./sim";
-import { drawWorld, screenToWorld, type Ghost } from "./render";
+import { aimAnchor, drawWorld, screenToWorld, worldToScreen, type Ghost } from "./render";
 import { gameAudio } from "./audio";
 
 type Tool =
   | "move"
   | "cable"
   | "demolish"
+  | "relocate"
   | "belt"
   | "belt2"
   | "belt3"
   | "belt4"
   | "pipe"
+  | "rail"
   | "floor"
   | "blueprintSelect"
   | "blueprintPaste"
@@ -111,7 +131,8 @@ type Tool =
 type Category = "machines" | "energy" | "belts" | "fluids" | "advanced" | "edit" | "extra";
 
 const TOOL_META: Record<string, { label: string; short: string; tip: string }> = {
-  move: { label: "Mover câmera / selecionar", short: "Mover", tip: "Arraste para passear. Toque numa máquina para ver o painel. Com D-pad/setas, o cursor anda célula a célula e o botão central confirma." },
+  move: { label: "Mover câmera / selecionar", short: "Câmera", tip: "Arraste para passear. Toque numa máquina para ver o painel. Com D-pad/setas, o cursor anda célula a célula e o botão central confirma." },
+  relocate: { label: "Mover construção", short: "Mover", tip: "Toque numa máquina, baú, silo, tanque, gerador ou poste para levantar e posicionar em outro lugar, grátis e sem perder nada do que está dentro. Esteiras, canos e cabos ligados ficam onde estão (o fio do cabo volta pro estoque)." },
   miner: { label: "Mineradora", short: "Mina", tip: "Toque num nó de minério. Nós puros longe da base mineram 2× mais rápido." },
   furnace: { label: "Fornalha", short: "Forn.", tip: "Minério vira lingote. Ligue a mineradora nela com esteira." },
   constructor: { label: "Construtora", short: "Constr.", tip: "Fabrica a receita escolhida no painel dela: placa, fio, parafuso e mais." },
@@ -126,7 +147,7 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   belt2: { label: "Esteira nível 2", short: "Esteira N2", tip: "2× mais rápida, com trilhos laranja. Arraste sobre esteiras antigas para melhorar." },
   splitter: { label: "Divisor de esteira", short: "Divisor", tip: "Entra por trás, sai repartido para frente, esquerda e direita. Gire com o botão Girar." },
   merger: { label: "Misturador de esteira", short: "Mistur.", tip: "Junta até 3 entradas (trás e lados) numa saída só, a da seta amarela." },
-  demolish: { label: "Demolir", short: "Demolir", tip: "Toque ou arraste para apagar. O custo volta inteiro para o seu estoque." },
+  demolish: { label: "Demolir", short: "Demolir", tip: "Toque direto apaga na hora (inclusive máquina grande). Arraste pintando a linha/área: a prévia vermelha e o reembolso aparecem, solte para apagar. Silo e tanque grande ficam protegidos no arrasto. Dá para desfazer depois." },
   blueprintSelect: { label: "Selecionar área do blueprint", short: "Blueprint", tip: "Arraste um retângulo sobre máquinas e esteiras para salvar o módulo." },
   blueprintPaste: { label: "Colar blueprint", short: "Colar", tip: "Toque onde quer colar. Girar gira o módulo. O custo é a soma das peças." },
   belt3: { label: "Esteira nível 3", short: "Esteira N3", tip: "3× a velocidade da comum, trilhos ciano. Arraste sobre esteiras antigas para melhorar." },
@@ -153,15 +174,17 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   lamp: { label: "Poste de luz", short: "Poste", tip: "Acende sozinho à noite." },
   fence: { label: "Cerca", short: "Cerca", tip: "Decoração para desenhar a base." },
   sign: { label: "Placa", short: "Placa", tip: "Decoração para marcar áreas." },
+  rail: { label: "Trilho", short: "Trilho", tip: "Arraste traçando a linha férrea, com curvas (pesquisa Ferrovia, nível 4). Ligue uma estação de Carga a uma de Descarga." },
+  trainStation: { label: "Estação de trem", short: "Estação", tip: "Encostada num trilho. Modo Carga recebe das esteiras e o trem leva; modo Descarga recebe do trem e empurra pela seta. Compre o trem no painel dela." },
 };
 
 const CATEGORIES: Array<{ id: Category; label: string; short: string; tools: string[] }> = [
   { id: "machines", label: "Máquinas", short: "Máq.", tools: ["move", "miner", "furnace", "constructor", "chest", "silo", "storageTerminal", "delivery"] },
   { id: "energy", label: "Energia", short: "Energia", tools: ["move", "powerPole", "cable", "bigPowerPole", "waterPump", "hydroGenerator", "generator", "oilGenerator", "fuelGenerator", "accumulator"] },
-  { id: "belts", label: "Transporte", short: "Transp.", tools: ["move", "belt", "belt2", "belt3", "belt4", "splitter", "merger", "dronePad"] },
+  { id: "belts", label: "Transporte", short: "Transp.", tools: ["move", "belt", "belt2", "belt3", "belt4", "splitter", "merger", "dronePad", "rail", "trainStation"] },
   { id: "fluids", label: "Fluidos", short: "Fluidos", tools: ["move", "pipe", "tank", "bigTank", "extractor", "refinery"] },
   { id: "advanced", label: "Avançado", short: "Avanç.", tools: ["move", "assembler", "advancedAssembler", "nuclearReactor", "fusionReactor", "voidGenerator", "wasteStorage"] },
-  { id: "edit", label: "Editar", short: "Editar", tools: ["move", "demolish", "blueprint", "floor", "lamp", "fence", "sign"] },
+  { id: "edit", label: "Editar", short: "Editar", tools: ["move", "relocate", "demolish", "blueprint", "floor", "lamp", "fence", "sign"] },
   { id: "extra", label: "Extra", short: "Extra", tools: ["move", "progress", "report", "orders", "achievements", "robot", "dpad", "sound", "daynight"] },
 ];
 
@@ -191,6 +214,7 @@ function toolCost(id: string): Cost | null {
   if (id === "belt3") return BELT_COST[3];
   if (id === "belt4") return BELT_COST[4];
   if (id === "pipe") return PIPE_COST;
+  if (id === "rail") return RAIL_COST;
   if (id === "floor") return FLOOR_COST;
   if (id === "cable") return { copperWire: 1 };
   if (id in BUILD_COST) return BUILD_COST[id as BuildingKind];
@@ -211,6 +235,8 @@ function ToolIcon({ tool }: { tool: string }) {
   switch (tool) {
     case "move":
       return (<svg {...p}><path d="M12 3v18M3 12h18M12 3l-3 3m3-3 3 3M12 21l-3-3m3 3 3-3M3 12l3-3M3 12l3 3M21 12l-3-3m3 3-3 3" /></svg>);
+    case "relocate":
+      return (<svg {...p}><rect x="7" y="10" width="10" height="9" rx="1" /><path d="M7 14.5h10M12 10V4M9.5 6.5 12 4l2.5 2.5M5 14.5H2m0 0L4.5 12M2 14.5l2.5 2.5M19 14.5h3m0 0L19.5 12M22 14.5l-2.5 2.5" /></svg>);
     case "miner":
       return (<svg {...p}><path d="M4 20 14 10M14 4l6 6-3 1-4-4-1-3zM5 15l4 4" /></svg>);
     case "belt":
@@ -241,6 +267,10 @@ function ToolIcon({ tool }: { tool: string }) {
       return (<svg {...p}><path d="M2 17h20M2 21h20M4 6l6 6-6 6M11 6l6 6-6 6M18 6l4 6-4 6" /></svg>);
     case "pipe":
       return (<svg {...p}><path d="M3 9h13a5 5 0 0 1 5 5v7M3 15h7a5 5 0 0 1 5 5M3 9v6M21 15v6" /></svg>);
+    case "rail":
+      return (<svg {...p}><path d="M8 3v18M16 3v18M5 7h14M5 12h14M5 17h14" /></svg>);
+    case "trainStation":
+      return (<svg {...p}><rect x="5" y="4" width="14" height="12" rx="3" /><path d="M5 11h14M8.5 20l2-4M15.5 20l-2-4" /><circle cx="9" cy="14" r="0.6" fill="currentColor" /><circle cx="15" cy="14" r="0.6" fill="currentColor" /></svg>);
     case "floor":
       return (<svg {...p}><path d="M3 9h18M3 15h18M9 3v18M15 3v18M3 3h18v18H3z" /></svg>);
     case "waterPump":
@@ -318,11 +348,11 @@ const TUTORIAL = [
   },
   {
     title: "Construindo (com custo suave)",
-    body: "As ferramentas ficam em abas embaixo (Máquinas, Energia, Transporte, Fluidos, Avançado, Editar, Extra). Construir gasta itens do estoque; demolir (aba Editar) devolve 100%, então monte sem medo. No celular, o D-pad move um cursor célula a célula para posicionar máquinas com precisão — o botão central confirma, traça esteira/cano e liga cabos entre postes. Arrastar com o dedo também funciona. A seta amarela é a saída; gire com o botão Girar.",
+    body: "As ferramentas ficam em abas embaixo (Máquinas, Energia, Transporte, Fluidos, Avançado, Editar, Extra). Construir gasta itens do estoque; demolir (aba Editar) devolve 100%, então monte sem medo. Para colocar máquina: arraste com o dedo (o fantasma fica acima dele), clique/arraste com o mouse ou ande com o D-pad — ao soltar, a área fica travada com moldura dourada e nada é colocado até você tocar no botão verde ✓ Colocar aqui; o ✕ cancela a seleção e arrastar de novo ajusta o lugar. A ferramenta continua selecionada para colocar várias seguidas. A seta amarela é a saída; gire com o botão Girar. Errou o lugar? Na aba Editar, a ferramenta Mover levanta máquina ou baú e põe em outro lugar, grátis e sem perder o que está dentro — ou segure o dedo/mouse sobre a máquina e escolha Mover, Girar ou Deletar na abinha que abre. No menu (☰) tem tela cheia, grade liga/desliga e o resto das configurações.",
   },
   {
     title: "Esteiras, divisor e misturador",
-    body: "Arraste a Esteira traçando o caminho, com curvas. A Esteira N2 (trilhos laranja) é 2× mais rápida e melhora trechos antigos arrastando por cima. O Divisor reparte uma linha em até três; o Misturador junta até três numa só — perfeito para receitas com dois ingredientes.",
+    body: "Arraste a Esteira traçando o caminho, com curvas. A Esteira N2 (trilhos laranja) é 2× mais rápida e melhora trechos antigos arrastando por cima. O Divisor reparte uma linha em até três; o Misturador junta até três numa só — perfeito para receitas com dois ingredientes. Junção em T também funciona: se a máquina da frente encher, o item desvia sozinho pelo ramo do lado (setinha dourada), em vez de travar a linha.",
   },
   {
     title: "Receitas em cadeia",
@@ -330,7 +360,7 @@ const TUTORIAL = [
   },
   {
     title: "Energia com postes e cabos",
-    body: "Nada funciona sem energia — e agora ela viaja por cabos: coloque um Poste perto das máquinas (o círculo mostra o raio dele) e arraste um Cabo do gerador até o poste. Máquina dentro do raio de um poste ligado funciona; fora dele, mostra o selo laranja “sem ligação”. Redes separadas têm produção e consumo próprios, e o Relatório (aba Extra) aponta gargalos e leva a câmera até eles. Um robozinho ajudante já mora na fábrica: ele leva carvão a geradores famintos e esvazia máquinas cheias. Bom relaxamento!",
+    body: "Nada funciona sem energia — e agora ela viaja por cabos: coloque um Poste perto das máquinas (o círculo mostra o raio dele) e arraste um Cabo do gerador até o poste. Máquina dentro do raio de um poste ligado funciona; fora dele, mostra o selo laranja “sem ligação”. Redes separadas têm produção e consumo próprios, e o Relatório (aba Extra) aponta gargalos e leva a câmera até eles. Um robozinho ajudante já mora na fábrica (o 2º libera no nível 3 e o 3º no nível 6): ele leva carvão a geradores famintos e esvazia máquinas cheias. Bom relaxamento!",
   },
   {
     title: "Grade de evolução 1 → 7",
@@ -344,15 +374,91 @@ interface PointerTrack {
   startX: number;
   startY: number;
   moved: boolean;
+  pointerType: string;
+  button: number;
+  lastCell: { x: number; y: number } | null;
+  /** press only closed the long-press options: ignore move/up */
+  swallow?: boolean;
+  /** long-press fired on this press: release must not inspect */
+  longPressed?: boolean;
 }
 
+/** Buildings whose output direction matters (Girar in panel/options). */
+const ROTATABLE_KINDS: BuildingKind[] = [
+  "miner", "furnace", "constructor", "refinery", "dronePad", "splitter",
+  "merger", "assembler", "advancedAssembler", "nuclearReactor", "silo", "trainStation",
+];
+const DIR_ARROWS = ["➔", "⬇", "⬅", "⬆"] as const;
+/** Hold time that opens the options tab (finger, mouse, D-pad ✓, Enter). */
+const LONG_PRESS_MS = 450;
+
+/** Snapshot of the world slices an undoable edit can touch. */
+interface UndoSnapshot {
+  buildings: Building[];
+  belts: Belt[];
+  pipes: Pipe[];
+  rails: Rail[];
+  cables: Cable[];
+  floors: string[];
+  items: BeltItem[];
+  drones: Drone[];
+  robots: Robot[];
+  inventory: Partial<Record<ItemId, number>>;
+}
+
+/**
+ * Inverse of one placement/demolition batch, diffed right after the edit
+ * so undoing later only reverses that edit — never production since.
+ */
+interface UndoRecord {
+  label: string;
+  addedBuildingIds: number[];
+  removedBuildings: Building[];
+  modifiedBuildings: Building[];
+  addedBeltKeys: string[];
+  removedBelts: Belt[];
+  modifiedBelts: Belt[];
+  addedPipeKeys: string[];
+  removedPipes: Pipe[];
+  addedRailKeys: string[];
+  removedRails: Rail[];
+  addedCableIds: number[];
+  removedCables: Cable[];
+  addedFloors: string[];
+  removedFloors: string[];
+  removedItems: BeltItem[];
+  inventoryDelta: Partial<Record<ItemId, number>>;
+  /** a Mover edit: undo restores only position/rotation/resource, keeping
+      whatever the building holds now (production since is never rewound);
+      its disconnected cables ride in removedCables + inventoryDelta */
+  movedBuilding?: { id: number; x: number; y: number; dir: Dir; resource: ItemId | null };
+}
+
+interface SlotInfo {
+  slot: number;
+  name: string | null;
+  updatedAt: string;
+  level: number;
+  buildings: number;
+  playSeconds: number;
+}
+const MAX_SLOTS = 6;
+
 export function App() {
-  const load = useQuery({ queryKey: ["game-save"], queryFn: () => api.loadGame({}) });
+  const slotsLoad = useQuery({ queryKey: ["save-slots"], queryFn: () => api.listSlots({}) });
+  const load = useQuery({
+    queryKey: ["game-save", slotsLoad.data?.currentSlot ?? 1],
+    queryFn: () => api.loadGame({ slot: slotsLoad.data?.currentSlot ?? 1 }),
+    enabled: Boolean(slotsLoad.data) || slotsLoad.isError,
+  });
   const saveMutation = useMutation({
-    mutationFn: (state: string) => api.saveGame({ state }),
+    mutationFn: (args: { state: string; slot: number; name?: string }) => api.saveGame(args),
     onError: () => setSaveNote("Não consegui salvar agora — tento de novo já já."),
   });
-  const resetMutation = useMutation({ mutationFn: () => api.resetGame({}), onError: () => {} });
+  const resetMutation = useMutation({
+    mutationFn: (slot: number) => api.resetGame({ slot }),
+    onError: () => {},
+  });
 
   const gameRef = useRef<GameState>(freshState());
   const loadedRef = useRef(false);
@@ -378,6 +484,23 @@ export function App() {
   const bpHoverRef = useRef<{ x: number; y: number } | null>(null);
   const lastSampleRef = useRef(0);
   const flashRef = useRef<Array<{ x: number; y: number; at: number }>>([]);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  /** touch aim: building ghost rides above the finger; release only locks
+      the chosen area — the ✓ button confirms the exact placement */
+  const aimingRef = useRef<number | null>(null);
+  /** demolish drag trail + its live preview plan (commit on release) */
+  const demolishTrailRef = useRef<Array<{ x: number; y: number }>>([]);
+  const demolishPlanRef = useRef<DemolishPlan | null>(null);
+  /** Mover tool: building currently lifted (still standing at its origin
+      until the drop commits, so cancelling/saving mid-carry loses nothing) */
+  const relocateRef = useRef<{ id: number } | null>(null);
+  /** press that picked the building up, so a drag-release can drop it */
+  const relocatePressRef = useRef<{ pointerId: number; pickedUp: boolean } | null>(null);
+  const undoRef = useRef<UndoRecord | null>(null);
+  const undoBatchRef = useRef<{ label: string; before: UndoSnapshot } | null>(null);
+  /** last belt/pipe commit end, for Shift+click straight-line extension */
+  const lastBeltAnchorRef = useRef<{ x: number; y: number } | null>(null);
+  const lastPipeAnchorRef = useRef<{ x: number; y: number } | null>(null);
   const flashCells = (cells: Array<{ x: number; y: number }>) => {
     const now = performance.now() / 1000;
     for (const c of cells) flashRef.current.push({ x: c.x, y: c.y, at: now });
@@ -386,10 +509,22 @@ export function App() {
   const [ready, setReady] = useState(false);
   const [showTitle, setShowTitle] = useState(true);
   /** panel open over the title screen menu */
-  const [titlePanel, setTitlePanel] = useState<null | "saves" | "settings" | "confirmNew" | "confirmDelete">(null);
+  const [titlePanel, setTitlePanel] = useState<null | "saves" | "settings" | "confirmNew">(null);
   /** whether a saved world exists (null until the first load finishes) */
   const [saveExists, setSaveExists] = useState<boolean | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  /** save slots: which world is open, and the slot list for the Saves panel */
+  const [currentSlot, setCurrentSlotState] = useState(1);
+  const currentSlotRef = useRef(1);
+  const setCurrentSlot = (slot: number) => {
+    currentSlotRef.current = slot;
+    setCurrentSlotState(slot);
+  };
+  const [slots, setSlots] = useState<SlotInfo[]>([]);
+  const [confirmDeleteSlot, setConfirmDeleteSlot] = useState<number | null>(null);
+  const [renamingSlot, setRenamingSlot] = useState<number | null>(null);
+  const [slotNameDraft, setSlotNameDraft] = useState("");
+  const [slotBusy, setSlotBusy] = useState(false);
   /** after deleting the save on the title screen, autosave stays off until
       the player actually enters a world again (so the delete sticks) */
   const deletedRef = useRef(false);
@@ -412,6 +547,37 @@ export function App() {
   const [selectedBpId, setSelectedBpId] = useState<number | null>(null);
   const [bpRot, setBpRotState] = useState(0);
   const [graphItem, setGraphItem] = useState<ItemId>("ironPlate");
+  /** native fullscreen (synced via fullscreenchange) or expanded fallback */
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
+  const [expandedFallback, setExpandedFallback] = useState(false);
+  const expandedRef = useRef(false);
+  const [undoLabel, setUndoLabel] = useState<string | null>(null);
+  const [demolishInfo, setDemolishInfo] = useState<{
+    total: number;
+    text: string;
+    refund: string;
+    protectedCount: number;
+  } | null>(null);
+  /** Mover banner while a building is lifted (label + cancel button) */
+  const [relocateInfo, setRelocateInfo] = useState<{ label: string; kind: BuildingKind } | null>(null);
+  /** Chosen placement area waiting for the ✓ confirm button: the ghost is
+      locked on these exact cells and nothing is placed until confirmed.
+      Dragging/tapping again or the D-pad adjusts it before confirming. */
+  const [pendingPlacement, setPendingPlacementState] = useState<{ x: number; y: number } | null>(null);
+  const pendingRef = useRef<{ x: number; y: number } | null>(null);
+  const setPendingPlacement = (v: { x: number; y: number } | null) => {
+    pendingRef.current = v;
+    setPendingPlacementState(v);
+  };
+  /** long-press options tab: building + anchor point inside the map */
+  const [optionsFor, setOptionsForState] = useState<{ id: number; sx: number; sy: number } | null>(null);
+  const optionsRef = useRef<{ id: number; sx: number; sy: number } | null>(null);
+  const longPressRef = useRef<{ pointerId: number; timer: number } | null>(null);
+  const holdConfirmRef = useRef<{ timer: number; fired: boolean } | null>(null);
+  const setOptionsFor = (v: { id: number; sx: number; sy: number } | null) => {
+    optionsRef.current = v;
+    setOptionsForState(v);
+  };
   const [, setUiTick] = useState(0);
 
   const toolRef = useRef(tool);
@@ -428,6 +594,19 @@ export function App() {
     beltPathRef.current = [];
     pipePathRef.current = [];
     cableStartRef.current = null;
+    aimingRef.current = null;
+    demolishTrailRef.current = [];
+    demolishPlanRef.current = null;
+    setDemolishInfo(null);
+    relocateRef.current = null;
+    relocatePressRef.current = null;
+    setRelocateInfo(null);
+    setPendingPlacement(null);
+    setOptionsFor(null);
+    if (longPressRef.current) {
+      window.clearTimeout(longPressRef.current.timer);
+      longPressRef.current = null;
+    }
     if (!cursorRef.current) {
       const s0 = gameRef.current;
       cursorRef.current = {
@@ -449,9 +628,327 @@ export function App() {
     window.setTimeout(() => setToast((cur) => (cur === msg ? "" : cur)), ms);
   };
 
+  // ---- undo (last placement / demolition batch) ----
+  const cloneJson = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+  const snapshotUndo = (): UndoSnapshot => {
+    const s = gameRef.current;
+    return cloneJson({
+      buildings: s.buildings, belts: s.belts, pipes: s.pipes, rails: s.rails, cables: s.cables,
+      floors: s.floors, items: s.items, drones: s.drones, robots: s.robots,
+      inventory: s.inventory,
+    });
+  };
+  const finishUndo = (label: string, before: UndoSnapshot) => {
+    const s = gameRef.current;
+    const keyOf = (x: number, y: number) => `${x},${y}`;
+    const diffById = <T extends { id: number }>(prev: T[], now: T[]) => {
+      const prevMap = new Map(prev.map((o) => [o.id, o]));
+      const nowMap = new Map(now.map((o) => [o.id, o]));
+      return {
+        added: now.filter((o) => !prevMap.has(o.id)).map((o) => o.id),
+        removed: prev.filter((o) => !nowMap.has(o.id)),
+        modified: prev.filter((o) => {
+          const cur = nowMap.get(o.id);
+          return cur && JSON.stringify(cur) !== JSON.stringify(o);
+        }),
+      };
+    };
+    const diffByCell = <T extends { x: number; y: number }>(prev: T[], now: T[]) => {
+      const prevMap = new Map(prev.map((o) => [keyOf(o.x, o.y), o]));
+      const nowMap = new Map(now.map((o) => [keyOf(o.x, o.y), o]));
+      return {
+        added: now.filter((o) => !prevMap.has(keyOf(o.x, o.y))).map((o) => keyOf(o.x, o.y)),
+        removed: prev.filter((o) => !nowMap.has(keyOf(o.x, o.y))),
+        modified: prev.filter((o) => {
+          const cur = nowMap.get(keyOf(o.x, o.y));
+          return cur && JSON.stringify(cur) !== JSON.stringify(o);
+        }),
+      };
+    };
+    const b = diffById(before.buildings, s.buildings);
+    const belts = diffByCell(before.belts, s.belts);
+    const pipes = diffByCell(before.pipes, s.pipes);
+    const rails = diffByCell(before.rails, s.rails);
+    const cables = diffById(before.cables, s.cables);
+    const beforeItems = new Map(before.items.map((i) => [i.id, i]));
+    const nowItemIds = new Set(s.items.map((i) => i.id));
+    const inventoryDelta: Partial<Record<ItemId, number>> = {};
+    for (const item of Object.keys(ITEM_LABEL) as ItemId[]) {
+      const d = (s.inventory[item] ?? 0) - (before.inventory[item] ?? 0);
+      if (d !== 0) inventoryDelta[item] = d;
+    }
+    const record: UndoRecord = {
+      label,
+      addedBuildingIds: b.added,
+      removedBuildings: b.removed,
+      modifiedBuildings: b.modified,
+      addedBeltKeys: belts.added,
+      removedBelts: belts.removed,
+      modifiedBelts: belts.modified,
+      addedPipeKeys: pipes.added,
+      removedPipes: pipes.removed,
+      addedRailKeys: rails.added,
+      removedRails: rails.removed,
+      addedCableIds: cables.added,
+      removedCables: cables.removed,
+      addedFloors: s.floors.filter((f) => !before.floors.includes(f)),
+      removedFloors: before.floors.filter((f) => !s.floors.includes(f)),
+      removedItems: [...beforeItems.values()].filter((i) => !nowItemIds.has(i.id)),
+      inventoryDelta,
+    };
+    const changed =
+      record.addedBuildingIds.length + record.removedBuildings.length + record.modifiedBuildings.length +
+      record.addedBeltKeys.length + record.removedBelts.length + record.modifiedBelts.length +
+      record.addedPipeKeys.length + record.removedPipes.length +
+      record.addedRailKeys.length + record.removedRails.length +
+      record.addedCableIds.length + record.removedCables.length +
+      record.addedFloors.length + record.removedFloors.length;
+    if (!changed) return;
+    undoRef.current = record;
+    setUndoLabel(label);
+  };
+  const beginUndoBatch = (label: string) => {
+    if (!undoBatchRef.current) undoBatchRef.current = { label, before: snapshotUndo() };
+  };
+  const endUndoBatch = () => {
+    const batch = undoBatchRef.current;
+    undoBatchRef.current = null;
+    if (batch) finishUndo(batch.label, batch.before);
+  };
+  const undoLast = () => {
+    const record = undoRef.current;
+    if (!record) return;
+    const s = gameRef.current;
+    // undoing while carrying would fight the ghost: put the building down
+    // (it never left its origin) before reversing the last edit
+    if (relocateRef.current) {
+      relocateRef.current = null;
+      relocatePressRef.current = null;
+      setRelocateInfo(null);
+      setPendingPlacement(null);
+    }
+    // a demolition refund that was already spent cannot be repaid
+    for (const [item, delta] of Object.entries(record.inventoryDelta)) {
+      if ((delta ?? 0) > 0 && (s.inventory[item as ItemId] ?? 0) < (delta ?? 0)) {
+        gameAudio.error();
+        showToast("Não dá para desfazer: o reembolso já foi gasto.");
+        return;
+      }
+    }
+    for (const rb of record.removedBuildings) {
+      const size = buildingSize(rb.kind);
+      for (let dy = 0; dy < size; dy++) {
+        for (let dx = 0; dx < size; dx++) {
+          if (buildingAt(s, rb.x + dx, rb.y + dy) || beltAt(s, rb.x + dx, rb.y + dy) || pipeAt(s, rb.x + dx, rb.y + dy)) {
+            gameAudio.error();
+            showToast("Não dá para desfazer: o lugar já está ocupado.");
+            return;
+          }
+        }
+      }
+    }
+    if (record.movedBuilding) {
+      const mb = record.movedBuilding;
+      const building = s.buildings.find((o) => o.id === mb.id);
+      if (!building) {
+        gameAudio.error();
+        showToast("Não dá para desfazer: a construção não está mais aí.");
+        return;
+      }
+      const size = buildingSize(building.kind);
+      for (let dy = 0; dy < size; dy++) {
+        for (let dx = 0; dx < size; dx++) {
+          const occupant = buildingAt(s, mb.x + dx, mb.y + dy);
+          if ((occupant && occupant.id !== mb.id) || beltAt(s, mb.x + dx, mb.y + dy) || pipeAt(s, mb.x + dx, mb.y + dy)) {
+            gameAudio.error();
+            showToast("Não dá para desfazer: o lugar de origem já está ocupado.");
+            return;
+          }
+        }
+      }
+    }
+    const addedBuildings = new Set(record.addedBuildingIds);
+    // contents/cables that arrived after placement come back to stock
+    for (const b of s.buildings.filter((o) => addedBuildings.has(o.id))) {
+      grantItems(s, b.storage);
+      grantItems(s, b.input);
+      grantItems(s, b.output);
+    }
+    const attached = s.cables.filter((c) => addedBuildings.has(c.a) || addedBuildings.has(c.b));
+    for (const cable of attached) {
+      const a = s.buildings.find((o) => o.id === cable.a);
+      const bb = s.buildings.find((o) => o.id === cable.b);
+      if (a && bb) grantItems(s, cableCost(a, bb));
+    }
+    const addedCables = new Set([...record.addedCableIds, ...attached.map((c) => c.id)]);
+    s.cables = s.cables.filter((c) => !addedCables.has(c.id));
+    if (selectedRef.current !== null && addedBuildings.has(selectedRef.current)) setSelected(null);
+    s.buildings = s.buildings.filter((b) => !addedBuildings.has(b.id));
+    for (const mb of record.modifiedBuildings) {
+      const idx = s.buildings.findIndex((b) => b.id === mb.id);
+      if (idx >= 0) s.buildings[idx] = cloneJson(mb);
+    }
+    for (const rb of record.removedBuildings) {
+      if (!s.buildings.some((b) => b.id === rb.id)) s.buildings.push(cloneJson(rb));
+    }
+    if (record.movedBuilding) {
+      const mb = record.movedBuilding;
+      const building = s.buildings.find((o) => o.id === mb.id);
+      if (building) {
+        building.x = mb.x;
+        building.y = mb.y;
+        building.dir = mb.dir;
+        building.resource = mb.resource;
+        flashCells([{ x: mb.x, y: mb.y }]);
+      }
+    }
+    const addedBelts = new Set(record.addedBeltKeys);
+    for (const item of s.items.filter((i) => addedBelts.has(`${i.x},${i.y}`))) {
+      grantItems(s, { [item.item]: 1 } as Cost);
+    }
+    s.items = s.items.filter((i) => !addedBelts.has(`${i.x},${i.y}`));
+    s.belts = s.belts.filter((belt) => !addedBelts.has(`${belt.x},${belt.y}`));
+    for (const mb of record.modifiedBelts) {
+      const cur = beltAt(s, mb.x, mb.y);
+      if (cur) { cur.tier = mb.tier; cur.dir = mb.dir; }
+    }
+    for (const rb of record.removedBelts) {
+      if (!beltAt(s, rb.x, rb.y)) s.belts.push(cloneJson(rb));
+    }
+    const addedPipes = new Set(record.addedPipeKeys);
+    s.pipes = s.pipes.filter((pp) => !addedPipes.has(`${pp.x},${pp.y}`));
+    for (const rp of record.removedPipes) {
+      if (!pipeAt(s, rp.x, rp.y)) s.pipes.push(cloneJson(rp));
+    }
+    const addedRails = new Set(record.addedRailKeys);
+    s.rails = s.rails.filter((r) => !addedRails.has(`${r.x},${r.y}`));
+    for (const rr of record.removedRails) {
+      if (!railAt(s, rr.x, rr.y)) s.rails.push(cloneJson(rr));
+    }
+    for (const rc of record.removedCables) {
+      if (!s.cables.some((c) => c.id === rc.id) &&
+          s.buildings.some((b) => b.id === rc.a) && s.buildings.some((b) => b.id === rc.b)) {
+        s.cables.push(cloneJson(rc));
+      }
+    }
+    s.floors = s.floors.filter((f) => !record.addedFloors.includes(f));
+    for (const f of record.removedFloors) if (!s.floors.includes(f)) s.floors.push(f);
+    for (const item of record.removedItems) {
+      if (!s.items.some((i) => i.id === item.id)) s.items.push(cloneJson(item));
+    }
+    for (const [item, delta] of Object.entries(record.inventoryDelta)) {
+      const id = item as ItemId;
+      s.inventory[id] = Math.max(0, (s.inventory[id] ?? 0) - (delta ?? 0));
+    }
+    s.inventoryCoal = s.inventory.coal ?? 0;
+    undoRef.current = null;
+    setUndoLabel(null);
+    gameAudio.place();
+    showToast(`↩ Desfeito: ${record.label}.`);
+    refreshGhost();
+    saveSoon();
+    setUiTick((v) => v + 1);
+  };
+
+  /** Put a lifted building back down: it never left its origin, so
+      cancelling a move is always lossless. */
+  const cancelRelocate = () => {
+    relocateRef.current = null;
+    relocatePressRef.current = null;
+    setRelocateInfo(null);
+    setPendingPlacement(null);
+    gameAudio.select();
+    refreshGhost();
+    setUiTick((v) => v + 1);
+  };
+
+  /** Esc / right-click: close options, cancel the trace, then the tool. */
+  const cancelCurrentAction = (): boolean => {
+    if (optionsRef.current) {
+      setOptionsFor(null);
+      gameAudio.select();
+      return true;
+    }
+    if (relocateRef.current) {
+      cancelRelocate();
+      return true;
+    }
+    if (pendingRef.current) {
+      setPendingPlacement(null);
+      gameAudio.select();
+      refreshGhost();
+      setUiTick((v) => v + 1);
+      return true;
+    }
+    if (demolishTrailRef.current.length || demolishPlanRef.current) {
+      demolishTrailRef.current = [];
+      demolishPlanRef.current = null;
+      setDemolishInfo(null);
+      tracingRef.current = false;
+      gameAudio.select();
+      return true;
+    }
+    if (tracingRef.current || beltPathRef.current.length || pipePathRef.current.length || cableStartRef.current !== null) {
+      tracingRef.current = false;
+      beltPathRef.current = [];
+      pipePathRef.current = [];
+      cableStartRef.current = null;
+      gameAudio.select();
+      refreshGhost();
+      return true;
+    }
+    if (toolRef.current !== "move") {
+      setTool("move");
+      gameAudio.select();
+      return true;
+    }
+    return false;
+  };
+
+  // ---- fullscreen: only the menu button (or native Esc) leaves it ----
+  const setExpanded = (v: boolean) => {
+    expandedRef.current = v;
+    setExpandedFallback(v);
+  };
+  const toggleFullscreen = async () => {
+    gameAudio.unlock();
+    if (document.fullscreenElement) {
+      try { await document.exitFullscreen(); } catch { /* already out */ }
+      setNativeFullscreen(false);
+      gameAudio.select();
+      return;
+    }
+    if (expandedRef.current) {
+      setExpanded(false);
+      gameAudio.select();
+      return;
+    }
+    const root = rootRef.current;
+    let native = false;
+    if (root && typeof root.requestFullscreen === "function") {
+      try {
+        await root.requestFullscreen();
+        native = Boolean(document.fullscreenElement);
+      } catch {
+        native = false;
+      }
+    }
+    if (native) {
+      setNativeFullscreen(true);
+      setOverlay(null);
+      showToast("⛶ Tela cheia ligada — saia pelo menu (☰) ou com Esc no PC.");
+    } else {
+      // webview without the Fullscreen API: expand over the viewport
+      setExpanded(true);
+      setOverlay(null);
+      showToast("⛶ Tela cheia expandida — saia pelo menu (☰) ou com Esc no PC.");
+    }
+    gameAudio.select();
+  };
+
   const saveNow = () => {
     if (!loadedRef.current || deletedRef.current) return;
-    saveMutation.mutate(serialize(gameRef.current), {
+    saveMutation.mutate({ state: serialize(gameRef.current), slot: currentSlotRef.current }, {
       onSuccess: (res) => {
         setSaveNote("Mundo salvo ✓");
         setSaveExists(true);
@@ -510,6 +1007,10 @@ export function App() {
       gameRef.current.showDpad = window.matchMedia?.("(pointer: coarse)").matches ?? false;
     }
     loadedRef.current = true;
+    if (slotsLoad.data) {
+      setCurrentSlot(slotsLoad.data.currentSlot);
+      setSlots(slotsLoad.data.slots);
+    }
     setSaveExists(load.data?.state != null);
     setLastSavedAt(load.data?.updatedAt ?? null);
     if (gameRef.current.powerNotice) {
@@ -526,7 +1027,7 @@ export function App() {
     if (!gameRef.current.tutorialSeen) setTutorialStep(0);
     if (load.isError) setSaveNote("Sem conexão com o save — jogando neste aparelho por enquanto.");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load.isPending, load.data, load.isError]);
+  }, [load.isPending, load.data, load.isError, slotsLoad.data]);
 
   // sound starts after the first touch anywhere (autoplay policy)
   useEffect(() => {
@@ -537,6 +1038,13 @@ export function App() {
       window.removeEventListener("pointerdown", unlock);
       window.removeEventListener("keydown", unlock);
     };
+  }, []);
+
+  // native Esc leaves fullscreen by itself; keep the button state honest
+  useEffect(() => {
+    const onFsChange = () => setNativeFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
   // ---- canvas sizing + main loop ----
@@ -585,6 +1093,7 @@ export function App() {
             onStore: () => gameAudio.store(),
             onDelivery: () => { gameAudio.mission(); showToast("📦 Pedido entregue! Recompensa no estoque."); },
             onRobotDeliver: () => gameAudio.robot(),
+            onTrainDepart: (x, y) => gameAudio.trainWhistle(Math.hypot(x - s.camera.x, y - s.camera.y)),
           }, step);
           remaining -= step;
         }
@@ -600,7 +1109,8 @@ export function App() {
       const preview = beltPathRef.current.length
         ? pathToBelts(beltPathRef.current, dirRef.current, beltEndRef.current, tier)
         : null;
-      const pipePreview = pipePathRef.current.length ? [...pipePathRef.current] : null;
+      const pipePreview = pipePathRef.current.length && toolRef.current === "pipe" ? [...pipePathRef.current] : null;
+      const railPreview = pipePathRef.current.length && toolRef.current === "rail" ? [...pipePathRef.current] : null;
       let bpPreview = null;
       if (toolRef.current === "blueprintPaste" && bpHoverRef.current) {
         const bp = s.blueprints.find((b) => b.id === selectedBpRef.current);
@@ -617,6 +1127,7 @@ export function App() {
             pipes: placed.pipes,
             floors: placed.floors,
             cables: placed.cables,
+            locked: pendingRef.current?.x === bpHoverRef.current.x && pendingRef.current?.y === bpHoverRef.current.y,
           };
         }
       }
@@ -647,14 +1158,23 @@ export function App() {
         ghost: ghostRef.current,
         beltPreview: preview,
         pipePreview,
+        railPreview,
         selectedId: selectedRef.current,
-        showGrid: toolRef.current !== "move",
+        showGrid: s.showGrid && toolRef.current !== "move",
         selection: selectionRef.current,
         blueprintPreview: bpPreview,
         flashes: flashRef.current.filter((f) => now / 1000 - f.at < 0.6),
         cursor: toolRef.current !== "move" || s.showDpad ? cursorRef.current : null,
         cablePreview,
         highlightNodes: toolRef.current === "cable",
+        demolishPreview: demolishPlanRef.current
+          ? {
+              cells: demolishPlanRef.current.highlightCells,
+              protectedCells: demolishPlanRef.current.protectedCells,
+            }
+          : null,
+        relocateId: relocateRef.current?.id ?? null,
+        optionsId: optionsRef.current?.id ?? null,
       });
     };
     raf = requestAnimationFrame(frame);
@@ -708,6 +1228,20 @@ export function App() {
         (b) => b.state === "trabalhando" || b.state === "minerando" || b.state === "gerando energia",
       ).length;
       gameAudio.setHum(active, powerInfo(s).factor);
+      // positional machine/train/weather sound: near = audible, far = silent
+      gameAudio.updateAmbient({
+        machines: s.buildings
+          .filter((b) =>
+            b.state === "trabalhando" || b.state === "minerando" || b.state === "gerando energia" ||
+            b.state === "refinando" || b.state === "bombeando petróleo" || b.state === "bombeando água" ||
+            b.burnLeft > 0)
+          .map((b) => ({ kind: b.kind, dist: Math.hypot(b.x + 0.5 - s.camera.x, b.y + 0.5 - s.camera.y) })),
+        trains: s.trains.map((tr) => ({
+          dist: Math.hypot(tr.x - s.camera.x, tr.y - s.camera.y),
+          speed: tr.speed,
+        })),
+        weather: s.weatherOn ? s.weather : { kind: "clear", intensity: 0 },
+      });
     }, 400);
     const saveIv = window.setInterval(() => { if (loadedRef.current) saveNow(); }, 10000);
     const onVis = () => { if (document.visibilityState === "hidden") saveNow(); };
@@ -724,12 +1258,17 @@ export function App() {
     if (toolRef.current === "blueprintPaste") setBpRot((bpRotRef.current + 1) % 4);
     else setDir(((dirRef.current + 1) % 4) as Dir);
     gameAudio.select();
+    refreshGhost();
+    setUiTick((v) => v + 1);
   };
 
   // ---- keyboard ----
   // With a build tool selected, arrows/WASD move the build cursor cell by
   // cell (Shift = 5 cells) and Enter confirms — same as the D-pad.
-  // In Mover mode they pan the camera. R rotates, Space pauses, Esc closes.
+  // In Mover mode they pan the camera. Shortcuts: R gira, F tela cheia,
+  // X demolir, V mover construção, B esteira, P cano, G grade, M câmera, Ctrl+Z desfaz,
+  // espaço pausa, Esc cancela (e sai da tela cheia expandida por último;
+  // na tela cheia nativa quem sai é o Esc do próprio navegador).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.tagName === "INPUT") return;
@@ -737,31 +1276,69 @@ export function App() {
       const stepCells = e.shiftKey ? 4 : 1.5;
       const cursorStep = e.shiftKey ? 5 : 1;
       const building = toolRef.current !== "move";
-      if (e.key === "r" || e.key === "R") rotateCurrent();
-      else if (e.key === "Enter") { e.preventDefault(); confirmCursor(); }
-      else if (e.key === "w" || e.key === "W" || e.key === "ArrowUp") {
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && key === "z") { e.preventDefault(); undoLast(); }
+      else if (key === "r") rotateCurrent();
+      else if (key === "f") { e.preventDefault(); void toggleFullscreen(); }
+      else if (key === "x") setTool("demolish");
+      else if (key === "v") setTool("relocate");
+      else if (key === "b") setTool("belt");
+      else if (key === "p") setTool("pipe");
+      else if (key === "t") setTool("rail");
+      else if (key === "m") setTool("move");
+      else if (key === "h") {
+        const g = gameRef.current;
+        g.hotbarMinimized = !g.hotbarMinimized;
+        saveSoon();
+        setUiTick((v) => v + 1);
+      }
+      else if (key === "g") {
+        s.showGrid = !s.showGrid;
+        showToast(s.showGrid ? "Grade de construção ligada." : "Grade de construção desligada.");
+        saveSoon();
+        setUiTick((v) => v + 1);
+      }
+      else if (key === "o") openOptionsAtCursor();
+      else if (e.key === "Enter") { e.preventDefault(); if (!e.repeat) holdConfirmStart(); }
+      else if (key === "w" || e.key === "ArrowUp") {
         e.preventDefault();
         if (building) moveCursor(0, -1, cursorStep);
         else { cameraTargetRef.current = null; s.camera.y = clamp(s.camera.y - stepCells, 0, GRID_H); }
-      } else if (e.key === "s" || e.key === "S" || e.key === "ArrowDown") {
+      } else if (key === "s" || e.key === "ArrowDown") {
         e.preventDefault();
         if (building) moveCursor(0, 1, cursorStep);
         else { cameraTargetRef.current = null; s.camera.y = clamp(s.camera.y + stepCells, 0, GRID_H); }
-      } else if (e.key === "a" || e.key === "A" || e.key === "ArrowLeft") {
+      } else if (key === "a" || e.key === "ArrowLeft") {
         e.preventDefault();
         if (building) moveCursor(-1, 0, cursorStep);
         else { cameraTargetRef.current = null; s.camera.x = clamp(s.camera.x - stepCells, 0, GRID_W); }
-      } else if (e.key === "d" || e.key === "D" || e.key === "ArrowRight") {
+      } else if (key === "d" || e.key === "ArrowRight") {
         e.preventDefault();
         if (building) moveCursor(1, 0, cursorStep);
         else { cameraTargetRef.current = null; s.camera.x = clamp(s.camera.x + stepCells, 0, GRID_W); }
       } else if (e.key === "+" || e.key === "=") zoomBy(1.25);
       else if (e.key === "-") zoomBy(0.8);
       else if (e.key === " ") { e.preventDefault(); setPaused(!pausedRef.current); }
-      else if (e.key === "Escape") { setOverlay(null); setSelected(null); setSelectedBelt(null); tracingRef.current = false; cableStartRef.current = null; }
+      else if (e.key === "Escape") {
+        // layered: overlay, selection, trace/tool, expanded fullscreen last
+        setOverlay((cur) => {
+          if (cur) return null;
+          if (selectedRef.current !== null) { setSelected(null); setSelectedBelt(null); return cur; }
+          if (cancelCurrentAction()) return cur;
+          if (expandedRef.current) setExpanded(false);
+          return cur;
+        });
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Enter") holdConfirmEnd();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -788,30 +1365,111 @@ export function App() {
       const tier = t === "belt4" ? 4 : t === "belt3" ? 3 : t === "belt2" ? 2 : 1;
       valid = canPlaceBelt(s, x, y) && (!existing || existing.tier < tier || t === "belt");
     } else if (t === "pipe") valid = canPlacePipe(s, x, y) && !pipeAt(s, x, y);
+    else if (t === "rail") valid = canPlaceRail(s, x, y) && !railAt(s, x, y);
     else if (t === "floor") valid = canPlaceFloor(s, x, y);
     else if (t === "cable") {
       const node = buildingAt(s, x, y);
       valid = Boolean(node && isPowerNode(node.kind));
     }
-    else if (t === "demolish") valid = Boolean(buildingAt(s, x, y) || beltAt(s, x, y) || pipeAt(s, x, y) || cableAtCell(s, x, y) || s.floors.includes(`${x},${y}`));
+    else if (t === "demolish") valid = Boolean(buildingAt(s, x, y) || beltAt(s, x, y) || pipeAt(s, x, y) || railAt(s, x, y) || cableAtCell(s, x, y) || s.floors.includes(`${x},${y}`));
+    else if (t === "relocate") {
+      const carried = relocateRef.current
+        ? s.buildings.find((b) => b.id === relocateRef.current?.id)
+        : undefined;
+      if (carried) {
+        ghostRef.current = {
+          x, y,
+          valid: canRelocateBuilding(s, carried, x, y),
+          kind: carried.kind,
+          dir: dirRef.current,
+          label: "grátis",
+          locked: pendingRef.current?.x === x && pendingRef.current?.y === y,
+        };
+      } else {
+        const hover = buildingAt(s, x, y);
+        ghostRef.current = hover
+          ? { x: hover.x, y: hover.y, valid: true, kind: hover.kind, dir: hover.dir, label: "mover" }
+          : null;
+      }
+      return;
+    }
     else valid = canPlaceBuilding(s, t, x, y) && canAfford(s, BUILD_COST[t]);
-    ghostRef.current = { x, y, valid, kind: t, dir: dirRef.current };
+    // cost pill above the ghost; demolish shows its single-cell refund
+    let label: string | undefined;
+    if (t === "demolish") {
+      const plan = planDemolish(s, [{ x, y }], true);
+      if (plan.total) label = s.creative ? "demolir" : `+${costText(plan.refund)}`;
+    } else {
+      const cost = toolCost(t);
+      if (cost) {
+        label = s.creative ? "grátis"
+          : canAfford(s, cost) ? costText(cost)
+          : `falta ${costText(missingCost(s, cost))}`;
+      }
+    }
+    ghostRef.current = { x, y, valid, kind: t, dir: dirRef.current, label, locked: pendingRef.current?.x === x && pendingRef.current?.y === y };
   }
 
+  /** Footprint (w,h in cells) of what is being aimed right now. */
+  const aimFootprint = (): { w: number; h: number } => {
+    const t = toolRef.current;
+    const s = gameRef.current;
+    if (t === "relocate" && relocateRef.current) {
+      const carried = s.buildings.find((b) => b.id === relocateRef.current?.id);
+      if (carried) { const size = buildingSize(carried.kind); return { w: size, h: size }; }
+      return { w: 1, h: 1 };
+    }
+    if (t === "blueprintPaste") {
+      const bp = s.blueprints.find((b) => b.id === selectedBpRef.current);
+      if (bp) { const placed = rotateBlueprint(bp, bpRotRef.current); return { w: placed.w, h: placed.h }; }
+      return { w: 1, h: 1 };
+    }
+    if (isBuildingTool(t)) { const size = buildingSize(t); return { w: size, h: size }; }
+    return { w: 1, h: 1 };
+  };
+
   const updateGhost = (sx: number, sy: number) => {
-    const { x, y } = cellAt(sx, sy);
+    const { w, h } = sizeRef.current;
+    const world = screenToWorld(gameRef.current, w, h, sx, sy);
+    const foot = aimFootprint();
+    // the aim point is the CENTRE of the footprint: a 2x2 machine lands
+    // centred where the player pointed, never shifted a cell over
+    const anchor = aimAnchor(world.x, world.y, foot.w, foot.h);
     cursorRef.current = {
-      x: Math.min(GRID_W - 1, Math.max(0, x)),
-      y: Math.min(GRID_H - 1, Math.max(0, y)),
+      x: Math.min(GRID_W - foot.w, Math.max(0, anchor.x)),
+      y: Math.min(GRID_H - foot.h, Math.max(0, anchor.y)),
     };
+    if (toolRef.current === "blueprintPaste") bpHoverRef.current = { ...cursorRef.current };
     refreshGhost();
   };
 
-  const placeBuilding = (x: number, y: number) => {
+  /** Touch aiming: the ghost rides above the fingertip by ~1.6 cells
+   *  (clamped 44–76px) so the offset means the same at every zoom —
+   *  a fixed pixel offset used to be several cells when zoomed out.
+   *  Releasing only locks the chosen area; the ✓ button confirms. */
+  const updateGhostTouchAim = (sx: number, sy: number) => {
+    const cell = gameRef.current.camera.cell;
+    const lift = Math.min(76, Math.max(44, cell * 1.6));
+    updateGhost(sx, Math.max(0, sy - lift));
+  };
+
+  function isBuildingTool(t: Tool): t is BuildingKind {
+    return t !== "move" && t !== "cable" && t !== "belt" && t !== "belt2" && t !== "belt3" &&
+      t !== "belt4" && t !== "pipe" && t !== "rail" && t !== "floor" && t !== "demolish" && t !== "relocate" &&
+      t !== "blueprintSelect" && t !== "blueprintPaste";
+  }
+
+  /** Place the selected building with its anchor exactly at (x, y).
+   *  Returns true only when it really landed there. */
+  const placeBuilding = (x: number, y: number): boolean => {
     const t = toolRef.current;
     const s = gameRef.current;
-    if (t === "move" || t === "cable" || t === "belt" || t === "belt2" || t === "belt3" || t === "belt4" || t === "pipe" || t === "floor" || t === "demolish" || t === "blueprintSelect" || t === "blueprintPaste") return;
-    if (buildingAt(s, x, y)) return; // occupied: ghost already shows red, no plate
+    if (!isBuildingTool(t)) return false;
+    if (buildingAt(s, x, y)) {
+      gameAudio.error();
+      showToast("Lugar ocupado — arraste o fantasma para uma área livre e confirme.");
+      return false;
+    }
     if (!canPlaceBuilding(s, t, x, y)) {
       gameAudio.error();
       const oreHere = oreAt(x, y);
@@ -826,36 +1484,325 @@ export function App() {
       else if (terrainAt(x, y) === "tree") showToast("Árvore no caminho.");
       else if (terrainAt(x, y) === "water") showToast("Na água não dá.");
       else showToast("Não dá para construir aí.");
-      return;
+      return false;
     }
     const cost = BUILD_COST[t];
     if (!canAfford(s, cost)) {
       gameAudio.error();
       showToast(`Falta: ${costText(missingCost(s, cost))}`);
-      return;
+      return false;
     }
+    const before = snapshotUndo();
     payCost(s, cost);
     const b = makeBuilding(s.nextId++, t, x, y, dirRef.current);
     s.buildings.push(b);
+    finishUndo(`colocação: ${BUILDING_LABEL[t]}`, before);
     if (t === "assembler" || t === "advancedAssembler" || t === "nuclearReactor" || t === "fusionReactor" || t === "voidGenerator") gameAudio.advanced();
     else gameAudio.place();
     refreshGhost();
     flashCells([{ x, y }]);
     saveSoon();
     setUiTick((v) => v + 1);
+    return true;
   };
 
-  const demolishAt = (x: number, y: number, quiet = false) => {
+  /** Recompute the demolish preview (counts + total refund) for the trail. */
+  function updateDemolishPreview(includeLarge: boolean) {
     const s = gameRef.current;
-    const result = demolishAtCell(s, x, y);
-    if (!result.kind) return;
-    if (result.buildingId !== null && selectedRef.current === result.buildingId) setSelected(null);
-    if (result.kind === "belt") {
-      setSelectedBelt((cur) => (cur && cur.x === x && cur.y === y ? null : cur));
+    const plan = planDemolish(s, demolishTrailRef.current, includeLarge, !includeLarge);
+    demolishPlanRef.current = plan.total || plan.protectedBuildingIds.length ? plan : null;
+    if (!demolishTrailRef.current.length) {
+      setDemolishInfo(null);
+      return;
     }
-    void quiet;
-    refreshGhost();
+    const parts: string[] = [];
+    if (plan.counts.buildings) parts.push(`${plan.counts.buildings} máquina(s)`);
+    if (plan.counts.belts) parts.push(`${plan.counts.belts} esteira(s)`);
+    if (plan.counts.pipes) parts.push(`${plan.counts.pipes} cano(s)`);
+    if (plan.counts.rails) parts.push(`${plan.counts.rails} trilho(s)`);
+    if (plan.counts.cables) parts.push(`${plan.counts.cables} cabo(s)`);
+    if (plan.counts.floors) parts.push(`${plan.counts.floors} piso(s)`);
+    setDemolishInfo({
+      total: plan.total,
+      text: parts.join(" · ") || "nada aqui",
+      refund: s.creative ? "sem reembolso no criativo" : plan.total ? `reembolso ${costText(plan.refund)}` : "",
+      protectedCount: plan.protectedBuildingIds.length,
+    });
+  }
+
+  const addDemolishTrailCell = (x: number, y: number) => {
+    const trail = demolishTrailRef.current;
+    const last = trail[trail.length - 1];
+    if (!last) {
+      trail.push({ x, y });
+      return;
+    }
+    // interpolate so a fast sweep never skips cells in the line
+    let cx = last.x;
+    let cy = last.y;
+    let guard = 0;
+    while ((cx !== x || cy !== y) && guard++ < 200) {
+      if (cx !== x) cx += Math.sign(x - cx);
+      else cy += Math.sign(y - cy);
+      if (!trail.some((c) => c.x === cx && c.y === cy)) trail.push({ x: cx, y: cy });
+    }
+  };
+
+  /** Commit the demolish trail as one undoable batch. A direct tap
+   *  (includeLarge) may take a 2x2 building; a drag sweep protects it. */
+  const commitDemolishTrail = (includeLarge: boolean) => {
+    const s = gameRef.current;
+    const plan = planDemolish(s, demolishTrailRef.current, includeLarge, !includeLarge);
+    demolishTrailRef.current = [];
+    demolishPlanRef.current = null;
+    setDemolishInfo(null);
+    tracingRef.current = false;
+    if (!plan.total) {
+      if (plan.protectedBuildingIds.length) {
+        showToast("Máquina grande protegida no arrasto — toque direto nela para demolir.");
+      }
+      refreshGhost();
+      return;
+    }
+    const before = snapshotUndo();
+    applyDemolishPlan(s, plan);
+    finishUndo(`demolição de ${plan.total} peça(s)`, before);
+    if (selectedRef.current !== null && plan.buildingIds.includes(selectedRef.current)) setSelected(null);
+    setSelectedBelt((cur) => (cur && plan.beltKeys.includes(`${cur.x},${cur.y}`) ? null : cur));
     gameAudio.demolish();
+    if (plan.protectedBuildingIds.length) {
+      showToast("Demolido ✓ · máquina grande protegida ficou de pé (toque direto nela para apagar).");
+    }
+    refreshGhost();
+    saveSoon();
+    setUiTick((v) => v + 1);
+  };
+
+  // ---- Mover construção: lift a building and drop it elsewhere, free,
+  // with everything inside. It stays standing at its origin until the
+  // drop commits, so cancel/Esc/right-click always restores it intact.
+  const pickUpBuilding = (b: Building) => {
+    relocateRef.current = { id: b.id };
+    cursorRef.current = { x: b.x, y: b.y };
+    setPendingPlacement({ x: b.x, y: b.y });
+    setDir(b.dir);
+    setSelected(null);
+    setSelectedBelt(null);
+    setRelocateInfo({ label: BUILDING_LABEL[b.kind], kind: b.kind });
+    gameAudio.select();
+    refreshGhost();
+    setUiTick((v) => v + 1);
+  };
+
+  /** Drop the lifted building with its anchor at (x, y). Invalid spots
+   *  refuse and keep it lifted; dropping on its own cell just puts it
+   *  back (applying any rotation). Returns true when it landed. */
+  const dropBuilding = (x: number, y: number): boolean => {
+    const s = gameRef.current;
+    const carried = relocateRef.current
+      ? s.buildings.find((b) => b.id === relocateRef.current?.id)
+      : undefined;
+    if (!carried) {
+      relocateRef.current = null;
+      setRelocateInfo(null);
+      return false;
+    }
+    if (!canRelocateBuilding(s, carried, x, y)) {
+      gameAudio.error();
+      const occupant = buildingAt(s, x, y);
+      if (carried.kind === "miner" && !oreAt(x, y)) showToast("Mineradora só vai sobre um nó de minério.");
+      else if (carried.kind === "extractor" && !isOilAt(x, y)) showToast("Extrator só vai sobre um poço de petróleo (mancha preta).");
+      else if (carried.kind === "waterPump" && !isWaterWellAt(x, y)) showToast("Bomba só vai sobre um poço de água (círculo azul).");
+      else if (occupant && occupant.id !== carried.id) showToast("Lugar ocupado — escolha outro cantinho.");
+      else if (beltAt(s, x, y) || pipeAt(s, x, y)) showToast("Esteira/cano no caminho — eles ficam onde estão; escolha outra célula.");
+      else if (terrainAt(x, y) === "tree") showToast("Árvore no caminho.");
+      else if (terrainAt(x, y) === "water") showToast("Na água não dá.");
+      else if (oreAt(x, y)) showToast("Nó de minério: só mineradora.");
+      else if (isOilAt(x, y)) showToast("Poço de petróleo: só extrator.");
+      else if (isWaterWellAt(x, y)) showToast("Poço de água: só bomba d'água.");
+      else showToast("Não cabe aí — o fantasma vermelho mostra onde não dá.");
+      refreshGhost();
+      return false;
+    }
+    const origin = { id: carried.id, x: carried.x, y: carried.y, dir: carried.dir, resource: carried.resource };
+    const sameSpot = carried.x === x && carried.y === y;
+    const result = relocateBuilding(s, carried.id, x, y, dirRef.current);
+    relocateRef.current = null;
+    relocatePressRef.current = null;
+    setRelocateInfo(null);
+    setPendingPlacement(null);
+    if (!result.ok) {
+      refreshGhost();
+      return false;
+    }
+    if (!sameSpot) {
+      undoRef.current = {
+        label: `mover: ${BUILDING_LABEL[carried.kind]}`,
+        addedBuildingIds: [],
+        removedBuildings: [],
+        modifiedBuildings: [],
+        addedBeltKeys: [],
+        removedBelts: [],
+        modifiedBelts: [],
+        addedPipeKeys: [],
+        removedPipes: [],
+        addedCableIds: [],
+        removedCables: cloneJson(result.removedCables),
+        addedFloors: [],
+        removedFloors: [],
+        addedRailKeys: [],
+        removedRails: [],
+        removedItems: [],
+        inventoryDelta: result.refund,
+        movedBuilding: origin,
+      };
+      setUndoLabel(`mover: ${BUILDING_LABEL[carried.kind]}`);
+      if (result.removedCables.length) {
+        showToast(s.creative
+          ? "Movido ✓ · cabo(s) desligado(s) — ligue de novo no lugar novo."
+          : `Movido ✓ · cabo(s) desligado(s), fio de volta ao estoque (${costText(result.refund)}).`);
+      }
+    }
+    gameAudio.place();
+    flashCells([{ x, y }]);
+    refreshGhost();
+    saveSoon();
+    setUiTick((v) => v + 1);
+    return true;
+  };
+
+  /** Mover tap/confirm on a cell: lift what is there, or drop the lifted
+   *  building with its anchor on that cell. */
+  const relocateTapCell = (x: number, y: number) => {
+    const s = gameRef.current;
+    if (relocateRef.current) {
+      dropBuilding(x, y);
+      return;
+    }
+    const b = buildingAt(s, x, y);
+    if (b) {
+      cursorRef.current = { x: b.x, y: b.y };
+      pickUpBuilding(b);
+      return;
+    }
+    gameAudio.error();
+    if (beltAt(s, x, y) || pipeAt(s, x, y)) {
+      showToast("Esteira e cano não movem — demola e refaz (reembolso total). Toque numa máquina ou baú.");
+    } else {
+      showToast("Toque numa máquina, baú, silo, tanque, gerador ou poste para mover.");
+    }
+  };
+
+  // ---- confirm-the-area placement ----
+  // Dragging/tapping only LOCKS the ghost on the chosen cells (gold frame);
+  // nothing is placed until the big ✓ button (or Enter / D-pad centre /
+  // a second click on the same area) confirms. The building then lands
+  // exactly on the locked cells — never where the finger happened to lift.
+  const armPendingPlacement = (x: number, y: number) => {
+    cursorRef.current = { x, y };
+    if (toolRef.current === "blueprintPaste") bpHoverRef.current = { x, y };
+    setPendingPlacement({ x, y });
+    refreshGhost();
+    setUiTick((v) => v + 1);
+  };
+
+  /** ✓ button: place/drop/paste on the locked area, exactly as shown. */
+  const confirmPendingPlacement = () => {
+    const pending = pendingRef.current;
+    if (!pending) return;
+    gameAudio.unlock();
+    const t = toolRef.current;
+    let done = false;
+    if (t === "relocate") done = dropBuilding(pending.x, pending.y);
+    else if (t === "blueprintPaste") done = tryPasteBlueprint(pending.x, pending.y);
+    else if (isBuildingTool(t)) done = placeBuilding(pending.x, pending.y);
+    if (done) {
+      setPendingPlacement(null);
+      refreshGhost();
+    }
+    // invalid area: stay locked so the player just drags to a better spot
+    setUiTick((v) => v + 1);
+  };
+
+  /** ✕ button beside ✓: build/paste just unlocks the area (tool stays);
+   *  a lifted building goes back to its origin, intact. */
+  const cancelPendingPlacement = () => {
+    if (toolRef.current === "relocate" && relocateRef.current) {
+      cancelRelocate();
+      return;
+    }
+    setPendingPlacement(null);
+    gameAudio.select();
+    refreshGhost();
+    setUiTick((v) => v + 1);
+  };
+
+  // ---- long-press options (Mover / Girar / Deletar) ----
+  /** Open the small options tab anchored at a screen point in the map. */
+  const openOptions = (b: Building, sx: number, sy: number) => {
+    setSelected(null);
+    setSelectedBelt(null);
+    setOptionsFor({ id: b.id, sx, sy });
+    gameAudio.select();
+    try { navigator.vibrate?.(15); } catch { /* no haptics here */ }
+    setUiTick((v) => v + 1);
+  };
+
+  // Keyboard shortcut (O): same options popover for the building under the
+  // D-pad cursor, anchored at its screen position.
+  const openOptionsAtCursor = () => {
+    if (toolRef.current !== "move") return;
+    const cursor = cursorRef.current;
+    if (!cursor) return;
+    const s = gameRef.current;
+    const b = s.buildings.find(
+      (o) =>
+        cursor.x >= o.x && cursor.x < o.x + buildingSize(o.kind) &&
+        cursor.y >= o.y && cursor.y < o.y + buildingSize(o.kind),
+    );
+    if (!b) return;
+    const { w, h } = sizeRef.current;
+    const cell = s.camera.cell;
+    openOptions(
+      b,
+      (b.x + buildingSize(b.kind) / 2 - s.camera.x) * cell + w / 2,
+      (b.y + buildingSize(b.kind) / 2 - s.camera.y) * cell + h / 2,
+    );
+  };
+
+  const optionsMove = (b: Building) => {
+    setOptionsFor(null);
+    setCategory("edit");
+    setTool("relocate");
+    cursorRef.current = { x: b.x, y: b.y };
+    pickUpBuilding(b);
+  };
+
+  const optionsRotate = (b: Building) => {
+    b.dir = ((b.dir + 1) % 4) as Dir;
+    gameAudio.select();
+    flashCells([{ x: b.x, y: b.y }]);
+    saveSoon();
+    setUiTick((v) => v + 1);
+  };
+
+  /** Delete from the options tab: exactly the demolish care — full
+      refund (building, upgrade, stored contents, attached cables) and
+      the ↩ undo button reverses it. */
+  const optionsDelete = (b: Building) => {
+    const s = gameRef.current;
+    const plan = planDemolish(s, [{ x: b.x, y: b.y }], true);
+    setOptionsFor(null);
+    if (!plan.total) return;
+    const before = snapshotUndo();
+    applyDemolishPlan(s, plan);
+    finishUndo(`demolição: ${BUILDING_LABEL[b.kind]}`, before);
+    if (selectedRef.current === b.id) setSelected(null);
+    gameAudio.demolish();
+    showToast(s.creative
+      ? `🗑 ${BUILDING_LABEL[b.kind]} · ↩ desfazer volta`
+      : `🗑 ${BUILDING_LABEL[b.kind]} · reembolso ${costText(plan.refund)} · ↩ desfazer volta`);
+    refreshGhost();
     saveSoon();
     setUiTick((v) => v + 1);
   };
@@ -865,6 +1812,7 @@ export function App() {
     const s = gameRef.current;
     const fromId = cableStartRef.current;
     if (fromId === null || fromId === targetId) return false;
+    const before = snapshotUndo();
     const result = createCable(s, fromId, targetId);
     if (!result.ok) {
       gameAudio.error();
@@ -872,6 +1820,7 @@ export function App() {
       return false;
     }
     cableStartRef.current = null;
+    finishUndo("ligação de cabo", before);
     gameAudio.place();
     const a = s.buildings.find((b) => b.id === fromId);
     const b = s.buildings.find((o) => o.id === targetId);
@@ -939,9 +1888,12 @@ export function App() {
     const s = gameRef.current;
     const tier = (toolRef.current === "belt4" ? 4 : toolRef.current === "belt3" ? 3 : toolRef.current === "belt2" ? 2 : 1) as 1 | 2 | 3 | 4;
     const belts = pathToBelts(beltPathRef.current, dirRef.current, beltEndRef.current, tier);
+    const anchor = belts[belts.length - 1];
     beltPathRef.current = [];
     beltEndRef.current = null;
     if (!belts.length) return;
+    if (anchor) lastBeltAnchorRef.current = { x: anchor.x, y: anchor.y };
+    const before = snapshotUndo();
     let placed = 0;
     let upgraded = 0;
     let skipped = 0;
@@ -977,6 +1929,7 @@ export function App() {
       } else skipped += 1;
     }
     if (placed || upgraded) { gameAudio.place(); flashCells(doneCells); }
+    finishUndo(`esteiras (${placed + upgraded})`, before);
     if (skipped > 0) {
       gameAudio.error();
       showToast(`Faltaram itens p/ ${skipped} esteira(s).`);
@@ -985,12 +1938,16 @@ export function App() {
     setUiTick((v) => v + 1);
   };
 
+  // pipe and rail share the drag-trace gesture (one path at a time)
   const pipeDragTo = (x: number, y: number) => {
     const s = gameRef.current;
+    const rail = toolRef.current === "rail";
+    const canPlace = rail ? canPlaceRail : canPlacePipe;
+    const exists = rail ? railAt : pipeAt;
     const path = pipePathRef.current;
     const lastCell = path[path.length - 1];
     if (!lastCell) {
-      if (canPlacePipe(s, x, y) && !pipeAt(s, x, y)) { path.push({ x, y }); gameAudio.beltCell(); }
+      if ((canPlace(s, x, y) && !exists(s, x, y)) || exists(s, x, y)) { path.push({ x, y }); gameAudio.beltCell(); }
       return;
     }
     let cx = lastCell.x;
@@ -1002,31 +1959,38 @@ export function App() {
       const prev = path[path.length - 2];
       if (prev && prev.x === cx && prev.y === cy) { path.pop(); continue; }
       if (path.some((c) => c.x === cx && c.y === cy)) continue;
-      if (canPlacePipe(s, cx, cy) && !pipeAt(s, cx, cy)) { path.push({ x: cx, y: cy }); gameAudio.beltCell(); }
-      else if (pipeAt(s, cx, cy)) { path.push({ x: cx, y: cy }); } // pass through existing pipe
+      if (canPlace(s, cx, cy) && !exists(s, cx, cy)) { path.push({ x: cx, y: cy }); gameAudio.beltCell(); }
+      else if (exists(s, cx, cy)) { path.push({ x: cx, y: cy }); } // pass through existing pipe/rail
       else break;
     }
   };
 
   const commitPipes = () => {
     const s = gameRef.current;
-    const cells = pipePathRef.current;
+    const rail = toolRef.current === "rail";
+    const cells = [...pipePathRef.current];
     pipePathRef.current = [];
+    const anchor = cells[cells.length - 1];
+    if (anchor) lastPipeAnchorRef.current = { ...anchor };
+    const before = snapshotUndo();
     let placed = 0;
     let skipped = 0;
     const doneCells: Array<{ x: number; y: number }> = [];
     for (const c of cells) {
-      if (pipeAt(s, c.x, c.y)) continue;
-      if (!canPlacePipe(s, c.x, c.y)) continue;
-      if (canAfford(s, PIPE_COST)) {
-        payCost(s, PIPE_COST);
-        s.pipes.push({ x: c.x, y: c.y, oil: 0, fluid: null });
+      if (rail ? railAt(s, c.x, c.y) : pipeAt(s, c.x, c.y)) continue;
+      if (!(rail ? canPlaceRail(s, c.x, c.y) : canPlacePipe(s, c.x, c.y))) continue;
+      const cost = rail ? RAIL_COST : PIPE_COST;
+      if (canAfford(s, cost)) {
+        payCost(s, cost);
+        if (rail) s.rails.push({ x: c.x, y: c.y });
+        else s.pipes.push({ x: c.x, y: c.y, oil: 0, fluid: null });
         placed += 1;
         doneCells.push(c);
       } else skipped += 1;
     }
     if (placed) { gameAudio.place(); flashCells(doneCells); }
-    if (skipped > 0) { gameAudio.error(); showToast(`Faltaram itens p/ ${skipped} cano(s).`); }
+    finishUndo(rail ? `trilhos (${placed})` : `canos (${placed})`, before);
+    if (skipped > 0) { gameAudio.error(); showToast(`Faltaram itens p/ ${skipped} ${rail ? "trilho(s)" : "cano(s)"}.`); }
     saveSoon();
     setUiTick((v) => v + 1);
   };
@@ -1035,6 +1999,7 @@ export function App() {
     const s = gameRef.current;
     if (!canPlaceFloor(s, x, y)) return;
     if (!canAfford(s, FLOOR_COST)) return;
+    beginUndoBatch("piso de fábrica");
     payCost(s, FLOOR_COST);
     s.floors.push(`${x},${y}`);
     gameAudio.beltCell();
@@ -1042,22 +2007,24 @@ export function App() {
     setUiTick((v) => v + 1);
   };
 
-  const tryPasteBlueprint = (x: number, y: number) => {
+  const tryPasteBlueprint = (x: number, y: number): boolean => {
     const s = gameRef.current;
     const bp = s.blueprints.find((b) => b.id === selectedBpRef.current);
     if (!bp) {
       showToast("Escolha um blueprint na aba Editar.");
       setOverlay("blueprints");
-      return;
+      return false;
     }
     const check = canPasteBlueprint(s, bp, x, y, bpRotRef.current);
     if (!check.ok) {
       gameAudio.error();
       showToast(check.reason);
-      return;
+      return false;
     }
     const placedBp = rotateBlueprint(bp, bpRotRef.current);
+    const before = snapshotUndo();
     pasteBlueprint(s, bp, x, y, bpRotRef.current);
+    finishUndo(`blueprint “${bp.name}”`, before);
     gameAudio.paste();
     flashCells([
       ...placedBp.buildings.map((b) => ({ x: x + b.dx, y: y + b.dy })),
@@ -1065,6 +2032,7 @@ export function App() {
     ]);
     saveSoon();
     setUiTick((v) => v + 1);
+    return true;
   };
 
   /** Inspect a cell like a tap in Mover mode (panel or node toast). */
@@ -1086,6 +2054,7 @@ export function App() {
       else if (isWaterWellAt(x, y)) showToast(`Poço de água · ${nodeGradeLabel(x, y)}`);
       else {
         const pp = pipeAt(s, x, y);
+        if (railAt(s, x, y)) showToast("Trilho da ferrovia — o trem passa por aqui entre as estações.");
         const cable = cableAtCell(s, x, y);
         if (pp) showToast(pp.fluid === "water" ? `Cano com água (${pp.oil.toFixed(1)})` : pp.fluid === "oil" ? `Cano com petróleo (${pp.oil.toFixed(1)})` : "Cano vazio");
         else if (cable) {
@@ -1120,9 +2089,12 @@ export function App() {
       cursorRef.current = { x: nx, y: ny };
       if (tracingRef.current) {
         if (t === "belt" || t === "belt2" || t === "belt3" || t === "belt4") beltDragTo(nx, ny);
-        else if (t === "pipe") pipeDragTo(nx, ny);
+        else if (t === "pipe" || t === "rail") pipeDragTo(nx, ny);
         else if (t === "floor") paintFloor(nx, ny);
-        else if (t === "demolish") demolishAt(nx, ny, true);
+        else if (t === "demolish") {
+          addDemolishTrailCell(nx, ny);
+          updateDemolishPreview(demolishTrailRef.current.length <= 1);
+        }
       }
       if (t === "blueprintSelect" && selectionRef.current) {
         selectionRef.current.x1 = nx;
@@ -1132,6 +2104,11 @@ export function App() {
     }
     gameAudio.cursor();
     refreshGhost();
+    // positioning with the D-pad/arrows locks the area as it moves, so the
+    // ✓ button always confirms exactly the ghost on screen
+    if ((isBuildingTool(t) || t === "blueprintPaste" || (t === "relocate" && relocateRef.current)) && cursorRef.current) {
+      armPendingPlacement(cursorRef.current.x, cursorRef.current.y);
+    }
     // camera follow: keep the cursor inside a margin of the visible area
     const cur: { x: number; y: number } = cursorRef.current;
     const { w, h } = sizeRef.current;
@@ -1164,6 +2141,10 @@ export function App() {
     const { x, y } = cursorRef.current;
     const t = toolRef.current;
     gameAudio.unlock();
+    if (pendingRef.current && (isBuildingTool(t) || t === "blueprintPaste" || (t === "relocate" && relocateRef.current))) {
+      confirmPendingPlacement();
+      return;
+    }
     if (t === "move") {
       inspectCell(x, y);
       gameAudio.select();
@@ -1180,13 +2161,13 @@ export function App() {
         tracingRef.current = false;
         commitBelts();
       }
-    } else if (t === "pipe") {
+    } else if (t === "pipe" || t === "rail") {
       if (!tracingRef.current) {
         tracingRef.current = true;
         pipePathRef.current = [];
         pipeDragTo(x, y);
         gameAudio.select();
-        showToast("Traçando cano: D-pad anda, ✓ constrói.");
+        showToast(t === "rail" ? "Traçando trilho: D-pad anda, ✓ constrói." : "Traçando cano: D-pad anda, ✓ constrói.");
       } else {
         tracingRef.current = false;
         commitPipes();
@@ -1194,11 +2175,18 @@ export function App() {
     } else if (t === "floor") {
       tracingRef.current = !tracingRef.current;
       if (tracingRef.current) paintFloor(x, y);
+      else endUndoBatch();
       gameAudio.select();
     } else if (t === "demolish") {
-      tracingRef.current = !tracingRef.current;
-      if (tracingRef.current) demolishAt(x, y);
-      else gameAudio.select();
+      if (!tracingRef.current) {
+        tracingRef.current = true;
+        demolishTrailRef.current = [{ x, y }];
+        updateDemolishPreview(true);
+        gameAudio.select();
+        showToast("Demolindo: ande com o D-pad pintando a prévia, ✓ apaga. Esc cancela.");
+      } else {
+        commitDemolishTrail(demolishTrailRef.current.length <= 1);
+      }
     } else if (t === "blueprintSelect") {
       if (!selectionRef.current) {
         selectionRef.current = { x0: x, y0: y, x1: x, y1: y };
@@ -1221,6 +2209,8 @@ export function App() {
     } else if (t === "blueprintPaste") {
       bpHoverRef.current = { x, y };
       tryPasteBlueprint(x, y);
+    } else if (t === "relocate") {
+      relocateTapCell(x, y);
     } else {
       placeBuilding(x, y);
     }
@@ -1228,13 +2218,64 @@ export function App() {
     setUiTick((v) => v + 1);
   }
 
+  /** Hold ✓ (D-pad) or Enter in Câmera mode: opens the options tab for
+   *  the building under the cursor; a short press confirms as usual.
+   *  In build tools confirm stays immediate, exactly as before. */
+  const holdConfirmStart = () => {
+    if (toolRef.current !== "move" || holdConfirmRef.current) {
+      confirmCursor();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (!holdConfirmRef.current) return;
+      holdConfirmRef.current.fired = true;
+      const s = gameRef.current;
+      const cur = cursorRef.current;
+      const b = cur ? buildingAt(s, cur.x, cur.y) : undefined;
+      if (b) {
+        const { w, h } = sizeRef.current;
+        const size = buildingSize(b.kind);
+        const p = worldToScreen(s, w, h, b.x + size / 2, b.y);
+        openOptions(b, p.x, p.y);
+      } else {
+        confirmCursor();
+      }
+    }, LONG_PRESS_MS);
+    holdConfirmRef.current = { timer, fired: false };
+  };
+  const holdConfirmEnd = () => {
+    const hold = holdConfirmRef.current;
+    if (!hold) return;
+    holdConfirmRef.current = null;
+    window.clearTimeout(hold.timer);
+    if (!hold.fired) confirmCursor();
+  };
+
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     gameAudio.unlock();
+    // right-click cancels the trace/tool instead of placing anything
+    if (e.button === 2) {
+      e.preventDefault();
+      cancelCurrentAction();
+      return;
+    }
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     e.currentTarget.setPointerCapture(e.pointerId);
-    pointersRef.current.set(e.pointerId, { x: sx, y: sy, startX: sx, startY: sy, moved: false });
+    pointersRef.current.set(e.pointerId, {
+      x: sx, y: sy, startX: sx, startY: sy, moved: false,
+      pointerType: e.pointerType, button: e.button, lastCell: null,
+    });
+    if (optionsRef.current) {
+      // tap outside closes the options tab and does nothing else
+      setOptionsFor(null);
+      const track = pointersRef.current.get(e.pointerId);
+      if (track) track.swallow = true;
+      gameAudio.select();
+      return;
+    }
     if (pointersRef.current.size === 2) {
       const pts = [...pointersRef.current.values()];
       const a = pts[0]; const b = pts[1];
@@ -1242,11 +2283,69 @@ export function App() {
       beltPathRef.current = [];
       pipePathRef.current = [];
       selectionRef.current = null;
+      aimingRef.current = null;
+      if (pendingRef.current) {
+        cursorRef.current = { ...pendingRef.current };
+        if (toolRef.current === "blueprintPaste") bpHoverRef.current = { ...pendingRef.current };
+        refreshGhost();
+      }
+      demolishTrailRef.current = [];
+      demolishPlanRef.current = null;
+      setDemolishInfo(null);
+      relocatePressRef.current = null;
+      if (longPressRef.current) {
+        window.clearTimeout(longPressRef.current.timer);
+        longPressRef.current = null;
+      }
+      endUndoBatch();
+      return;
+    }
+    const t = toolRef.current;
+    if (t === "move") {
+      // hold on a building (finger or mouse) opens Mover/Girar/Deletar;
+      // a short tap still inspects, dragging still pans the camera
+      const cell = cellAt(sx, sy);
+      const b = buildingAt(gameRef.current, cell.x, cell.y);
+      if (b) {
+        const pointerId = e.pointerId;
+        const timer = window.setTimeout(() => {
+          longPressRef.current = null;
+          const track = pointersRef.current.get(pointerId);
+          if (!track || track.moved) return;
+          if (!gameRef.current.buildings.some((o) => o.id === b.id)) return;
+          track.longPressed = true;
+          openOptions(b, sx, sy);
+        }, LONG_PRESS_MS);
+        longPressRef.current = { pointerId, timer };
+      }
+    }
+    const touchAim = e.pointerType === "touch" && (isBuildingTool(t) || t === "blueprintPaste" || t === "relocate");
+    if (touchAim) {
+      if (t === "relocate" && !relocateRef.current) {
+        // finger down on a building lifts it; the ghost then rides above
+        // the fingertip and release drops it (a plain tap just lifts)
+        const cell = cellAt(sx, sy);
+        const b = buildingAt(gameRef.current, cell.x, cell.y);
+        if (!b) {
+          relocateTapCell(cell.x, cell.y); // explains what can move
+          return;
+        }
+        pickUpBuilding(b);
+        relocatePressRef.current = { pointerId: e.pointerId, pickedUp: true };
+      } else if (t === "relocate") {
+        relocatePressRef.current = { pointerId: e.pointerId, pickedUp: false };
+      }
+      // finger aims with the ghost above the fingertip; release only locks
+      // the chosen area — the ✓ button confirms the exact placement
+      aimingRef.current = e.pointerId;
+      if (!(t === "relocate" && relocatePressRef.current?.pickedUp)) {
+        updateGhostTouchAim(sx, sy);
+      }
+      gameAudio.select();
       return;
     }
     updateGhost(sx, sy);
     const { x, y } = cellAt(sx, sy);
-    const t = toolRef.current;
     if (t === "cable") {
       // tap-tap or drag: starting on a node arms the cable; tapping a
       // second node (or releasing the drag on it) completes it
@@ -1258,13 +2357,43 @@ export function App() {
         gameAudio.select();
       }
     }
-    else if (t === "belt" || t === "belt2" || t === "belt3" || t === "belt4") { beltPathRef.current = []; beltDragTo(x, y); }
-    else if (t === "pipe") { pipePathRef.current = []; pipeDragTo(x, y); }
+    else if (t === "belt" || t === "belt2" || t === "belt3" || t === "belt4") {
+      beltPathRef.current = [];
+      const anchor = e.shiftKey ? lastBeltAnchorRef.current : null;
+      if (anchor && (anchor.x !== x || anchor.y !== y)) {
+        // Shift+click: straight L extension from the last belt end
+        beltDragTo(anchor.x, anchor.y);
+        beltDragTo(x, y);
+      } else beltDragTo(x, y);
+    }
+    else if (t === "pipe" || t === "rail") {
+      pipePathRef.current = [];
+      const anchor = e.shiftKey ? lastPipeAnchorRef.current : null;
+      if (anchor && (anchor.x !== x || anchor.y !== y)) {
+        pipeDragTo(anchor.x, anchor.y);
+        pipeDragTo(x, y);
+      } else pipeDragTo(x, y);
+    }
     else if (t === "floor") paintFloor(x, y);
-    else if (t === "demolish") demolishAt(x, y);
+    else if (t === "demolish") {
+      demolishTrailRef.current = [{ x, y }];
+      updateDemolishPreview(true);
+      gameAudio.select();
+    }
     else if (t === "blueprintSelect") selectionRef.current = { x0: x, y0: y, x1: x, y1: y };
     else if (t === "blueprintPaste") { bpHoverRef.current = { x, y }; }
-    else if (t !== "move") placeBuilding(x, y);
+    else if (t === "relocate") {
+      // click lifts; while carrying, press/drag only aims — release locks
+      // the area and ✓ (or a second click on it) drops the building there
+      const wasCarrying = Boolean(relocateRef.current);
+      if (!wasCarrying) relocateTapCell(x, y);
+      relocatePressRef.current = {
+        pointerId: e.pointerId,
+        pickedUp: !wasCarrying && Boolean(relocateRef.current),
+      };
+    }
+    // building tools: press/drag only aims the ghost; release locks the
+    // area and ✓ confirms — the machine never falls where the press began
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1272,7 +2401,14 @@ export function App() {
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const track = pointersRef.current.get(e.pointerId);
-    if (track && Math.hypot(sx - track.startX, sy - track.startY) > 7) track.moved = true;
+    if (track?.swallow) return;
+    if (track && Math.hypot(sx - track.startX, sy - track.startY) > 7) {
+      track.moved = true;
+      if (longPressRef.current?.pointerId === e.pointerId) {
+        window.clearTimeout(longPressRef.current.timer);
+        longPressRef.current = null;
+      }
+    }
     if (pointersRef.current.size === 2 && pinchRef.current) {
       if (track) { track.x = sx; track.y = sy; }
       const pts = [...pointersRef.current.values()];
@@ -1284,14 +2420,25 @@ export function App() {
       }
       return;
     }
-    updateGhost(sx, sy);
     const t = toolRef.current;
-    if (t === "blueprintPaste") {
-      const { x, y } = cellAt(sx, sy);
-      bpHoverRef.current = { x, y };
+    if (aimingRef.current === e.pointerId) {
+      updateGhostTouchAim(sx, sy);
+      if (t === "blueprintPaste" && cursorRef.current) bpHoverRef.current = { ...cursorRef.current };
+      if (track) { track.x = sx; track.y = sy; }
+      return;
     }
+    if (!track && pendingRef.current && (isBuildingTool(t) || t === "relocate" || t === "blueprintPaste")) {
+      return; // area locked: hover does not move the ghost away from ✓
+    }
+    updateGhost(sx, sy);
     if (!track) return;
     const s = gameRef.current;
+    // Shift while dragging belts/pipes locks the trace to a straight line
+    const straighten = (x: number, y: number, path: Array<{ x: number; y: number }>) => {
+      const start = path[0];
+      if (!e.shiftKey || !start) return { x, y };
+      return Math.abs(x - start.x) >= Math.abs(y - start.y) ? { x, y: start.y } : { x: start.x, y };
+    };
     if (t === "move") {
       cameraTargetRef.current = null;
       const dx = sx - track.x;
@@ -1299,17 +2446,23 @@ export function App() {
       s.camera.x = clamp(s.camera.x - dx / s.camera.cell, 0, GRID_W);
       s.camera.y = clamp(s.camera.y - dy / s.camera.cell, 0, GRID_H);
     } else if (t === "belt" || t === "belt2" || t === "belt3" || t === "belt4") {
-      const { x, y } = cellAt(sx, sy);
-      beltDragTo(x, y);
-    } else if (t === "pipe") {
-      const { x, y } = cellAt(sx, sy);
-      pipeDragTo(x, y);
+      const cell = cellAt(sx, sy);
+      const target = straighten(cell.x, cell.y, beltPathRef.current);
+      beltDragTo(target.x, target.y);
+    } else if (t === "pipe" || t === "rail") {
+      const cell = cellAt(sx, sy);
+      const target = straighten(cell.x, cell.y, pipePathRef.current);
+      pipeDragTo(target.x, target.y);
     } else if (t === "floor" && track.moved) {
       const { x, y } = cellAt(sx, sy);
       paintFloor(x, y);
     } else if (t === "demolish" && track.moved) {
       const { x, y } = cellAt(sx, sy);
-      demolishAt(x, y, true);
+      addDemolishTrailCell(
+        Math.min(GRID_W - 1, Math.max(0, x)),
+        Math.min(GRID_H - 1, Math.max(0, y)),
+      );
+      updateDemolishPreview(false);
     } else if (t === "blueprintSelect" && selectionRef.current) {
       const { x, y } = cellAt(sx, sy);
       selectionRef.current.x1 = clamp(x, 0, GRID_W - 1);
@@ -1326,8 +2479,66 @@ export function App() {
     const track = pointersRef.current.get(e.pointerId);
     pointersRef.current.delete(e.pointerId);
     if (pointersRef.current.size < 2) pinchRef.current = null;
+    if (longPressRef.current?.pointerId === e.pointerId) {
+      window.clearTimeout(longPressRef.current.timer);
+      longPressRef.current = null;
+    }
+    if (track?.swallow || track?.longPressed) return;
     const t = toolRef.current;
     const { x, y } = cellAt(sx, sy);
+    if (aimingRef.current === e.pointerId) {
+      aimingRef.current = null;
+      const press = relocatePressRef.current;
+      relocatePressRef.current = null;
+      if (t === "relocate" && press?.pickedUp && !track?.moved) {
+        // plain tap only lifts: ghost stays on the building, ✓/drag next
+        const carried = gameRef.current.buildings.find((b) => b.id === relocateRef.current?.id);
+        if (carried) armPendingPlacement(carried.x, carried.y);
+        return;
+      }
+      updateGhostTouchAim(sx, sy);
+      const cur = cursorRef.current;
+      if (cur && (isBuildingTool(t) || t === "relocate" || t === "blueprintPaste")) {
+        // release locks the exact area under the ghost; ✓ confirms it
+        armPendingPlacement(cur.x, cur.y);
+        gameAudio.select();
+      }
+      refreshGhost();
+      return;
+    }
+    if (t === "relocate" && relocatePressRef.current?.pointerId === e.pointerId) {
+      const press = relocatePressRef.current;
+      relocatePressRef.current = null;
+      if (relocateRef.current && (track?.moved || !press.pickedUp)) {
+        updateGhost(sx, sy);
+        const cur = cursorRef.current;
+        if (cur) {
+          // second plain click on the locked area confirms (shortcut);
+          // anything else just locks the new area for the ✓ button
+          if (!press.pickedUp && !track?.moved && pendingRef.current?.x === cur.x && pendingRef.current?.y === cur.y) {
+            confirmPendingPlacement();
+          } else {
+            armPendingPlacement(cur.x, cur.y);
+            gameAudio.select();
+          }
+        }
+      }
+      refreshGhost();
+      return;
+    }
+    if (isBuildingTool(t) || t === "blueprintPaste") {
+      updateGhost(sx, sy);
+      const cur = cursorRef.current;
+      if (cur) {
+        if (!track?.moved && pendingRef.current?.x === cur.x && pendingRef.current?.y === cur.y) {
+          confirmPendingPlacement(); // second click on the area = ✓
+        } else {
+          armPendingPlacement(cur.x, cur.y);
+          gameAudio.select();
+        }
+      }
+      return;
+    }
     if (t === "cable" && track?.moved && cableStartRef.current !== null) {
       const node = buildingAt(gameRef.current, x, y);
       if (node && isPowerNode(node.kind) && node.id !== cableStartRef.current) {
@@ -1339,7 +2550,12 @@ export function App() {
       }
     }
     else if ((t === "belt" || t === "belt2" || t === "belt3" || t === "belt4") && beltPathRef.current.length) commitBelts();
-    else if (t === "pipe" && pipePathRef.current.length) commitPipes();
+    else if ((t === "pipe" || t === "rail") && pipePathRef.current.length) commitPipes();
+    else if (t === "floor") endUndoBatch();
+    else if (t === "demolish" && demolishTrailRef.current.length) {
+      // direct tap may take a large machine; a drag sweep protects it
+      commitDemolishTrail(!(track?.moved ?? false));
+    }
     else if (t === "blueprintSelect" && selectionRef.current) {
       const sel = selectionRef.current;
       selectionRef.current = null;
@@ -1354,12 +2570,33 @@ export function App() {
         setOverlay("blueprintName");
         gameAudio.select();
       }
-    } else if (t === "blueprintPaste" && track && !track.moved) {
-      tryPasteBlueprint(x, y);
     } else if (t === "move" && track && !track.moved) {
       inspectCell(x, y);
     }
     if (t === "move") saveSoon();
+  };
+
+  const onPointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) pinchRef.current = null;
+    if (aimingRef.current === e.pointerId) aimingRef.current = null;
+    if (pendingRef.current) {
+      cursorRef.current = { ...pendingRef.current };
+      if (toolRef.current === "blueprintPaste") bpHoverRef.current = { ...pendingRef.current };
+    }
+    beltPathRef.current = [];
+    pipePathRef.current = [];
+    selectionRef.current = null;
+    demolishTrailRef.current = [];
+    demolishPlanRef.current = null;
+    setDemolishInfo(null);
+    relocatePressRef.current = null;
+    if (longPressRef.current?.pointerId === e.pointerId) {
+      window.clearTimeout(longPressRef.current.timer);
+      longPressRef.current = null;
+    }
+    endUndoBatch();
+    refreshGhost();
   };
 
   const onWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -1395,6 +2632,9 @@ export function App() {
   const power = powerInfo(s);
   const mission = MISSIONS[s.missionIndex];
   const selected: Building | undefined = s.buildings.find((b) => b.id === selectedId);
+  const optionsBuilding: Building | undefined = optionsFor
+    ? s.buildings.find((b) => b.id === optionsFor.id)
+    : undefined;
   const selBelt = selectedBelt ? beltAt(s, selectedBelt.x, selectedBelt.y) : undefined;
   // HUD shows the selected building's network, else the busiest one;
   // any other overloaded network still raises the alert
@@ -1409,7 +2649,6 @@ export function App() {
   const powerPct = hudDemand <= 0 ? 0 : Math.min(100, (hudCapacity / Math.max(hudDemand, 1)) * 100);
   const night = isNight(s.dayTime);
   const biome = BIOME_LABEL[biomeAt(clamp(Math.floor(s.camera.x), 0, GRID_W - 1), clamp(Math.floor(s.camera.y), 0, GRID_H - 1))];
-  const selectedBp = s.blueprints.find((b) => b.id === selectedBpId);
 
   const insertFuelItem = (b: Building, item: ItemId, n: number, cap: number) => {
     const have = availableOf(s, item);
@@ -1479,8 +2718,55 @@ export function App() {
     s.robotEnabled = !s.robotEnabled;
     gameAudio.select();
     showToast(s.robotEnabled
-      ? `🤖 Robô ajudante ligado (${s.robots.length} na fábrica).`
-      : "🤖 Robô ajudante desligado — estacionado onde está.");
+      ? `🤖 Robôs ajudantes ligados (${s.robots.length} na fábrica).`
+      : "🤖 Robôs ajudantes desligados — voltam pra base e estacionam.");
+    saveSoon();
+    setUiTick((v) => v + 1);
+  };
+
+  const toggleRobotOne = (index: number) => {
+    const robot = s.robots[index];
+    if (!robot) return;
+    robot.enabled = robot.enabled === false;
+    gameAudio.select();
+    showToast(robot.enabled
+      ? `🤖 Robô ajudante ${index + 1} ligado.`
+      : `🤖 Robô ajudante ${index + 1} desligado — volta pra base e estaciona.`);
+    saveSoon();
+    setUiTick((v) => v + 1);
+  };
+
+  const buyTrain = (station: Building) => {
+    const dock = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+      .map(([dx, dy]) => ({ x: station.x + (dx ?? 0), y: station.y + (dy ?? 0) }))
+      .find((c) => railAt(s, c.x, c.y));
+    if (!dock) {
+      gameAudio.error();
+      showToast("🚂 Encoste um trilho na estação primeiro (aba Transporte → Trilho).");
+      return;
+    }
+    if (!canAfford(s, TRAIN_COST)) {
+      gameAudio.error();
+      showToast(`Falta para o trem: ${costText(missingCost(s, TRAIN_COST))}`);
+      return;
+    }
+    payCost(s, TRAIN_COST);
+    s.trains.push({
+      id: s.nextId++,
+      x: dock.x + 0.5,
+      y: dock.y + 0.5,
+      angle: 0,
+      cargoItem: null,
+      cargoCount: 0,
+      phase: "idle",
+      stationId: station.id,
+      path: [],
+      wait: 0.3,
+      speed: 0,
+    });
+    gameAudio.advanced();
+    gameAudio.trainWhistle(Math.hypot(dock.x + 0.5 - s.camera.x, dock.y + 0.5 - s.camera.y));
+    showToast(`🚂 Trem novo na linha! Ele leva até ${TRAIN_CAPACITY} itens da estação de Carga para a de Descarga.`);
     saveSoon();
     setUiTick((v) => v + 1);
   };
@@ -1495,6 +2781,13 @@ export function App() {
     setUiTick((v) => v + 1);
   };
 
+  const toggleHotbar = () => {
+    s.hotbarMinimized = !s.hotbarMinimized;
+    gameAudio.select();
+    saveSoon();
+    setUiTick((v) => v + 1);
+  };
+
   const toggleDpad = () => {
     s.showDpad = !s.showDpad;
     s.dpadChosen = true;
@@ -1503,9 +2796,18 @@ export function App() {
     setUiTick((v) => v + 1);
   };
 
-  const newWorld = (enterGame = false) => {
-    deletedRef.current = false;
-    resetMutation.mutate();
+  const refreshSlots = async () => {
+    try {
+      const res = await api.listSlots({});
+      setSlots(res.slots);
+      return res.slots;
+    } catch {
+      return slots;
+    }
+  };
+
+  /** Fresh world keeping the player's interface preferences. */
+  const freshWorldKeepingPrefs = () => {
     const fresh = freshState();
     fresh.tutorialSeen = true;
     fresh.camera.cell = window.innerWidth < 640 ? 28 : 42;
@@ -1514,45 +2816,144 @@ export function App() {
     fresh.fixDay = s.fixDay;
     fresh.showDpad = s.showDpad;
     fresh.dpadChosen = s.dpadChosen;
+    fresh.showGrid = s.showGrid;
+    fresh.hotbarMinimized = s.hotbarMinimized;
     fresh.robotEnabled = s.robotEnabled;
-    gameRef.current = fresh;
+    fresh.weatherOn = s.weatherOn;
+    return fresh;
+  };
+
+  const adoptWorld = (world: GameState) => {
+    gameRef.current = world;
     prodEventsRef.current = [];
-    lastSampleRef.current = 0;
+    lastSampleRef.current = world.playSeconds;
+    undoRef.current = null;
+    setUndoLabel(null);
     setSelected(null);
     setSelectedBelt(null);
     setSelectedBp(null);
     setTool("move");
     setOverlay(null);
-    setTitlePanel(null);
-    setSaveExists(true);
-    if (enterGame) setShowTitle(false);
-    window.setTimeout(saveNow, 350);
+    syncAudio();
   };
 
-  /** Delete the saved world from the title screen (single save slot). */
-  const deleteSave = () => {
-    resetMutation.mutate();
-    const fresh = freshState();
-    fresh.tutorialSeen = s.tutorialSeen;
-    fresh.camera.cell = window.innerWidth < 640 ? 28 : 42;
-    fresh.soundOn = s.soundOn;
-    fresh.volume = s.volume;
-    fresh.fixDay = s.fixDay;
-    fresh.showDpad = s.showDpad;
-    fresh.dpadChosen = s.dpadChosen;
-    fresh.robotEnabled = s.robotEnabled;
-    gameRef.current = fresh;
-    prodEventsRef.current = [];
-    lastSampleRef.current = 0;
-    deletedRef.current = true;
-    setSaveExists(false);
-    setLastSavedAt(null);
-    setSelected(null);
-    setSelectedBelt(null);
-    setSelectedBp(null);
-    setTool("move");
-    setTitlePanel("saves");
-    setUiTick((v) => v + 1);
+  /** New world in a slot (default: the open slot, replacing it — callers
+   *  confirm first, or pass an empty slot to keep every world). */
+  const newWorld = (enter = false, slot = currentSlotRef.current) => {
+    deletedRef.current = false;
+    setCurrentSlot(slot);
+    void api.setCurrentSlot({ slot }).catch(() => {});
+    resetMutation.mutate(slot);
+    adoptWorld(freshWorldKeepingPrefs());
+    setTitlePanel(null);
+    setSaveExists(true);
+    if (enter) setShowTitle(false);
+    window.setTimeout(() => {
+      saveMutation.mutate(
+        { state: serialize(gameRef.current), slot, name: slot === 1 ? "Minha fábrica" : `Mundo ${slot}` },
+        { onSuccess: () => void refreshSlots() },
+      );
+    }, 350);
+  };
+
+  /** Save the open world, then load another slot and enter it. */
+  const loadSlot = async (slot: number) => {
+    if (slotBusy) return;
+    setSlotBusy(true);
+    try {
+      if (!deletedRef.current && loadedRef.current) {
+        await api.saveGame({ state: serialize(gameRef.current), slot: currentSlotRef.current });
+      }
+      const res = await api.loadGame({ slot });
+      const restored = deserialize(res.state);
+      if (!restored) {
+        showToast("Esse slot está vazio — crie um novo mundo nele.");
+        return;
+      }
+      await api.setCurrentSlot({ slot }).catch(() => {});
+      setCurrentSlot(slot);
+      deletedRef.current = false;
+      adoptWorld(restored);
+      setSaveExists(true);
+      setLastSavedAt(res.updatedAt);
+      setTitlePanel(null);
+      setShowTitle(false);
+      gameAudio.unlock();
+      gameAudio.select();
+      showToast(`💾 ${res.name ?? `Mundo ${slot}`} carregado (nível ${restored.level}).`);
+      void refreshSlots();
+    } catch {
+      showToast("Não consegui carregar esse mundo agora — seu mundo atual está a salvo.");
+    } finally {
+      setSlotBusy(false);
+    }
+  };
+
+  /** Create a fresh world in an empty slot, keeping the current one saved. */
+  const createInSlot = async (slot: number) => {
+    if (slotBusy) return;
+    setSlotBusy(true);
+    try {
+      if (!deletedRef.current && loadedRef.current) {
+        await api.saveGame({ state: serialize(gameRef.current), slot: currentSlotRef.current });
+      }
+    } catch {
+      // current world autosaves anyway; creating must not lose it silently
+      showToast("Não consegui salvar o mundo atual — tente de novo.");
+      setSlotBusy(false);
+      return;
+    }
+    setSlotBusy(false);
+    newWorld(true, slot);
+    showToast(`🌱 Novo mundo criado no slot ${slot}. O anterior continua salvo.`);
+  };
+
+  /** Delete one slot (confirmed in the UI); other worlds are untouched. */
+  const deleteSlot = async (slot: number) => {
+    if (slotBusy) return;
+    setSlotBusy(true);
+    setConfirmDeleteSlot(null);
+    try {
+      await api.resetGame({ slot });
+      const remaining = (await refreshSlots()).filter((info) => info.slot !== slot);
+      if (slot === currentSlotRef.current) {
+        const next = remaining[0];
+        if (next) {
+          // open the next world instead of leaving a ghost behind
+          const res = await api.loadGame({ slot: next.slot });
+          const restored = deserialize(res.state);
+          await api.setCurrentSlot({ slot: next.slot }).catch(() => {});
+          setCurrentSlot(next.slot);
+          if (restored) adoptWorld(restored);
+          setSaveExists(Boolean(restored));
+          setLastSavedAt(res.updatedAt);
+        } else {
+          adoptWorld(freshWorldKeepingPrefs());
+          deletedRef.current = true;
+          setSaveExists(false);
+          setLastSavedAt(null);
+        }
+      }
+      showToast(`🗑 Mundo do slot ${slot} apagado. Os outros continuam salvos.`);
+      void refreshSlots();
+    } catch {
+      showToast("Não consegui apagar agora — nada foi alterado.");
+    } finally {
+      setSlotBusy(false);
+    }
+  };
+
+  const renameSlot = async (slot: number) => {
+    const name = slotNameDraft.trim().slice(0, 40);
+    if (!name) return;
+    try {
+      await api.renameSlot({ slot, name });
+      setRenamingSlot(null);
+      void refreshSlots();
+      showToast(`💾 Mundo renomeado para “${name}”.`);
+    } catch {
+      showToast("Não consegui renomear agora.");
+    }
   };
 
   /** Leave the title screen into the current world. */
@@ -1625,26 +3026,6 @@ export function App() {
     return TOOL_META[id]?.short ?? id;
   };
 
-  const currentTip = (): string => {
-    const meta = TOOL_META[tool];
-    if (!meta) return "";
-    const lock = toolLock(s, tool);
-    let text = lock ? `🔒 ${meta.label} — desbloqueie ${lock}.` : `${meta.label} — ${meta.tip}`;
-    const cost = toolCost(tool);
-    if (cost) {
-      const have = Object.entries(cost)
-        .map(([k]) => `${availableOf(s, k as ItemId)} ${ITEM_SHORT[k as ItemId]}`)
-        .join(", ");
-      text += s.creative
-        ? " Custo: grátis no modo criativo."
-        : ` Custo: ${costText(cost)}${tool.startsWith("belt") || tool === "pipe" || tool === "floor" || tool === "cable" ? " por célula" : ""} (você tem ${have}).`;
-    }
-    if (tool === "blueprintPaste" && selectedBp) {
-      text += ` Colando “${selectedBp.name}” (${costText(blueprintCost(selectedBp))}).`;
-    }
-    return text;
-  };
-
   const avgDemand = s.statsHistory.length
     ? Math.round((s.statsHistory.reduce((n, p) => n + p.demand, 0) / s.statsHistory.length) * 10) / 10
     : 0;
@@ -1705,10 +3086,45 @@ export function App() {
       {settingRow("✛ D-pad de posicionar", s.showDpad ? "ligado" : "desligado", s.showDpad,
         s.showDpad ? "Desligar D-pad na tela" : "Ligar D-pad na tela", toggleDpad,
         "Move o cursor de construção célula a célula. Você escolhe se ele fica na tela.")}
+      {settingRow("▦ Grade de construção", s.showGrid ? "ligada" : "desligada", s.showGrid,
+        s.showGrid ? "Desligar grade de construção" : "Ligar grade de construção",
+        () => {
+          s.showGrid = !s.showGrid;
+          gameAudio.select();
+          saveSoon();
+          setUiTick((v) => v + 1);
+        },
+        "Linhas suaves com mestras douradas a cada 5 células, só com ferramenta de construir. Some no zoom amplo.")}
       {settingRow("☀ Dia / noite", s.fixDay ? "dia fixo" : "ciclo ligado", s.fixDay,
         s.fixDay ? "Ligar ciclo dia e noite" : "Fixar dia", toggleFixDay)}
-      {settingRow("🤖 Robô ajudante", s.robotEnabled ? "ligado" : "desligado", s.robotEnabled,
-        s.robotEnabled ? "Desligar robô ajudante" : "Ligar robô ajudante", toggleRobot)}
+      {settingRow("🌧 Clima suave", s.weatherOn ? "ligado" : "desligado", s.weatherOn,
+        s.weatherOn ? "Desligar clima suave (chuva e vento)" : "Ligar clima suave (chuva e vento)",
+        () => {
+          s.weatherOn = !s.weatherOn;
+          gameAudio.select();
+          showToast(s.weatherOn ? "🌧 Clima ligado: chuva leve e vento de vez em quando, só atmosfera." : "Clima desligado: céu sempre limpo.");
+          saveSoon();
+          setUiTick((v) => v + 1);
+        },
+        "Chuva leve e vento ocasionais, só atmosfera — não muda a produção.")}
+      {settingRow("🤖 Robôs ajudantes", s.robotEnabled ? "ligados" : "desligados", s.robotEnabled,
+        s.robotEnabled ? "Desligar todos os robôs ajudantes" : "Ligar todos os robôs ajudantes", toggleRobot,
+        `Um já vem com a fábrica, o 2º libera no nível 3 e o 3º no nível 6 (${s.robots.length} na fábrica agora). Desligado, o robô volta pra base e estaciona. Dá pra desligar um por um abaixo.`)}
+      {s.robots.map((robot, i) => {
+        const on = robot.enabled !== false;
+        const unlock = ROBOT_UNLOCK_LEVELS[i];
+        return (
+          <div key={robot.id} className="pl-4 [&>button]:w-full">
+            {settingRow(
+              `🤖 Robô ${i + 1}${unlock && unlock > 1 ? ` (nível ${unlock})` : i === 0 ? " (inicial)" : ""}`,
+              on ? "ligado" : "desligado",
+              on && s.robotEnabled,
+              on ? `Desligar robô ajudante ${i + 1}` : `Ligar robô ajudante ${i + 1}`,
+              () => toggleRobotOne(i),
+            )}
+          </div>
+        );
+      })}
       {settingRow("✦ Modo criativo", s.creative ? "ligado" : "desligado", s.creative,
         s.creative ? "Desligar modo criativo" : "Ligar modo criativo", toggleCreative,
         "Construir e pesquisar grátis, estoque intocado. Pedidos, missões e conquistas pausam.")}
@@ -1729,7 +3145,12 @@ export function App() {
   );
 
   return (
-    <div className="flex h-full flex-col bg-[#1c1f24] text-white">
+    <div
+      ref={rootRef}
+      className={`game-root flex flex-col bg-[#1c1f24] text-white ${
+        expandedFallback ? "fixed inset-0 z-[70] h-[100dvh]" : "h-full"
+      }`}
+    >
       <div aria-hidden="true" style={{ height: "env(safe-area-inset-top, 0px)", background: "#1c1f24", flexShrink: 0 }} />
 
       {/* HUD: energy + stock + mission only; everything else on demand */}
@@ -1816,16 +3237,19 @@ export function App() {
           ref={canvasRef}
           role="application"
           aria-label="Mapa da fábrica. Arraste para mover, pinça para zoom, toque para construir com a ferramenta selecionada."
-          className="block touch-none select-none"
+          className="block touch-none select-none [-webkit-touch-callout:none]"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
+          onPointerCancel={onPointerCancel}
+          onPointerLeave={(e) => {
+            if (e.pointerType === "mouse" && pointersRef.current.size === 0 && !pendingRef.current) ghostRef.current = null;
+          }}
           onWheel={onWheel}
           onContextMenu={(e) => e.preventDefault()}
         />
         {!ready && (
-          <div className="absolute inset-0 grid place-items-center bg-[#2e5d23]/80 text-lg font-bold">
+          <div className="absolute inset-0 grid place-items-center bg-[#202329]/85 text-lg font-bold">
             Carregando seu mundo…
           </div>
         )}
@@ -1853,12 +3277,15 @@ export function App() {
         <div
           className="absolute right-2 top-2 rounded-lg border-2 border-black/65 bg-[#2b2f36]/92 px-2 py-1 text-[11px] font-bold shadow-lg"
           role="status"
-          aria-label={`${night ? "Noite" : "Dia"} · ${biome} · nível ${s.level}, ${levelDef(s.level).name}${s.creative ? " · modo criativo ativo" : ""}`}
+          aria-label={`${night ? "Noite" : "Dia"} · ${biome} · nível ${s.level}, ${levelDef(s.level).name}${s.weatherOn && s.weather.kind === "rain" ? " · chuva leve" : s.weatherOn && s.weather.kind === "wind" ? " · vento" : ""}${s.creative ? " · modo criativo ativo" : ""}`}
         >
-          {night ? "☾" : "☀"} {biome} · Nv {s.level}{s.creative ? <span className="text-[#ffd970]"> · ✦ Criativo</span> : null}
+          {night ? "☾" : "☀"} {biome} · Nv {s.level}
+          {s.weatherOn && s.weather.kind === "rain" ? " · 🌧" : s.weatherOn && s.weather.kind === "wind" ? " · 🍃" : ""}
+          {s.creative ? <span className="text-[#ffd970]"> · ✦ Criativo</span> : null}
         </div>
 
-        {(tool !== "move" && tool !== "cable" && tool !== "demolish" && tool !== "blueprintSelect" && tool !== "pipe" && tool !== "floor" && tool !== "lamp" && tool !== "fence" && tool !== "sign" && tool !== "tank" && tool !== "bigTank" && tool !== "delivery" && tool !== "hydroGenerator" && tool !== "oilGenerator" && tool !== "fuelGenerator" && tool !== "generator" && tool !== "chest" && tool !== "fusionReactor" && tool !== "voidGenerator" && tool !== "accumulator" && tool !== "storageTerminal" && tool !== "wasteStorage" && tool !== "powerPole" && tool !== "bigPowerPole") && !selected && (
+        {(tool !== "move" && tool !== "cable" && tool !== "demolish" && tool !== "blueprintSelect" && tool !== "pipe" && tool !== "rail" && tool !== "floor" && tool !== "lamp" && tool !== "fence" && tool !== "sign" && tool !== "tank" && tool !== "bigTank" && tool !== "delivery" && tool !== "hydroGenerator" && tool !== "oilGenerator" && tool !== "fuelGenerator" && tool !== "generator" && tool !== "chest" && tool !== "fusionReactor" && tool !== "voidGenerator" && tool !== "accumulator" && tool !== "storageTerminal" && tool !== "wasteStorage" && tool !== "powerPole" && tool !== "bigPowerPole" &&
+          (tool !== "relocate" || (relocateInfo !== null && ROTATABLE_KINDS.includes(relocateInfo.kind)))) && !selected && (
           <button
             type="button"
             aria-label={tool === "blueprintPaste" ? "Girar blueprint" : `Girar saída, atualmente para ${DIR_NAMES[dir]}`}
@@ -1871,10 +3298,6 @@ export function App() {
             {tool === "blueprintPaste" ? "Girar módulo" : `Girar · ${DIR_NAMES[dir]}`}
           </button>
         )}
-        <p className={`pointer-events-none absolute bottom-2 left-2 text-[11px] font-bold text-white/85 [text-shadow:0_1px_2px_rgba(0,0,0,0.8)] ${s.showDpad && !selected ? "hidden" : ""}`}>
-          Criado por r_leichter
-        </p>
-
         {s.showDpad && !selected && (
           <div
             className="absolute bottom-3 left-2 z-20 grid grid-cols-3 gap-1 opacity-95"
@@ -1899,9 +3322,13 @@ export function App() {
                     key={idx}
                     type="button"
                     aria-label={
-                      tool === "move" ? "Confirmar: selecionar o que está no cursor"
+                      tool === "move" ? "Confirmar: selecionar o que está no cursor; segurar abre opções (mover, girar, deletar)"
+                      : tool === "relocate" && relocateInfo ? `Confirmar: soltar ${relocateInfo.label} aqui`
+                      : tool === "relocate" ? "Confirmar: levantar a construção do cursor para mover"
+                      : tool === "demolish" && tracingRef.current ? "Confirmar: demolir a prévia"
+                      : tool === "demolish" ? "Confirmar: começar a prévia de demolição aqui"
                       : tracingRef.current ? "Confirmar: construir o traçado"
-                      : tool.startsWith("belt") || tool === "pipe" ? "Confirmar: começar o traçado aqui"
+                      : tool.startsWith("belt") || tool === "pipe" || tool === "rail" ? "Confirmar: começar o traçado aqui"
                       : "Confirmar: posicionar aqui"
                     }
                     className={`grid h-11 w-11 touch-none place-items-center rounded-full border-2 text-[17px] font-bold shadow-lg ${
@@ -1909,7 +3336,10 @@ export function App() {
                         ? "border-[#8fe388] bg-[#2e5c2e] text-white"
                         : "border-black/65 bg-[#c9a227] text-black active:bg-[#ffd970]"
                     }`}
-                    onPointerDown={(e) => { e.preventDefault(); confirmCursor(); }}
+                    onPointerDown={(e) => { e.preventDefault(); holdConfirmStart(); }}
+                    onPointerUp={(e) => { e.preventDefault(); holdConfirmEnd(); }}
+                    onPointerLeave={() => holdConfirmEnd()}
+                    onPointerCancel={() => holdConfirmEnd()}
                     onContextMenu={(e) => e.preventDefault()}
                   >
                     ✓
@@ -1933,10 +3363,17 @@ export function App() {
                     e.preventDefault();
                     stopRepeat();
                     moveCursor(cell.d.x, cell.d.y);
-                    const timeout = window.setTimeout(() => {
-                      const interval = window.setInterval(() => moveCursor(cell.d.x, cell.d.y), 130);
-                      if (dpadRepeatRef.current) dpadRepeatRef.current.interval = interval;
-                    }, 380);
+                    // hold to repeat: gentle start, smoothly faster
+                    let repeats = 0;
+                    const step = () => {
+                      repeats += 1;
+                      moveCursor(cell.d.x, cell.d.y);
+                      const delay = Math.max(65, 150 - repeats * 9);
+                      if (dpadRepeatRef.current) {
+                        dpadRepeatRef.current.timeout = window.setTimeout(step, delay);
+                      }
+                    };
+                    const timeout = window.setTimeout(step, 340);
                     dpadRepeatRef.current = { timeout, interval: 0 };
                   }}
                   onPointerUp={stopRepeat}
@@ -1963,7 +3400,7 @@ export function App() {
                 </h2>
                 <p className="text-[12px] capitalize text-white/65">
                   Estado: <span className={selected.state === "sem ligação" ? "font-bold text-[#f5a54a]" : selected.state.includes("sem") || selected.state.includes("bloquead") ? "font-bold text-[#ff8589]" : "font-bold text-[#8fe388]"}>{selected.state}</span>
-                  {["miner", "furnace", "constructor", "refinery", "dronePad", "splitter", "merger", "assembler", "advancedAssembler", "nuclearReactor", "silo"].includes(selected.kind) ? ` · saída para ${DIR_NAMES[selected.dir]}` : ""}
+                  {ROTATABLE_KINDS.includes(selected.kind) ? ` · saída para ${DIR_NAMES[selected.dir]}` : ""}
                 </p>
               </div>
               <button type="button" aria-label="Fechar painel" onClick={() => setSelected(null)} className="hud-btn shrink-0">✕</button>
@@ -2088,6 +3525,45 @@ export function App() {
                 Estações no mapa: {s.buildings.filter((b) => b.kind === "dronePad").length} · entregas de drone: {s.droneDeliveries}
               </p>
             )}
+            {selected.kind === "trainStation" && (
+              <div className="mt-2">
+                <p className="font-mono text-[12.5px]">
+                  {selected.trainMode === "unload" ? "Modo Descarga" : "Modo Carga"} · guardado {totalOf(selected.storage)} itens ·{" "}
+                  {s.trains.length} trem(ns) na linha · saída para {DIR_NAMES[selected.dir]}
+                </p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="Estação em modo carga: recebe das esteiras e o trem leva"
+                    aria-pressed={selected.trainMode !== "unload"}
+                    onClick={() => { selected.trainMode = "load"; gameAudio.select(); saveSoon(); setUiTick((v) => v + 1); }}
+                    className={`rounded-lg border-2 px-2.5 py-1.5 text-[12.5px] font-bold ${selected.trainMode !== "unload" ? "border-[#ffc93c] bg-[#4a4230] text-[#ffd970]" : "border-white/15 bg-[#33383f]"}`}
+                  >
+                    ⬆ Carga
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Estação em modo descarga: recebe do trem e empurra pela seta"
+                    aria-pressed={selected.trainMode === "unload"}
+                    onClick={() => { selected.trainMode = "unload"; gameAudio.select(); saveSoon(); setUiTick((v) => v + 1); }}
+                    className={`rounded-lg border-2 px-2.5 py-1.5 text-[12.5px] font-bold ${selected.trainMode === "unload" ? "border-[#2ec4d6] bg-[#23404a] text-[#a8ecf5]" : "border-white/15 bg-[#33383f]"}`}
+                  >
+                    ⬇ Descarga
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Comprar um trem por ${costText(TRAIN_COST)}`}
+                    onClick={() => buyTrain(selected)}
+                    className="action-btn !bg-[#c9a227] !text-black"
+                  >
+                    🚂 Novo trem ({costText(TRAIN_COST)})
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[12px] leading-snug text-white/65">
+                  Encoste trilhos na estação e ligue Carga → Descarga. O trem carrega até {TRAIN_CAPACITY} itens de um tipo, entrega e volta vazio, sem gastar energia.
+                </p>
+              </div>
+            )}
             {selected.kind === "accumulator" && (
               <div className="mt-2">
                 <div className="h-2.5 overflow-hidden rounded bg-black/50" aria-label="Carga do acumulador">
@@ -2131,7 +3607,7 @@ export function App() {
             )}
             <BufferLine label="Entrada" rec={selected.input} />
             <BufferLine label="Saída" rec={selected.output} />
-            {(selected.kind === "chest" || selected.kind === "storageTerminal" || selected.kind === "wasteStorage" || selected.kind === "silo") && <BufferLine label="Guardado" rec={selected.storage} />}
+            {(selected.kind === "chest" || selected.kind === "storageTerminal" || selected.kind === "wasteStorage" || selected.kind === "silo" || selected.kind === "trainStation") && <BufferLine label="Guardado" rec={selected.storage} />}
             {([
               ["generator", "coal", 20],
               ["fuelGenerator", "fuel", 20],
@@ -2191,7 +3667,7 @@ export function App() {
                 })()}
               </div>
             )}
-            {["miner", "furnace", "constructor", "refinery", "dronePad", "splitter", "merger", "assembler", "advancedAssembler", "nuclearReactor", "silo"].includes(selected.kind) && (
+            {ROTATABLE_KINDS.includes(selected.kind) && (
               <div className="mt-2.5 flex gap-2">
                 <button
                   type="button"
@@ -2264,19 +3740,206 @@ export function App() {
           </section>
         )}
 
-        {toast && (
-          <div role="status" className="absolute left-1/2 top-2 z-20 w-max max-w-[88%] -translate-x-1/2 rounded-md border border-black/70 bg-[#2b2f36]/95 px-2.5 py-1 text-center text-[11.5px] font-bold shadow-lg">
+        {toast && !demolishInfo && (
+          <div role="status" className={`absolute left-1/2 z-30 w-max max-w-[88%] -translate-x-1/2 rounded-md border border-black/70 bg-[#2b2f36]/95 px-2.5 py-1 text-center text-[11.5px] font-bold shadow-lg ${relocateInfo ? "top-[68px]" : "top-2"}`}>
             {toast}
           </div>
         )}
+
+        {relocateInfo && (
+          <div
+            role="status"
+            aria-label={`Movendo ${relocateInfo.label}, grátis e com tudo dentro. Posicione o fantasma e toque no botão verde de confirmar para soltar no lugar exato; o ✕ devolve ao lugar original.`}
+            className="absolute left-1/2 top-2 z-30 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-lg border-2 border-[#c9a227]/80 bg-[#2b2f36]/97 px-2.5 py-1.5 text-center shadow-lg"
+          >
+            <p className="min-w-0 text-[11.5px] font-bold leading-tight">
+              <span className="block truncate">✋ Movendo {relocateInfo.label} <span className="text-[#ffd970]">· grátis, com tudo dentro</span></span>
+              <span className="block truncate text-[10.5px] font-normal text-white/65">posicione e toque ✓ Soltar aqui · Esc ou ✕ devolve</span>
+            </p>
+            <button
+              type="button"
+              aria-label="Cancelar mover e devolver ao lugar original"
+              onClick={() => cancelRelocate()}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-white/25 bg-black/35 text-[13px] font-bold"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {pendingPlacement && !selected && (isBuildingTool(tool) || tool === "blueprintPaste" || (tool === "relocate" && relocateInfo)) && (() => {
+          // keep the buttons away from the ghost: ghost low -> bar on top,
+          // ghost high -> bar near the hotbar (thumb reach)
+          const foot = tool === "relocate" && relocateInfo ? buildingSize(relocateInfo.kind) : isBuildingTool(tool) ? buildingSize(tool) : 1;
+          const ghostScreen = worldToScreen(s, sizeRef.current.w, sizeRef.current.h, pendingPlacement.x + foot / 2, pendingPlacement.y + foot / 2);
+          const ghostLow = ghostScreen.y > sizeRef.current.h * 0.52;
+          const valid = tool === "blueprintPaste" ? true : (ghostRef.current?.valid ?? true);
+          const confirmLabel = tool === "relocate" ? "Soltar aqui" : tool === "blueprintPaste" ? "Colar aqui" : "Colocar aqui";
+          return (
+            <div
+              role="group"
+              aria-label={`Área selecionada${valid ? "" : " (não cabe aqui)"}: confirme para ${confirmLabel.toLowerCase()} exatamente no fantasma dourado, ou cancele e arraste para ajustar.`}
+              className={`absolute left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 ${ghostLow ? "top-16" : "bottom-40"}`}
+            >
+              <button
+                type="button"
+                aria-label="Cancelar seleção da área"
+                onClick={cancelPendingPlacement}
+                className="grid h-12 w-12 place-items-center rounded-full border-2 border-black/70 bg-[#5a2b2e]/95 text-[18px] font-bold text-[#ffb3b5] shadow-xl active:bg-[#6e3539]"
+              >
+                ✕
+              </button>
+              <button
+                type="button"
+                aria-label={`Confirmar seleção da área: ${confirmLabel.toLowerCase()} exatamente onde está o fantasma`}
+                onClick={confirmPendingPlacement}
+                className={`flex h-14 items-center gap-1.5 whitespace-nowrap rounded-full border-2 px-5 text-[16px] font-bold shadow-xl ${
+                  valid
+                    ? "border-[#8fe388] bg-[#2e7d32] text-white active:bg-[#35963b]"
+                    : "border-black/70 bg-[#4a4f57]/95 text-white/70 active:bg-[#565c65]"
+                }`}
+              >
+                <span aria-hidden className="text-[20px] leading-none">✓</span>
+                {confirmLabel}
+              </button>
+            </div>
+          );
+        })()}
+
+        {optionsFor && optionsBuilding && (
+          <div
+            role="menu"
+            aria-label={`Opções: ${BUILDING_LABEL[optionsBuilding.kind]}`}
+            className="absolute z-30 w-[228px] rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-2 shadow-xl"
+            style={{
+              left: Math.min(Math.max(8, optionsFor.sx - 114), Math.max(8, sizeRef.current.w - 236)),
+              top: optionsFor.sy > 170 ? optionsFor.sy - 104 : optionsFor.sy + 28,
+            }}
+          >
+            <p className="truncate px-1 text-[12px] font-bold leading-tight">
+              {BUILDING_LABEL[optionsBuilding.kind]}
+              {ROTATABLE_KINDS.includes(optionsBuilding.kind) && (
+                <span className="font-normal text-[#ffd970]">
+                  {" "}· saída {DIR_ARROWS[optionsBuilding.dir]} {DIR_NAMES[optionsBuilding.dir]}
+                </span>
+              )}
+            </p>
+            <div className="mt-1.5 flex gap-1.5">
+              <button
+                type="button"
+                role="menuitem"
+                aria-label={`Mover ${BUILDING_LABEL[optionsBuilding.kind]} para outro lugar, com tudo dentro`}
+                onClick={() => optionsMove(optionsBuilding)}
+                className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg border-2 border-[#c9a227] bg-[#4a4230] px-1 py-1 text-[11px] font-bold text-[#ffd970] active:bg-[#5a4f36]"
+              >
+                <ToolIcon tool="relocate" />
+                Mover
+              </button>
+              {ROTATABLE_KINDS.includes(optionsBuilding.kind) && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-label={`Girar ${BUILDING_LABEL[optionsBuilding.kind]}: saída de ${DIR_NAMES[optionsBuilding.dir]} para ${DIR_NAMES[((optionsBuilding.dir + 1) % 4) as Dir]}`}
+                  onClick={() => optionsRotate(optionsBuilding)}
+                  className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg border-2 border-white/15 bg-[#33383f] px-1 py-1 text-[11px] font-bold active:bg-[#3f454e]"
+                >
+                  <span aria-hidden className="text-[15px] leading-none">
+                    {DIR_ARROWS[optionsBuilding.dir]}→{DIR_ARROWS[((optionsBuilding.dir + 1) % 4) as Dir]}
+                  </span>
+                  Girar
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                aria-label={`Deletar ${BUILDING_LABEL[optionsBuilding.kind]} com reembolso total`}
+                onClick={() => optionsDelete(optionsBuilding)}
+                className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg border-2 border-[#e5484d]/70 bg-[#3a2226] px-1 py-1 text-[11px] font-bold text-[#ffb3b5] active:bg-[#4a2b2e]"
+              >
+                <span aria-hidden className="text-[15px] leading-none">🗑</span>
+                Deletar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {demolishInfo && (
+          <div
+            role="status"
+            aria-label={`Prévia de demolição: ${demolishInfo.text}${demolishInfo.refund ? `, ${demolishInfo.refund}` : ""}${demolishInfo.protectedCount ? `, ${demolishInfo.protectedCount} máquina grande protegida` : ""}. Solte para apagar.`}
+            className="absolute left-1/2 top-2 z-30 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-lg border-2 border-[#e5484d]/80 bg-[#3a2226]/97 px-2.5 py-1.5 text-center shadow-lg"
+          >
+            <p className="text-[11.5px] font-bold leading-tight">
+              🗑 {demolishInfo.text}
+              {demolishInfo.refund ? <span className="text-[#ffd970]"> · {demolishInfo.refund}</span> : null}
+              {demolishInfo.protectedCount ? (
+                <span className="block text-[10.5px] font-normal text-[#f5a54a]">
+                  máquina grande protegida no arrasto — toque direto nela
+                </span>
+              ) : (
+                <span className="block text-[10.5px] font-normal text-white/65">solte para apagar</span>
+              )}
+            </p>
+            <button
+              type="button"
+              aria-label="Cancelar demolição"
+              onClick={() => cancelCurrentAction()}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-white/25 bg-black/35 text-[13px] font-bold"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        <div className="absolute right-2 top-12 z-20 flex flex-col items-end gap-1.5">
+          {undoLabel && !selected && (
+            <button
+              type="button"
+              aria-label={`Desfazer ${undoLabel}`}
+              onClick={undoLast}
+              className="flex items-center gap-1 rounded-lg border-2 border-black/65 bg-[#2b2f36]/92 px-2.5 py-1.5 text-[12px] font-bold shadow-lg active:bg-[#3a3f47]"
+            >
+              ↩ Desfazer
+            </button>
+          )}
+          {tool !== "move" && !selected && (
+            <button
+              type="button"
+              aria-label="Cancelar ferramenta e voltar para Câmera"
+              onClick={() => cancelCurrentAction()}
+              className="flex items-center gap-1 rounded-lg border-2 border-black/65 bg-[#2b2f36]/92 px-2.5 py-1.5 text-[12px] font-bold shadow-lg active:bg-[#3a3f47]"
+            >
+              ✕ {TOOL_META[tool]?.short ?? "Ferramenta"}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* hotbar: clean category tabs, one-line tip for the selected tool */}
-      <nav aria-label="Barra de ferramentas de construção" className="z-10 px-2 pb-safe">
-        <p className="mx-auto mb-1.5 max-w-xl rounded-md border border-black/50 bg-[#22262c]/95 px-2.5 py-1 text-[11.5px] leading-snug text-white/85" role="status">
-          {currentTip()}
-        </p>
-        <div className="mx-auto max-w-xl rounded-xl border-2 border-black/70 bg-[#22262c]/97 p-1.5 shadow-xl">
+      <nav aria-label="Barra de ferramentas de construção" className="z-10 px-2 pt-1.5 pb-safe">
+        {s.hotbarMinimized ? (
+          <div className="hotbar-anim flex justify-center pb-1">
+            <button
+              type="button"
+              aria-label="Expandir menu de máquinas"
+              aria-expanded={false}
+              onClick={toggleHotbar}
+              className="flex items-center gap-1.5 rounded-full border-2 border-black/70 bg-[#22262c]/95 px-3.5 py-1.5 text-[12px] font-bold text-white/90 shadow-lg active:bg-[#33383f]"
+            >
+              <span aria-hidden>▲</span> Máquinas
+            </button>
+          </div>
+        ) : (
+        <div className="hotbar-anim relative mx-auto max-w-xl rounded-xl border-2 border-black/70 bg-[#22262c]/97 p-1.5 shadow-xl">
+          <button
+            type="button"
+            aria-label="Minimizar menu de máquinas"
+            aria-expanded={true}
+            onClick={toggleHotbar}
+            className="absolute -top-3 right-3 z-10 grid h-7 w-9 place-items-center rounded-full border-2 border-black/70 bg-[#33383f] text-[11px] font-bold text-white/90 shadow-lg active:bg-[#3f454e]"
+          >
+            <span aria-hidden>▼</span>
+          </button>
           <div className="mb-1.5 flex gap-1" role="tablist" aria-label="Categorias de ferramentas">
             {CATEGORIES.map((c) => (
               <button
@@ -2307,7 +3970,7 @@ export function App() {
                 (id === "daynight" && s.fixDay);
               const cost = toolCost(id);
               const label = isExtraAction
-                ? ({ progress: "Progresso e pesquisas, níveis 1 a 7", report: "Relatório da fábrica: redes, produção e gargalos", robot: s.robotEnabled ? "Robô ajudante ligado, toque para desligar" : "Robô ajudante desligado, toque para ligar", orders: "Entregas", achievements: "Conquistas", dpad: s.showDpad ? "D-pad ligado, toque para desligar" : "D-pad desligado, toque para ligar", sound: s.soundOn ? "Som ligado" : "Som desligado", daynight: s.fixDay ? "Dia fixo" : "Dia e noite", blueprint: "Blueprints", help: "Ajuda" } as Record<string, string>)[id] ?? extraLabel(id)
+                ? ({ progress: "Progresso e pesquisas, níveis 1 a 7", report: "Relatório da fábrica: redes, produção e gargalos", robot: s.robotEnabled ? `Robôs ajudantes ligados (${s.robots.length}), toque para desligar todos` : "Robôs ajudantes desligados, toque para ligar", orders: "Entregas", achievements: "Conquistas", dpad: s.showDpad ? "D-pad ligado, toque para desligar" : "D-pad desligado, toque para ligar", sound: s.soundOn ? "Som ligado" : "Som desligado", daynight: s.fixDay ? "Dia fixo" : "Dia e noite", blueprint: "Blueprints", help: "Ajuda" } as Record<string, string>)[id] ?? extraLabel(id)
                 : TOOL_META[id]?.label ?? id;
               return (
                 <button
@@ -2330,6 +3993,7 @@ export function App() {
             })}
           </div>
         </div>
+        )}
         <div className="h-2" />
       </nav>
 
@@ -2351,7 +4015,7 @@ export function App() {
                     <button type="button" aria-label="Começar a jogar" onClick={finishTutorial} className="action-btn flex-1 !bg-[#c9a227] !text-black">Começar a construir!</button>
                   )}
                 </div>
-                <p className="mt-3 text-center text-[12px] text-white/50">Criado por r_leichter</p>
+                <p className="mt-3 text-center text-[12px] text-white/50"><a href="https://github.com/RichardLeichter" target="_blank" rel="noreferrer" aria-label="Criado por r_leichter — abrir GitHub do criador em nova aba" className="underline decoration-white/30 underline-offset-2 active:text-white/80">Criado por r_leichter</a></p>
               </>
             );
           })()}
@@ -2363,6 +4027,23 @@ export function App() {
           <h2 className="text-xl font-bold">Menu</h2>
           <p className="mt-1 text-[13px] text-white/65">{saveNote || "O mundo salva sozinho a cada poucos segundos."}</p>
           <div className="mt-4 flex flex-col gap-2">
+            <button
+              type="button"
+              aria-label={nativeFullscreen || expandedFallback ? "Sair da tela cheia" : "Entrar em tela cheia"}
+              aria-pressed={nativeFullscreen || expandedFallback}
+              onClick={() => void toggleFullscreen()}
+              className="action-btn !py-3 text-left"
+            >
+              <span className="flex items-center justify-between gap-3">
+                <span>⛶ Tela cheia</span>
+                <span className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${nativeFullscreen || expandedFallback ? "bg-[#c9a227] text-black" : "bg-black/40 text-white/55"}`}>
+                  {nativeFullscreen || expandedFallback ? "ligada" : "desligada"}
+                </span>
+              </span>
+              <span className="mt-0.5 block text-[12px] font-normal text-white/60">
+                Só sai tocando aqui de novo ou com Esc no PC. Arrastar e dar zoom não sai.
+              </span>
+            </button>
             <button type="button" aria-label="Rever tutorial" onClick={() => { setOverlay(null); setTutorialStep(0); }} className="action-btn !py-3 text-left">Rever tutorial</button>
             <button type="button" aria-label="Abrir painel de produção" onClick={() => setOverlay("production")} className="action-btn !py-3 text-left">Produção e gráfico</button>
             <button type="button" aria-label="Abrir blueprints" onClick={() => setOverlay("blueprints")} className="action-btn !py-3 text-left">Blueprints ({s.blueprints.length})</button>
@@ -2374,19 +4055,45 @@ export function App() {
             <h3 className="mt-2 text-[13px] font-bold uppercase tracking-wide text-white/55">⚙ Configurações</h3>
             {settingsList}
             <button type="button" aria-label="Salvar agora" onClick={() => saveNow()} className="action-btn !py-3 text-left">Salvar agora</button>
-            <button type="button" aria-label="Começar um novo mundo" onClick={() => setOverlay("confirmNew")} className="action-btn !bg-[#5a2b2e] !py-3 text-left text-[#ffb3b5]">Novo mundo (apaga o atual)</button>
+            <button
+              type="button"
+              aria-label="Abrir mundos salvos para trocar de slot"
+              onClick={() => { saveNow(); setOverlay(null); setShowTitle(true); setTitlePanel("saves"); void refreshSlots(); }}
+              className="action-btn !py-3 text-left"
+            >
+              💾 Mundos salvos — slot {currentSlot} aberto, {slots.length} mundo(s)
+            </button>
+            <button type="button" aria-label="Começar um novo mundo" onClick={() => setOverlay("confirmNew")} className="action-btn !bg-[#5a2b2e] !py-3 text-left text-[#ffb3b5]">Novo mundo…</button>
           </div>
-          <p className="mt-4 text-center text-[12px] text-white/50">BoxFactory · Criado por r_leichter</p>
+          <p className="mt-4 text-center text-[12px] text-white/50">BoxFactory · <a href="https://github.com/RichardLeichter" target="_blank" rel="noreferrer" aria-label="Criado por r_leichter — abrir GitHub do criador em nova aba" className="underline decoration-white/30 underline-offset-2 active:text-white/80">Criado por r_leichter</a></p>
         </Overlay>
       )}
 
       {overlay === "confirmNew" && (
         <Overlay label="Confirmar novo mundo" onClose={() => setOverlay("menu")}>
           <h2 className="text-xl font-bold">Começar um novo mundo?</h2>
-          <p className="mt-2 text-[14.5px] text-white/85">Sua fábrica atual, estoques, blueprints e missões serão apagados de vez. Não tem volta!</p>
-          <div className="mt-4 flex gap-2">
-            <button type="button" aria-label="Cancelar novo mundo" onClick={() => setOverlay("menu")} className="action-btn flex-1">Cancelar</button>
-            <button type="button" aria-label="Confirmar novo mundo" onClick={() => newWorld()} className="action-btn flex-1 !bg-[#e5484d] !text-white">Sim, apagar tudo</button>
+          <p className="mt-2 text-[14.5px] text-white/85">
+            Seu mundo aberto (slot {currentSlot}) pode continuar salvo: crie o novo num slot vazio,
+            ou apague o atual e recomece nele. Os outros mundos nunca são tocados.
+          </p>
+          <div className="mt-4 flex flex-col gap-2">
+            {slots.length < MAX_SLOTS && (
+              <button
+                type="button"
+                aria-label="Novo mundo em slot vazio, mantendo o atual"
+                onClick={() => {
+                  const empty = Array.from({ length: MAX_SLOTS }, (_, i) => i + 1).find(
+                    (slot) => !slots.some((entry) => entry.slot === slot),
+                  );
+                  if (empty) void createInSlot(empty);
+                }}
+                className="action-btn !bg-[#c9a227] !py-3 !text-black"
+              >
+                🌱 Novo mundo em slot vazio (mantém o atual)
+              </button>
+            )}
+            <button type="button" aria-label="Apagar o mundo atual e recomeçar nele" onClick={() => newWorld()} className="action-btn !bg-[#e5484d] !py-3 !text-white">Apagar o atual e recomeçar</button>
+            <button type="button" aria-label="Cancelar novo mundo" onClick={() => setOverlay("menu")} className="action-btn !py-3">Cancelar</button>
           </div>
         </Overlay>
       )}
@@ -2549,10 +4256,12 @@ export function App() {
                       aria-label={lv.level >= 7 ? "Entregar o Núcleo da Fábrica" : `Entregar objetivo e subir para o nível ${lv.level + 1}`}
                       disabled={!afford || !hasTerminal}
                       onClick={() => {
+                        const robotsBefore = robotLimit(s);
                         const result = tryAdvanceLevel(s);
                         if (result === "advanced") {
                           gameAudio.levelUp();
-                          showToast(`🎉 Nível ${s.level} desbloqueado: ${levelDef(s.level).name}!`);
+                          const newRobot = robotLimit(s) > robotsBefore;
+                          showToast(`🎉 Nível ${s.level} desbloqueado: ${levelDef(s.level).name}!${newRobot ? ` 🤖 Novo robô ajudante liberado (${robotLimit(s)} na equipe)!` : ""}`, newRobot ? 5200 : undefined);
                         } else if (result === "core") {
                           gameAudio.levelUp();
                           showToast("🌟 Núcleo da Fábrica entregue! Modo livre: pedidos infinitos.");
@@ -2762,7 +4471,19 @@ export function App() {
                 <p className="mt-1 text-[13px] leading-relaxed text-white/70">
                   {s.robots.length} de {robotLimit(s)} na fábrica · {s.robotDeliveries} entrega(s) feita(s) ·{" "}
                   {s.robotEnabled ? "ligados: levam combustível a geradores famintos e esvaziam máquinas cheias para o baú/silo mais próximo." : "desligados (aba Extra ou menu para ligar)."}
-                  {robotLimit(s) < 4 ? " Pesquisas Robôs ajudantes (N2) e Frota de robôs (N5) aumentam a equipe." : ""}
+                  {s.level < 3 ? " O 2º robô libera no nível 3 e o 3º no nível 6." : s.level < 6 ? " O 3º robô libera no nível 6." : ""}
+                </p>
+              </section>
+
+              <section aria-label="Ferrovia e clima">
+                <h3 className="text-[14px] font-bold text-white/85">🚂 Ferrovia · 🌧 Clima</h3>
+                <p className="mt-1 text-[13px] leading-relaxed text-white/70">
+                  {s.rails.length} trilho(s) · {s.buildings.filter((b) => b.kind === "trainStation").length} estação(ões) · {s.trains.length} trem(ns)
+                  {s.trains.length ? ` (${s.trains.filter((tr) => tr.speed > 0).length} andando)` : ""} ·{" "}
+                  {s.weatherOn
+                    ? s.weather.kind === "rain" ? "chuva leve agora" : s.weather.kind === "wind" ? "vento agora" : "céu limpo agora"
+                    : "clima desligado nas configurações"}
+                  . Pesquisa Ferrovia (nível 4) libera trilho, estação e trem.
                 </p>
               </section>
             </div>
@@ -2775,25 +4496,36 @@ export function App() {
           <h2 className="text-xl font-bold">Como jogar</h2>
           <div className="mt-2 max-h-[58vh] space-y-2.5 overflow-y-auto pr-1 text-[14px] leading-relaxed text-white/85">
             <p><b>Objetivo:</b> relaxar montando máquinas e subir a grade de evolução 1→7. Siga as missões no topo e o objetivo do seu nível na tela Progresso.</p>
-            <p><b>Interface:</b> sete abas embaixo (Máquinas, Energia, Transporte, Fluidos, Avançado, Editar, Extra). A linha acima da barra explica a ferramenta e o custo; 🔒 mostra o nível/pesquisa que falta. HUD mostra a rede de energia principal (ou a da máquina selecionada) e avisa se outra rede está lenta ou se há máquina sem ligação. Demolir fica só na aba Editar.</p>
+            <p><b>Interface:</b> o botãozinho ▼ no canto da barra de construção minimiza o menu de máquinas para o mapa tomar a tela (▲ Máquinas reabre do mesmo jeito; tecla H no PC). Sete abas embaixo (Máquinas, Energia, Transporte, Fluidos, Avançado, Editar, Extra), cada botão com ícone, nome curto e custo; 🔒 mostra o nível/pesquisa que falta. HUD mostra a rede de energia principal (ou a da máquina selecionada) e avisa se outra rede está lenta ou se há máquina sem ligação. Demolir fica só na aba Editar. No menu (☰) ficam tela cheia e configurações.</p>
+            <p><b>Tela cheia:</b> botão no menu do jogo (☰ → ⛶ Tela cheia). Ela só sai tocando no botão de novo ou apertando Esc no PC — arrastar, rolar e dar zoom não sai. Câmera, ferramenta e mundo ficam como estavam.</p>
+            <p><b>Colocar máquinas — três jeitos:</b> <b>dedo:</b> encoste e arraste, o fantasma verde/vermelho fica acima do dedo com o custo; ao soltar, a área trava com moldura dourada — toque no botão verde <b>✓ Colocar aqui</b> para colocar exatamente ali, no ✕ para cancelar a seleção, ou arraste de novo para ajustar; <b>D-pad:</b> cursor célula a célula (segurar repete cada vez mais rápido) travando a área, botão ✓ ou centro do D-pad confirma; <b>mouse:</b> clique/arraste trava a área, ✓ ou um segundo clique nela confirma, Enter também. Nos três a ferramenta continua selecionada para colocar várias seguidas; Girar/R gira a saída antes de confirmar; Esc, botão direito ou o ✕ da ferramenta cancela. Esteira/cano: arraste traçando (Shift trava em linha reta; Shift+clique continua reto da última ponta) ou trace com o D-pad entre dois ✓.</p>
+            <p><b>Demolir e desfazer (aba Editar):</b> toque/clique direto apaga na hora, inclusive máquina grande. Arrastando, você pinta a linha/área: a prévia vermelha mostra o que sai e o reembolso total, e só apaga quando solta — silo e tanque grande (2×2) ficam protegidos no arrasto, destacados em laranja, e só saem com toque direto. Com o D-pad, o primeiro ✓ começa a prévia e o segundo apaga. Depois de colocar, demolir ou mover, o botão ↩ Desfazer (ou Ctrl+Z) volta a última edição.</p>
+            <p><b>Mover construção (aba Editar, grátis):</b> toque numa máquina, baú, silo, tanque, gerador ou poste para levantar e posicione no novo lugar igual a construir — dedo arrastando com o fantasma acima do dedo e soltando para travar a área (toque simples só levanta), D-pad célula a célula, ou mouse clicando/arrastando — nos três, o botão verde <b>✓ Soltar aqui</b> confirma o lugar exato (Enter, centro do D-pad ou segundo clique também), e o ✕ devolve ao lugar original. Vai tudo junto: itens dentro do baú/silo, buffers e receita da máquina, fluido do tanque, combustível, nível e rotação (dá para girar durante o mover). Lugar inválido fica vermelho e não confirma; Esc, botão direito ou o ✕ da faixa devolve a construção ao lugar original, intacta. Esteiras, canos e cabos ligados não acompanham: ficam onde estão (o fio do cabo volta pro estoque) e é só encostar/ligar de novo no lugar novo.</p>
+            <p><b>Segurar abre opções:</b> na ferramenta Câmera, pressione e segure sobre uma máquina, baú ou objeto — dedo ou mouse segurando, ✓ do D-pad segurado ou Enter segurado no PC — e abre uma abinha junto ao objeto com <b>Mover</b> (entra no modo mover já levantado), <b>Girar</b> (mostra a seta da saída atual e para onde vai girar, com a seta dourada visível no mapa; dá para girar várias vezes) e <b>Deletar</b> (mesmo cuidado do demolir: reembolso total e ↩ desfazer). Toque/clique curto continua abrindo as informações, arrastar continua passeando a câmera, e tocar fora ou Esc fecha a abinha. A aba Editar continua existindo com Mover e Demolir.</p>
+            <p><b>Grade de construção:</b> com uma ferramenta selecionada aparece a grade suave com linhas mestras douradas a cada 5 células e a célula do fantasma destacada; some no zoom amplo e sem ferramenta. Liga/desliga nas configurações do menu ou com a tecla G.</p>
             <p><b>Postes, cabos e redes:</b> máquina só funciona dentro do raio de um poste (círculo dourado ao posicionar/selecionar o poste) ligado por cabos a um gerador. Ferramenta Cabo (aba Energia): arraste de um poste/gerador/acumulador a outro, toque nos dois, ou use o D-pad com ✓ nos dois pontos — o círculo tracejado mostra o alcance (8 células; 14 no poste grande, pesquisa do nível 4) e custa 1 fio por célula. Cada rede separada tem produção/consumo próprios: sobrecarga desacelera só aquela rede. Selo laranja com raio cortado = sem ligação; selo vermelho = sem energia na rede. Tocar num poste mostra a rede dele; tocar num cabo também. Demolir poste/cabo (aba Editar) devolve o custo e nunca apaga máquinas — elas só desligam. Esteiras e canos não consomem energia.</p>
-            <p><b>D-pad de posicionar:</b> no celular ele move um cursor dourado célula a célula (segurar repete) e o botão central ✓ confirma: coloca a máquina, começa/termina o traçado de esteira ou cano, liga o cabo entre dois postes/geradores, pinta piso, demole ou seleciona. A câmera acompanha o cursor. Arrastar com o dedo continua funcionando. Liga/desliga na aba Extra ou no menu — quem escolhe é você. No PC, com uma ferramenta selecionada, setas/WASD movem o cursor (Shift = 5 células) e Enter confirma; na ferramenta Mover, elas passeiam a câmera.</p>
+            <p><b>D-pad de posicionar:</b> no celular ele move um cursor dourado célula a célula (segurar repete, acelerando de leve) e o botão central ✓ confirma: coloca a máquina (a ferramenta fica para a próxima), começa/termina o traçado de esteira ou cano, liga o cabo entre dois postes/geradores, pinta piso, marca/apaga a prévia de demolição, levanta/solta construção na ferramenta Mover ou seleciona; na ferramenta Câmera, segurar o ✓ sobre uma construção abre as opções (Mover/Girar/Deletar). A câmera acompanha o cursor. Liga/desliga na aba Extra ou no menu — quem escolhe é você.</p>
             <p><b>Zoom amplo:</b> pinça, rodinha ou +/−; o botão ⤢ afasta até ver a fábrica inteira (160×160) de uma vez, com desenho simplificado para não travar — máquinas viram blocos coloridos com pontinho de estado (verde trabalhando, laranja sem ligação, vermelho sem energia) e os cabos viram traço fino. ⌂ volta à base.</p>
             <p><b>Grade 1→7:</b> 1 Água (15 MW) → 2 Carvão (30, esteira N2/divisor/misturador/estrutura) → 3 Óleo (50, plástico/borracha/circuito) → 4 Combustível, quartzo e ouro (90, esteira N3, máquinas N2, circuito avançado) → 5 Nuclear (250, titânio, montadora, urânio e resíduo) → 6 Fusão (600, cristais de energia, esteira N4, drone rápido, acumulador, computador quântico) → 7 Vazio (1.500, matéria exótica nos cantos, antimatéria e o Núcleo da Fábrica). Cada nível pede entregar um objetivo no Terminal; as pesquisas ficam na mesma tela Progresso, por nível. Depois do Núcleo, modo livre com pedidos infinitos.</p>
             <p><b>Custos suaves:</b> construir gasta itens do inventário, dos baús, do silo e do terminal de estoque. Demolir (aba Editar) devolve 100% do custo e o conteúdo guardado. Sobrecarga só desacelera aquela rede, nunca destrói; nada tem prazo.</p>
             <p><b>Armazenamento grande (pesquisa, nível 3):</b> silo 2×2 guarda 5.000 itens, paga construções com o estoque dele e devolve itens pela seta de saída; tanque grande 2×2 guarda 2.000 de água ou petróleo por canos em qualquer lado.</p>
-            <p><b>Robô ajudante:</b> um robozinho já mora na fábrica (pesquisas nos níveis 2 e 5 aumentam para 2 e depois 4). Ele leva até 5 de combustível a geradores famintos (do baú/silo mais próximo ou do seu estoque) e esvazia máquinas com a saída cheia para o armazenamento mais próximo. Liga/desliga na aba Extra ou no menu; desligado, estaciona onde está.</p>
+            <p><b>Robôs ajudantes:</b> um robozinho já mora na fábrica, o 2º libera no nível 3 e o 3º no nível 6. Eles levam até 5 de combustível a geradores famintos (do baú/silo mais próximo ou do seu estoque) e esvaziam máquinas com a saída cheia para o armazenamento mais próximo. Liga/desliga a qualquer hora na aba Extra ou nas configurações — todos de uma vez ou um por um; desligado, o robô volta pra base e estaciona, e retoma a tarefa ao religar.</p>
+            <p><b>Ferrovia (pesquisa nível 4):</b> na aba Transporte, arraste <b>Trilho</b> traçando a linha com curvas (dedo, mouse ou D-pad, igual esteira; tecla T no PC) e coloque <b>Estações</b> encostadas nos trilhos. Uma estação em modo <b>Carga</b> (faixa dourada) recebe itens das esteiras; outra em modo <b>Descarga</b> (faixa ciano) recebe do trem e empurra pela seta para a esteira. Compre o trem no painel da estação: ele carrega até 50 itens de um tipo, entrega e volta vazio, sem gastar energia — perto dele você ouve as rodas nos trilhos e o apito ao partir. Linha quebrada? O trem espera com a carga, nada se perde. Demolir trilho/estação fica na aba Editar, com reembolso.</p>
+            <p><b>Clima suave:</b> chuva leve e vento passam de vez em quando, só atmosfera (som discreto incluso), sem mudar a produção. Desliga nas configurações se preferir céu sempre limpo.</p>
+            <p><b>Som das máquinas:</b> cada máquina tem seu som (fornalha crepitando, mineradora batendo, gerador zumbindo, refinaria borbulhando, reator com hum grave) e o volume cai com a distância da câmera — perto ouve, longe some. O trem idem. Mudo e volume geral continuam no menu.</p>
+            <p><b>Vários mundos:</b> na tela inicial, <b>Saves</b> mostra 6 slots — cada um é um mundo separado com nome, nível e data. Crie um novo mundo num slot vazio sem apagar o atual, carregue outro quando quiser (o aberto salva antes), renomeie com o ✏️ e apague só com confirmação. No menu do jogo também tem o atalho 💾 Mundos salvos.</p>
             <p><b>Relatório da fábrica (aba Extra):</b> produção total por minuto, cada rede com produção/consumo e gargalos detectados (sem ligação, sem energia, saída cheia, falta de ingrediente, gerador faminto, esteira saturada) com sugestão curta e botão Ver que leva a câmera até o problema.</p>
             <p><b>Modo criativo (menu):</b> construir e pesquisar grátis, estoque intocado e construções permanecem ao voltar ao modo normal. Pedidos, missões, conquistas e objetivos de nível pausam no criativo; demolir nele não devolve itens. A energia infinita é um interruptor separado do criativo: ligada, dispensa postes e cabos; desligada, os cabos valem normalmente. O selo ✦ Criativo aparece no canto do mapa enquanto ativo.</p>
             <p><b>Fluidos:</b> canos levam água OU petróleo, nunca misturam; tanque guarda 200. Bomba no poço azul, extrator no poço preto, refinaria faz plástico/borracha/combustível, e o reator nuclear bebe água de resfriamento por cano.</p>
-            <p><b>Esteiras:</b> arraste ou trace com o D-pad, com curvas. N2 laranja (2×), N3 ciano (3×), N4 roxa (a mais rápida, usa borracha). Arraste por cima das antigas para melhorar. Divisor reparte 1→3, misturador junta 3→1; setas amarelas são saída, azuis entrada.</p>
+            <p><b>Esteiras e junções:</b> arraste ou trace com o D-pad, com curvas. N2 laranja (2×), N3 ciano (3×), N4 roxa (a mais rápida, usa borracha). Arraste por cima das antigas para melhorar. Divisor reparte 1→3, misturador junta 3→1; setas amarelas são saída, azuis entrada. Junção em T ou cruz também conecta: o caminho da frente é o principal e sempre tem preferência, mas se a máquina da frente está cheia/parada ou a esteira da frente está travada, o item espera um instante encostado e <b>desvia por transbordo</b> para outra esteira ligada ao lado (setinha dourada na junção mostra os sentidos possíveis) ou para uma máquina/baú encostado ao lado que aceite o item — sem duplicar nem perder nada. Se a frente é fim de linha, ele vira direto para o ramo. Para não girar em círculo para sempre: nunca desvia contra o fluxo de uma esteira que entra na junção, e depois de vários desvios seguidos sem um trecho longo pelo caminho principal ele volta a esperar só o principal.</p>
             <p><b>Receitas:</b> construtora faz placa, fio, parafuso, placa reforçada, cabo, estrutura, cristal, circuito e circuito avançado. A montadora (N5) junta 3 ingredientes: liga de titânio, célula de urânio, bateria e computador quântico. A montadora avançada (N7) faz antimatéria e o Núcleo.</p>
             <p><b>Consumo:</b> mineradora 5 MW, fornalha/construtora 8, montadora 20, montadora avançada 35, bomba 3, extrator 10, refinaria 12, drone 8, divisor/misturador 1 — sempre da rede do poste que cobre a máquina. Esteira e cano não consomem. O acumulador, ligado por cabo, guarda o que sobra na rede dele e devolve até 120 MW nos picos.</p>
             <p><b>Blueprints:</b> aba Editar → Blueprints → selecionar área arrastando ou com o D-pad (confirma os dois cantos). Postes e cabos dentro da área entram no módulo. Cole repetido pagando a soma das peças.</p>
-            <p><b>Dia/noite e som:</b> ciclo lento, máquinas acesas à noite; fixe o dia na aba Extra. Teclas: R gira, Enter confirma o cursor, +/− zoom, espaço pausa, Esc fecha.</p>
-            <p><b>Save:</b> automático, com seu nível e desbloqueios preservados. Fábricas de antes dos cabos ganharam postes e cabos de graça ligando tudo, para nada parar de funcionar. Na tela inicial ficam Continuar, Saves (ver, carregar e apagar o save), Novo Jogo e o botão pequeno de Configurações no canto.</p>
+            <p><b>Dia/noite e som:</b> ciclo lento, máquinas acesas à noite; fixe o dia na aba Extra.</p>
+            <p><b>Atalhos no PC:</b> setas/WASD movem o cursor (Shift = 5 células; na ferramenta Câmera, passeiam a câmera), Enter confirma (segurado, na Câmera, abre opções da construção do cursor; O abre as opções direto), R gira, F tela cheia, X demolir, V mover construção, B esteira, P cano, M câmera, G grade, Ctrl+Z desfaz, H minimiza o menu de máquinas, +/− zoom, espaço pausa, Esc cancela/fecha (e sai da tela cheia), botão direito cancela a ferramenta.</p>
+            <p><b>Save:</b> automático em cada slot, com nível e desbloqueios preservados. Fábricas de antes dos cabos ganharam postes e cabos de graça ligando tudo, para nada parar de funcionar. Na tela inicial ficam Continuar, Saves (6 mundos: criar, carregar, renomear e apagar com confirmação), Novo Jogo e o botão pequeno de Configurações no canto.</p>
           </div>
-          <p className="mt-3 text-center text-[12px] text-white/50">Criado por r_leichter</p>
+          <p className="mt-3 text-center text-[12px] text-white/50"><a href="https://github.com/RichardLeichter" target="_blank" rel="noreferrer" aria-label="Criado por r_leichter — abrir GitHub do criador em nova aba" className="underline decoration-white/30 underline-offset-2 active:text-white/80">Criado por r_leichter</a></p>
         </Overlay>
       )}
 
@@ -3032,11 +4764,6 @@ export function App() {
                 {ready ? "▶ NOVO JOGO" : "Carregando…"}
               </button>
             )}
-            {ready && hasSave && (
-              <p className="-mt-1 font-mono text-[11.5px] text-white/55">
-                Nível {s.level} de 7 · {levelDef(s.level).name} · {s.buildings.length} construções · {formatPlayTime(s.playSeconds)} de jogo
-              </p>
-            )}
             <button
               type="button"
               aria-label="Abrir saves"
@@ -3070,88 +4797,141 @@ export function App() {
             </button>
           </nav>
           <p className="mt-6 pb-safe text-center text-[12px] text-white/45">
-            Criado por r_leichter
+            <a href="https://github.com/RichardLeichter" target="_blank" rel="noreferrer" aria-label="Criado por r_leichter — abrir GitHub do criador em nova aba" className="underline decoration-white/30 underline-offset-2 active:text-white/80">Criado por r_leichter</a>
           </p>
 
-          {/* painel: saves */}
+          {/* painel: saves — vários mundos, um por slot */}
           {titlePanel === "saves" && (
             <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Saves">
               <div className="my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-lg font-bold">💾 Saves</h2>
+                  <h2 className="text-lg font-bold">💾 Mundos salvos</h2>
                   <button type="button" aria-label="Fechar saves" onClick={() => setTitlePanel(null)} className="hud-btn">✕</button>
                 </div>
-                {hasSave ? (
-                  <>
-                    <div className="mt-3 rounded-xl border border-white/12 bg-black/25 p-3">
-                      <p className="text-[15px] font-bold">Minha fábrica</p>
-                      <p className="mt-1 font-mono text-[12.5px] leading-relaxed text-white/75">
-                        Nível {s.level} de 7 · {levelDef(s.level).name}
-                        <br />
-                        {s.buildings.length} construções · {s.belts.length} esteiras · {s.cables.length} cabos
-                        <br />
-                        Tempo de jogo: {formatPlayTime(s.playSeconds)} · Conquistas {s.achievements.length}/{ACHIEVEMENTS.length}
-                        <br />
-                        Missão: {MISSIONS[s.missionIndex]?.title ?? "todas cumpridas ★"}
-                        {lastSavedAt && (
-                          <>
-                            <br />
-                            Salvo em {formatSavedAt(lastSavedAt)}
-                          </>
+                <p className="mt-1 text-[12.5px] leading-snug text-white/65">
+                  Cada slot é um mundo separado, salvo sozinho. Trocar de mundo salva o atual antes — nada se perde.
+                </p>
+                <div className="mt-3 flex max-h-[58vh] flex-col gap-2 overflow-y-auto pr-1">
+                  {Array.from({ length: MAX_SLOTS }, (_, i) => i + 1).map((slot) => {
+                    const info = slots.find((entry) => entry.slot === slot);
+                    const isCurrent = slot === currentSlot;
+                    const name = info?.name ?? (slot === 1 ? "Minha fábrica" : `Mundo ${slot}`);
+                    if (!info && !(isCurrent && hasSave)) {
+                      return (
+                        <div key={slot} className="rounded-xl border border-dashed border-white/18 bg-black/20 p-3">
+                          <p className="text-[14px] font-bold text-white/60">Slot {slot} · vazio</p>
+                          <button
+                            type="button"
+                            aria-label={`Criar novo mundo no slot ${slot}`}
+                            disabled={slotBusy}
+                            onClick={() => { gameAudio.unlock(); void createInSlot(slot); }}
+                            className="action-btn mt-2 w-full !py-2.5 disabled:opacity-50"
+                          >
+                            🌱 Novo mundo aqui
+                          </button>
+                        </div>
+                      );
+                    }
+                    const level = isCurrent ? s.level : info?.level ?? 1;
+                    const buildings = isCurrent ? s.buildings.length : info?.buildings ?? 0;
+                    const playSeconds = isCurrent ? s.playSeconds : info?.playSeconds ?? 0;
+                    return (
+                      <div
+                        key={slot}
+                        className={`rounded-xl border-2 p-3 ${isCurrent ? "border-[#ffc93c]/70 bg-[#3a3423]" : "border-white/12 bg-black/25"}`}
+                      >
+                        <p className="flex items-center gap-2 text-[15px] font-bold">
+                          <span className="min-w-0 truncate">{name}</span>
+                          {isCurrent && (
+                            <span className="shrink-0 rounded bg-[#c9a227] px-1.5 py-px text-[10.5px] font-bold text-black">aberto</span>
+                          )}
+                          <span className="ml-auto shrink-0 font-mono text-[11px] font-normal text-white/55">slot {slot}</span>
+                        </p>
+                        <p className="mt-0.5 font-mono text-[12px] leading-relaxed text-white/70">
+                          Nível {level} de 7 · {levelDef(level).name} · {buildings} construções
+                          <br />
+                          Tempo de jogo: {formatPlayTime(playSeconds)}
+                          {(isCurrent ? lastSavedAt ?? info?.updatedAt : info?.updatedAt) ? (
+                            <> · salvo em {formatSavedAt((isCurrent ? lastSavedAt ?? info?.updatedAt : info?.updatedAt) as string)}</>
+                          ) : null}
+                        </p>
+                        {renamingSlot === slot ? (
+                          <div className="mt-2 flex gap-1.5">
+                            <input
+                              value={slotNameDraft}
+                              onChange={(e) => setSlotNameDraft(e.target.value)}
+                              maxLength={40}
+                              aria-label={`Novo nome do mundo do slot ${slot}`}
+                              className="min-w-0 flex-1 rounded-lg border-2 border-white/20 bg-black/35 px-2.5 py-2 text-[14px] font-bold text-white outline-none focus:border-[#ffc93c]"
+                            />
+                            <button type="button" aria-label="Salvar nome do mundo" onClick={() => void renameSlot(slot)} className="action-btn shrink-0 !bg-[#c9a227] !text-black">Salvar</button>
+                            <button type="button" aria-label="Cancelar renomear" onClick={() => setRenamingSlot(null)} className="action-btn shrink-0">✕</button>
+                          </div>
+                        ) : confirmDeleteSlot === slot ? (
+                          <div className="mt-2 rounded-lg bg-[#5a2b2e]/60 p-2">
+                            <p className="text-[12.5px] font-bold text-[#ffb3b5]">
+                              Apagar “{name}” de vez? Os outros mundos ficam intactos.
+                            </p>
+                            <div className="mt-1.5 flex gap-1.5">
+                              <button type="button" aria-label="Cancelar apagar mundo" onClick={() => setConfirmDeleteSlot(null)} className="action-btn flex-1 !py-2">Cancelar</button>
+                              <button
+                                type="button"
+                                aria-label={`Confirmar apagar mundo do slot ${slot}`}
+                                disabled={slotBusy}
+                                onClick={() => void deleteSlot(slot)}
+                                className="action-btn flex-1 !bg-[#e5484d] !py-2 !text-white disabled:opacity-50"
+                              >
+                                Sim, apagar
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="mt-2 flex gap-1.5">
+                            {isCurrent ? (
+                              <button
+                                type="button"
+                                aria-label="Continuar neste mundo"
+                                onClick={enterGame}
+                                className="flex-1 rounded-lg border-2 border-black/70 bg-[#c9a227] px-3 py-2.5 text-[14px] font-black text-black active:translate-y-0.5"
+                              >
+                                ▶ Continuar
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-label={`Carregar e jogar o mundo do slot ${slot}`}
+                                disabled={slotBusy}
+                                onClick={() => void loadSlot(slot)}
+                                className="flex-1 rounded-lg border-2 border-black/70 bg-[#c9a227] px-3 py-2.5 text-[14px] font-black text-black active:translate-y-0.5 disabled:opacity-50"
+                              >
+                                ▶ Carregar e jogar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              aria-label={`Renomear mundo do slot ${slot}`}
+                              onClick={() => { setRenamingSlot(slot); setSlotNameDraft(name); }}
+                              className="action-btn shrink-0 !px-3"
+                            >
+                              ✏️
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Apagar mundo do slot ${slot}`}
+                              onClick={() => setConfirmDeleteSlot(slot)}
+                              className="action-btn shrink-0 !bg-[#5a2b2e] !px-3 text-[#ffb3b5]"
+                            >
+                              🗑
+                            </button>
+                          </div>
                         )}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      aria-label="Carregar o save e jogar"
-                      onClick={enterGame}
-                      className="mt-3 w-full rounded-xl border-2 border-black/70 bg-[#c9a227] px-4 py-3 text-[16px] font-black text-black shadow-[0_4px_0_rgba(0,0,0,0.6)] active:translate-y-0.5 active:shadow-none"
-                    >
-                      ▶ Carregar e jogar
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Apagar o save"
-                      onClick={() => setTitlePanel("confirmDelete")}
-                      className="action-btn mt-2 w-full !bg-[#5a2b2e] !py-2.5 text-[#ffb3b5]"
-                    >
-                      🗑 Apagar save
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <p className="mt-3 rounded-xl border border-white/12 bg-black/25 p-3 text-[13.5px] leading-relaxed text-white/75">
-                      Nenhum save ainda. Comece um novo jogo e sua fábrica fica salva aqui, automaticamente.
-                    </p>
-                    <button
-                      type="button"
-                      aria-label="Começar um novo jogo a partir dos saves"
-                      onClick={() => { gameAudio.unlock(); gameAudio.select(); newWorld(true); }}
-                      className="mt-3 w-full rounded-xl border-2 border-black/70 bg-[#c9a227] px-4 py-3 text-[16px] font-black text-black shadow-[0_4px_0_rgba(0,0,0,0.6)] active:translate-y-0.5 active:shadow-none"
-                    >
-                      ▶ Novo jogo
-                    </button>
-                  </>
-                )}
-                <p className="mt-3 text-center text-[11.5px] text-white/45">
-                  O mundo salva sozinho a cada poucos segundos.
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* painel: confirmar apagar save */}
-          {titlePanel === "confirmDelete" && (
-            <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Confirmar apagar save">
-              <div className="my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl">
-                <h2 className="text-lg font-bold">Apagar o save?</h2>
-                <p className="mt-2 text-[14px] leading-relaxed text-white/85">
-                  Sua fábrica de nível {s.level}, com {s.buildings.length} construções, será apagada de vez. Não tem volta!
-                </p>
-                <div className="mt-4 flex gap-2">
-                  <button type="button" aria-label="Cancelar apagar save" onClick={() => setTitlePanel("saves")} className="action-btn flex-1 !py-3">Cancelar</button>
-                  <button type="button" aria-label="Confirmar apagar save" onClick={deleteSave} className="action-btn flex-1 !bg-[#e5484d] !py-3 !text-white">Sim, apagar</button>
+                      </div>
+                    );
+                  })}
                 </div>
+                <p className="mt-3 text-center text-[11.5px] text-white/45">
+                  O mundo aberto salva sozinho a cada poucos segundos.
+                </p>
               </div>
             </div>
           )}
@@ -3162,18 +4942,34 @@ export function App() {
               <div className="my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl">
                 <h2 className="text-lg font-bold">Começar um novo jogo?</h2>
                 <p className="mt-2 text-[14px] leading-relaxed text-white/85">
-                  Você já tem uma fábrica de nível {s.level} com {s.buildings.length} construções. O novo jogo apaga esse save e começa do zero.
+                  Seu mundo aberto (slot {currentSlot}, nível {s.level}, {s.buildings.length} construções) pode continuar salvo:
+                  crie o novo mundo num slot vazio, ou apague o atual e recomece nele.
                 </p>
-                <div className="mt-4 flex gap-2">
-                  <button type="button" aria-label="Cancelar novo jogo" onClick={() => setTitlePanel(null)} className="action-btn flex-1 !py-3">Cancelar</button>
+                <div className="mt-4 flex flex-col gap-2">
+                  {slots.length < MAX_SLOTS && (
+                    <button
+                      type="button"
+                      aria-label="Novo mundo em slot vazio, mantendo o atual"
+                      onClick={() => {
+                        const empty = Array.from({ length: MAX_SLOTS }, (_, i) => i + 1).find(
+                          (slot) => !slots.some((entry) => entry.slot === slot),
+                        );
+                        if (empty) void createInSlot(empty);
+                      }}
+                      className="w-full rounded-xl border-2 border-black/70 bg-[#c9a227] px-4 py-3 text-[15px] font-black text-black active:translate-y-0.5"
+                    >
+                      🌱 Novo mundo em slot vazio (mantém o atual)
+                    </button>
+                  )}
                   <button
                     type="button"
-                    aria-label="Confirmar novo jogo"
+                    aria-label="Apagar o mundo atual e recomeçar nele"
                     onClick={() => { gameAudio.unlock(); gameAudio.select(); newWorld(true); }}
-                    className="action-btn flex-1 !bg-[#e5484d] !py-3 !text-white"
+                    className="action-btn w-full !bg-[#e5484d] !py-3 !text-white"
                   >
-                    Sim, novo jogo
+                    Apagar o atual e recomeçar
                   </button>
+                  <button type="button" aria-label="Cancelar novo jogo" onClick={() => setTitlePanel(null)} className="action-btn w-full !py-3">Cancelar</button>
                 </div>
               </div>
             </div>

@@ -30,8 +30,13 @@ export interface Ghost {
   x: number;
   y: number;
   valid: boolean;
-  kind: BuildingKind | "belt" | "belt2" | "belt3" | "belt4" | "pipe" | "floor" | "demolish" | "cable";
+  kind: BuildingKind | "belt" | "belt2" | "belt3" | "belt4" | "pipe" | "rail" | "floor" | "demolish" | "cable";
   dir: Dir;
+  /** small cost/refund pill drawn above the ghost while aiming */
+  label?: string;
+  /** area chosen and waiting for the ✓ confirm button: gold double frame,
+      and the building lands exactly on these cells when confirmed */
+  locked?: boolean;
 }
 
 export interface BlueprintPreview {
@@ -45,6 +50,8 @@ export interface BlueprintPreview {
   pipes?: Array<{ dx: number; dy: number }>;
   floors?: Array<{ dx: number; dy: number }>;
   cables?: Array<{ ax: number; ay: number; bx: number; by: number }>;
+  /** area chosen, waiting for the ✓ confirm button */
+  locked?: boolean;
 }
 
 export interface DrawOpts {
@@ -52,6 +59,7 @@ export interface DrawOpts {
   ghost: Ghost | null;
   beltPreview: Belt[] | null;
   pipePreview: Array<{ x: number; y: number }> | null;
+  railPreview: Array<{ x: number; y: number }> | null;
   selectedId: number | null;
   showGrid: boolean;
   selection: { x0: number; y0: number; x1: number; y1: number } | null;
@@ -64,6 +72,19 @@ export interface DrawOpts {
   cablePreview: { fromX: number; fromY: number; toX: number; toY: number; valid: boolean; span: number } | null;
   /** Cable tool active: ring every cable node so targets read clearly. */
   highlightNodes: boolean;
+  /** Demolish drag preview: red cells will go on release, amber cells are
+   *  protected 2x2 buildings the drag leaves standing. */
+  demolishPreview: {
+    cells: Array<{ x: number; y: number }>;
+    protectedCells: Array<{ x: number; y: number }>;
+  } | null;
+  /** Building lifted by the Mover tool: drawn faded at its origin (dashed
+      outline) while the ghost shows where it will land; its cables fade
+      too, since moving disconnects them. */
+  relocateId: number | null;
+  /** Building whose long-press options are open: ring + gold output arrow
+      so Girar shows the current direction in the world, not just the menu. */
+  optionsId: number | null;
 }
 
 /** Below this cell size the world draws simplified (LOD) so zooming far
@@ -79,6 +100,14 @@ export function worldToScreen(s: GameState, w: number, h: number, wx: number, wy
 export function screenToWorld(s: GameState, w: number, h: number, sx: number, sy: number) {
   const c = s.camera.cell;
   return { x: (sx - w / 2) / c + s.camera.x, y: (sy - h / 2) / c + s.camera.y };
+}
+
+/** Anchor cell (top-left) for a footprint aimed at a world point: the
+ *  point is the CENTRE of the footprint, so a 2x2 machine lands centred
+ *  where the player pointed instead of shifted one cell right/down.
+ *  For 1x1 this is exactly floor(world). Pure, so it is unit-testable. */
+export function aimAnchor(wx: number, wy: number, footW = 1, footH = footW) {
+  return { x: Math.round(wx - footW / 2), y: Math.round(wy - footH / 2) };
 }
 
 const TERRAIN_BASE: Record<string, string[]> = {
@@ -231,6 +260,14 @@ function drawTerrainCell(
   }
 }
 
+/** Building kinds that can absorb belt items (junction overflow targets). */
+const BELT_ACCEPTING: ReadonlySet<string> = new Set([
+  "furnace", "constructor", "assembler", "advancedAssembler", "generator",
+  "fuelGenerator", "nuclearReactor", "fusionReactor", "voidGenerator",
+  "dronePad", "delivery", "silo", "chest", "storageTerminal",
+  "wasteStorage", "splitter", "merger",
+]);
+
 function drawBeltShape(
   ctx: CanvasRenderingContext2D,
   beltMap: Map<string, Belt>,
@@ -240,6 +277,7 @@ function drawBeltShape(
   size: number,
   time: number,
   preview: boolean,
+  buildingCells?: Map<string, Building>,
 ) {
   const cx = x + size / 2;
   const cy = y + size / 2;
@@ -249,6 +287,23 @@ function drawBeltShape(
     const [vx, vy] = DIR_VEC[d] ?? [0, 0];
     const nb = beltMap.get(key(belt.x - vx, belt.y - vy));
     if (nb && nb.dir === d) sides.push([-vx, -vy]);
+  }
+  // junction overflow exits (mirrors sim routing): side/back belt that
+  // does not point back into this cell, or a side/back building that can
+  // absorb items — drawn as a connecting arm + small gold arrow
+  const overflowDirs: Array<[number, number]> = [];
+  if (!preview) {
+    for (let d = 0; d < 4; d++) {
+      if (d === belt.dir) continue;
+      const [vx, vy] = DIR_VEC[d] ?? [0, 0];
+      const nb = beltMap.get(key(belt.x + vx, belt.y + vy));
+      if (nb) {
+        if (nb.dir !== ((d + 2) % 4)) overflowDirs.push([vx, vy]);
+        continue;
+      }
+      const building = buildingCells?.get(key(belt.x + vx, belt.y + vy));
+      if (building && BELT_ACCEPTING.has(building.kind)) overflowDirs.push([vx, vy]);
+    }
   }
   const fast = belt.tier >= 2;
   const turbo = belt.tier === 3;
@@ -260,6 +315,12 @@ function drawBeltShape(
     else ctx.fillRect(cx - wdt / 2, sy > 0 ? cy : y, wdt, size / 2 + 1);
   }
   ctx.fillRect(cx - size * 0.36, cy - size * 0.36, size * 0.72, size * 0.72);
+  // narrow overflow arms so a T/cross junction reads as connected
+  for (const [vx, vy] of overflowDirs) {
+    const wdt = size * 0.4;
+    if (vx !== 0) ctx.fillRect(vx > 0 ? cx : x, cy - wdt / 2, size / 2 + 1, wdt);
+    else ctx.fillRect(cx - wdt / 2, vy > 0 ? cy : y, wdt, size / 2 + 1);
+  }
   // rails — tier 2 gets bright orange rails so it reads at a glance
   ctx.strokeStyle = preview ? "rgba(255,201,60,0.9)" : hyper ? "#b45ae8" : turbo ? "#2ec4d6" : fast ? "#f08c2e" : "#565b64";
   ctx.lineWidth = Math.max(1.5, size * (fast ? 0.08 : 0.05));
@@ -284,6 +345,22 @@ function drawBeltShape(
     ctx.lineTo(bx + dx * size * 0.1, by + dy * size * 0.1);
     ctx.lineTo(bx - dx * size * 0.12 - px * size * 0.2, by - dy * size * 0.12 - py * size * 0.2);
     ctx.stroke();
+  }
+  // small gold arrows on overflow exits: "items may divert this way"
+  if (overflowDirs.length && size >= 16) {
+    ctx.strokeStyle = "rgba(255,201,60,0.95)";
+    ctx.lineWidth = Math.max(1.8, size * 0.06);
+    for (const [vx, vy] of overflowDirs) {
+      const ax = cx + vx * size * 0.38;
+      const ay = cy + vy * size * 0.38;
+      const qx = -vy;
+      const qy = vx;
+      ctx.beginPath();
+      ctx.moveTo(ax - vx * size * 0.14 + qx * size * 0.13, ay - vy * size * 0.14 + qy * size * 0.13);
+      ctx.lineTo(ax + vx * size * 0.06, ay + vy * size * 0.06);
+      ctx.lineTo(ax - vx * size * 0.14 - qx * size * 0.13, ay - vy * size * 0.14 - qy * size * 0.13);
+      ctx.stroke();
+    }
   }
 }
 
@@ -539,6 +616,7 @@ const BUILDING_STYLE: Record<BuildingKind, { body: string; top: string; trim: st
   bigPowerPole: { body: "#6e5638", top: "#8f7448", trim: "#46371f" },
   silo: { body: "#8d99a2", top: "#b5c2cb", trim: "#5c686f" },
   bigTank: { body: "#7d8894", top: "#a7b2bd", trim: "#525c66" },
+  trainStation: { body: "#5c4a38", top: "#7d6650", trim: "#3d2f22" },
 };
 
 function drawArrow(
@@ -1075,6 +1153,32 @@ function drawBuilding(
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(String(Math.floor(b.oil)), cx, cy);
+  } else if (b.kind === "trainStation") {
+    // platform canopy + crates; gold stripe = load, cyan = unload
+    ctx.fillStyle = "#3d434c";
+    ctx.fillRect(x + size * 0.08, y + size * 0.1, size * 0.84, size * 0.2);
+    ctx.fillStyle = "#565d68";
+    ctx.fillRect(x + size * 0.08, y + size * 0.1, size * 0.84, size * 0.07);
+    ctx.strokeStyle = "rgba(0,0,0,0.5)";
+    ctx.lineWidth = Math.max(1.2, size * 0.035);
+    ctx.strokeRect(x + size * 0.08, y + size * 0.1, size * 0.84, size * 0.2);
+    for (const px of [0.16, 0.8]) {
+      ctx.fillStyle = "#2e3238";
+      ctx.fillRect(x + size * px, y + size * 0.3, size * 0.06, size * 0.34);
+    }
+    ctx.fillStyle = "#9a6a35";
+    ctx.fillRect(cx - size * 0.3, cy + size * 0.02, size * 0.26, size * 0.26);
+    ctx.fillRect(cx + size * 0.02, cy + size * 0.08, size * 0.22, size * 0.22);
+    ctx.strokeStyle = "#6e4a22";
+    ctx.strokeRect(cx - size * 0.3, cy + size * 0.02, size * 0.26, size * 0.26);
+    ctx.strokeRect(cx + size * 0.02, cy + size * 0.08, size * 0.22, size * 0.22);
+    ctx.fillStyle = b.trainMode === "unload" ? "#2ec4d6" : "#ffc93c";
+    ctx.fillRect(x + size * 0.08, y + size * 0.78, size * 0.84, size * 0.1);
+    ctx.fillStyle = "rgba(0,0,0,0.65)";
+    ctx.font = `bold ${Math.max(8, size * 0.17)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(b.trainMode === "unload" ? "DESCARGA" : "CARGA", cx, y + size * 0.83);
   } else {
     ctx.strokeStyle = st.trim;
     ctx.lineWidth = Math.max(1.5, size * 0.05);
@@ -1090,7 +1194,7 @@ function drawBuilding(
     ctx.fillRect(cx - size * 0.035, cy - size * 0.04, size * 0.07, size * 0.1);
   }
 
-  if (b.kind === "miner" || b.kind === "furnace" || b.kind === "constructor" || b.kind === "refinery" || b.kind === "dronePad" || b.kind === "assembler" || b.kind === "advancedAssembler" || b.kind === "nuclearReactor" || b.kind === "silo") {
+  if (b.kind === "miner" || b.kind === "furnace" || b.kind === "constructor" || b.kind === "refinery" || b.kind === "dronePad" || b.kind === "assembler" || b.kind === "advancedAssembler" || b.kind === "nuclearReactor" || b.kind === "silo" || b.kind === "trainStation") {
     drawArrow(ctx, cx, cy + size * 0.05, b.dir, size, "#ffc93c");
   }
   if (b.level === 2) {
@@ -1230,6 +1334,172 @@ function lodTerrainCanvas(): HTMLCanvasElement | null {
   return lodTerrain;
 }
 
+/** Rivet: light steel head with a dark centre. */
+function drawRivet(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
+  ctx.fillStyle = "#9aa4ae";
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.45, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/**
+ * Iron structure around the world: the playable terrain sits on a dark steel
+ * platform. Outside the map the backdrop is riveted iron plates (world-
+ * aligned, so it pans with the camera) instead of the old flat green.
+ * Only plates outside the world are detailed; the loop is bounded by the
+ * screen, so the wide zoom stays light.
+ */
+function drawIronBackdrop(ctx: CanvasRenderingContext2D, s: GameState, w: number, h: number) {
+  const cell = s.camera.cell;
+  ctx.fillStyle = "#202329";
+  ctx.fillRect(0, 0, w, h);
+  const plate = Math.min(168, Math.max(56, cell * 4));
+  const origin = worldToScreen(s, w, h, 0, 0);
+  const i0 = Math.floor(-origin.x / plate);
+  const i1 = Math.ceil((w - origin.x) / plate);
+  const j0 = Math.floor(-origin.y / plate);
+  const j1 = Math.ceil((h - origin.y) / plate);
+  const plateCells = plate / cell;
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      // skip plates fully under the terrain (nothing of them would show)
+      const wx0 = i * plateCells;
+      const wy0 = j * plateCells;
+      if (wx0 >= 0 && wy0 >= 0 && wx0 + plateCells <= GRID_W && wy0 + plateCells <= GRID_H) continue;
+      const x = origin.x + i * plate;
+      const y = origin.y + j * plate;
+      ctx.fillStyle = (i + j) % 2 === 0 ? "#262a31" : "#22262d";
+      ctx.fillRect(x, y, plate, plate);
+      ctx.strokeStyle = "rgba(0,0,0,0.55)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x + 0.75, y + 0.75, plate - 1.5, plate - 1.5);
+      ctx.fillStyle = "rgba(255,255,255,0.05)";
+      ctx.fillRect(x + 2, y + 2, plate - 4, 2);
+      ctx.fillRect(x + 2, y + 2, 2, plate - 4);
+      // occasional diagonal brace, like a truss panel
+      if (hash(i * 3 + 7, j * 5 + 1) > 0.72) {
+        ctx.strokeStyle = "rgba(0,0,0,0.38)";
+        ctx.lineWidth = Math.max(3, plate * 0.055);
+        ctx.beginPath();
+        if (hash(i, j) > 0.5) {
+          ctx.moveTo(x + 6, y + plate - 6);
+          ctx.lineTo(x + plate - 6, y + 6);
+        } else {
+          ctx.moveTo(x + 6, y + 6);
+          ctx.lineTo(x + plate - 6, y + plate - 6);
+        }
+        ctx.stroke();
+      }
+      const inset = Math.max(7, plate * 0.09);
+      const r = Math.min(3.4, Math.max(2, plate * 0.032));
+      drawRivet(ctx, x + inset, y + inset, r);
+      drawRivet(ctx, x + plate - inset, y + inset, r);
+      drawRivet(ctx, x + inset, y + plate - inset, r);
+      drawRivet(ctx, x + plate - inset, y + plate - inset, r);
+    }
+  }
+}
+
+/**
+ * The iron frame hugging the whole map: a steel beam band just outside the
+ * world edge, segment joints and rivets every 8 cells, reinforced corner
+ * plates and a thin gold pinstripe against the terrain. Drawn over the
+ * terrain edge but under buildings, at every zoom (thinner when far out).
+ */
+function drawIronFrame(ctx: CanvasRenderingContext2D, s: GameState, w: number, h: number) {
+  const cell = s.camera.cell;
+  const o = worldToScreen(s, w, h, 0, 0);
+  const W = GRID_W * cell;
+  const H = GRID_H * cell;
+  const t = Math.min(32, Math.max(7, cell * 0.85)); // beam thickness
+  if (o.x - t > w || o.y - t > h || o.x + W + t < 0 || o.y + H + t < 0) return;
+  // beam band (fully outside the playable edge)
+  ctx.fillStyle = "#33383f";
+  ctx.fillRect(o.x - t, o.y - t, W + 2 * t, t);
+  ctx.fillRect(o.x - t, o.y + H, W + 2 * t, t);
+  ctx.fillRect(o.x - t, o.y, t, H);
+  ctx.fillRect(o.x + W, o.y, t, H);
+  // lighter inner strip + darker outer strip, for a machined edge
+  const inner = t * 0.38;
+  const outer = t * 0.26;
+  ctx.fillStyle = "#454c55";
+  ctx.fillRect(o.x - t, o.y - inner, W + 2 * t, inner);
+  ctx.fillRect(o.x - t, o.y + H, W + 2 * t, inner);
+  ctx.fillRect(o.x - inner, o.y, inner, H);
+  ctx.fillRect(o.x + W, o.y, inner, H);
+  ctx.fillStyle = "#262a30";
+  ctx.fillRect(o.x - t, o.y - t, W + 2 * t, outer);
+  ctx.fillRect(o.x - t, o.y + H + t - outer, W + 2 * t, outer);
+  ctx.fillRect(o.x - t, o.y, outer, H);
+  ctx.fillRect(o.x + W + t - outer, o.y, outer, H);
+  // segment joints + rivets every 8 cells (only where on screen)
+  ctx.strokeStyle = "rgba(0,0,0,0.5)";
+  ctx.lineWidth = Math.max(1.5, t * 0.07);
+  ctx.beginPath();
+  for (let gx = 8; gx < GRID_W; gx += 8) {
+    const x = o.x + gx * cell;
+    if (x < -t || x > w + t) continue;
+    ctx.moveTo(x, o.y - t);
+    ctx.lineTo(x, o.y);
+    ctx.moveTo(x, o.y + H);
+    ctx.lineTo(x, o.y + H + t);
+  }
+  for (let gy = 8; gy < GRID_H; gy += 8) {
+    const y = o.y + gy * cell;
+    if (y < -t || y > h + t) continue;
+    ctx.moveTo(o.x - t, y);
+    ctx.lineTo(o.x, y);
+    ctx.moveTo(o.x + W, y);
+    ctx.lineTo(o.x + W + t, y);
+  }
+  ctx.stroke();
+  const rr = Math.min(4.5, Math.max(1.6, t * 0.16));
+  for (let gx = 4; gx < GRID_W; gx += 8) {
+    const x = o.x + gx * cell;
+    if (x < -t || x > w + t) continue;
+    if (o.y - t / 2 > -t && o.y - t / 2 < h + t) drawRivet(ctx, x, o.y - t / 2, rr);
+    if (o.y + H + t / 2 > -t && o.y + H + t / 2 < h + t) drawRivet(ctx, x, o.y + H + t / 2, rr);
+  }
+  for (let gy = 4; gy < GRID_H; gy += 8) {
+    const y = o.y + gy * cell;
+    if (y < -t || y > h + t) continue;
+    if (o.x - t / 2 > -t && o.x - t / 2 < w + t) drawRivet(ctx, o.x - t / 2, y, rr);
+    if (o.x + W + t / 2 > -t && o.x + W + t / 2 < w + t) drawRivet(ctx, o.x + W + t / 2, y, rr);
+  }
+  // reinforced corner plates with a diagonal brace
+  const c = t * 2.1;
+  for (const [cx, cy] of [[o.x, o.y], [o.x + W, o.y], [o.x, o.y + H], [o.x + W, o.y + H]] as const) {
+    if (cx < -c || cy < -c || cx > w + c || cy > h + c) continue;
+    ctx.fillStyle = "#3d434c";
+    ctx.fillRect(cx - c / 2, cy - c / 2, c, c);
+    ctx.strokeStyle = "rgba(0,0,0,0.65)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx - c / 2 + 1, cy - c / 2 + 1, c - 2, c - 2);
+    ctx.strokeStyle = "rgba(0,0,0,0.4)";
+    ctx.lineWidth = Math.max(2.5, t * 0.16);
+    ctx.beginPath();
+    ctx.moveTo(cx - c / 2 + 4, cy + c / 2 - 4);
+    ctx.lineTo(cx + c / 2 - 4, cy - c / 2 + 4);
+    ctx.stroke();
+    const inset = c * 0.2;
+    drawRivet(ctx, cx - c / 2 + inset, cy - c / 2 + inset, rr);
+    drawRivet(ctx, cx + c / 2 - inset, cy - c / 2 + inset, rr);
+    drawRivet(ctx, cx - c / 2 + inset, cy + c / 2 - inset, rr);
+    drawRivet(ctx, cx + c / 2 - inset, cy + c / 2 - inset, rr);
+  }
+  // gold pinstripe against the terrain + dark outer edge
+  ctx.strokeStyle = "rgba(201,162,39,0.85)";
+  ctx.lineWidth = Math.min(3, Math.max(1.5, cell * 0.07));
+  ctx.strokeRect(o.x - 1.5, o.y - 1.5, W + 3, H + 3);
+  ctx.strokeStyle = "rgba(0,0,0,0.7)";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(o.x - t + 1, o.y - t + 1, W + 2 * t - 2, H + 2 * t - 2);
+}
+
 export function drawWorld(
   ctx: CanvasRenderingContext2D,
   s: GameState,
@@ -1238,8 +1508,7 @@ export function drawWorld(
   opts: DrawOpts,
 ) {
   const cell = s.camera.cell;
-  ctx.fillStyle = "#2e5d23";
-  ctx.fillRect(0, 0, w, h);
+  drawIronBackdrop(ctx, s, w, h);
 
   const tl = screenToWorld(s, w, h, 0, 0);
   const br = screenToWorld(s, w, h, w, h);
@@ -1266,21 +1535,53 @@ export function drawWorld(
     }
   }
 
-  if (opts.showGrid && !lod) {
-    ctx.strokeStyle = "rgba(255,255,255,0.14)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let gx = x0; gx <= x1 + 1; gx++) {
-      const p = worldToScreen(s, w, h, gx, y0);
-      ctx.moveTo(p.x, p.y);
-      ctx.lineTo(p.x, p.y + (y1 - y0 + 1) * cell);
+  // iron frame around the whole map (over the terrain edge, under buildings)
+  drawIronFrame(ctx, s, w, h);
+
+  // Construction grid (only while a build tool is selected and the player
+  // left it on): soft minor lines, gold master lines every 5 cells, and a
+  // highlighted ghost/cursor cell. Fades out before the wide-zoom LOD so
+  // the whole-factory view stays clean.
+  if (opts.showGrid && !lod && cell >= 10) {
+    const drawLines = (step: number, style: string, width: number, offset = 0) => {
+      ctx.strokeStyle = style;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      const startX = Math.floor(x0 / step) * step;
+      for (let gx = startX; gx <= x1 + 1; gx += step) {
+        if (gx < x0) continue;
+        const p = worldToScreen(s, w, h, gx, y0);
+        ctx.moveTo(p.x + offset, p.y);
+        ctx.lineTo(p.x + offset, p.y + (y1 - y0 + 1) * cell);
+      }
+      const startY = Math.floor(y0 / step) * step;
+      for (let gy = startY; gy <= y1 + 1; gy += step) {
+        if (gy < y0) continue;
+        const p = worldToScreen(s, w, h, x0, gy);
+        ctx.moveTo(p.x, p.y + offset);
+        ctx.lineTo(p.x + (x1 - x0 + 1) * cell, p.y + offset);
+      }
+      ctx.stroke();
+    };
+    if (cell >= 13) {
+      drawLines(1, "rgba(0,0,0,0.20)", 1, 1);
+      drawLines(1, "rgba(255,255,255,0.20)", 1);
     }
-    for (let gy = y0; gy <= y1 + 1; gy++) {
-      const p = worldToScreen(s, w, h, x0, gy);
-      ctx.moveTo(p.x, p.y);
-      ctx.lineTo(p.x + (x1 - x0 + 1) * cell, p.y);
+    drawLines(5, "rgba(255,217,112,0.42)", 1.6);
+    const focus = opts.ghost ?? opts.cursor;
+    if (focus) {
+      const size = opts.ghost && opts.ghost.kind !== "belt" && opts.ghost.kind !== "belt2" &&
+        opts.ghost.kind !== "belt3" && opts.ghost.kind !== "belt4" && opts.ghost.kind !== "pipe" && opts.ghost.kind !== "rail" &&
+        opts.ghost.kind !== "floor" && opts.ghost.kind !== "demolish" && opts.ghost.kind !== "cable"
+        ? buildingSize(opts.ghost.kind)
+        : 1;
+      const p = worldToScreen(s, w, h, focus.x, focus.y);
+      ctx.fillStyle = "rgba(255,217,112,0.16)";
+      ctx.fillRect(p.x, p.y, cell * size, cell * size);
+      ctx.strokeStyle = "rgba(255,217,112,0.85)";
+      ctx.lineWidth = 1.8;
+      ctx.strokeRect(p.x + 0.9, p.y + 0.9, cell * size - 1.8, cell * size - 1.8);
     }
-    ctx.stroke();
   }
 
   // factory floor tiles (cached set; only visible cells drawn)
@@ -1300,6 +1601,65 @@ export function drawWorld(
       }
     }
   }
+
+
+  // railway track: gravel bed, wooden sleepers, twin steel rails joining
+  // neighbours (curves read from the connections). Preview in gold.
+  const drawRails = (cells: Array<{ x: number; y: number }>, preview: boolean) => {
+    if (!cells.length) return;
+    const cellSet = new Set(cells.map((c) => key(c.x, c.y)));
+    const all = preview ? new Set([...s.rails.map((r) => key(r.x, r.y)), ...cellSet]) : cellSet;
+    for (const r of cells) {
+      if (r.x < x0 - 1 || r.x > x1 + 1 || r.y < y0 - 1 || r.y > y1 + 1) continue;
+      const p = worldToScreen(s, w, h, r.x, r.y);
+      const cxp = p.x + cell / 2;
+      const cyp = p.y + cell / 2;
+      const dirs: Array<[number, number]> = [];
+      for (let d = 0; d < 4; d++) {
+        const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+        if (all.has(key(r.x + dx, r.y + dy))) dirs.push([dx, dy]);
+      }
+      if (!dirs.length) dirs.push([1, 0], [-1, 0]);
+      if (lod) {
+        ctx.fillStyle = preview ? "#ffc93c" : "#8a8f96";
+        ctx.fillRect(p.x, p.y + cell * 0.35, cell + 0.5, Math.max(1.2, cell * 0.3));
+        continue;
+      }
+      // gravel bed along each connection
+      ctx.strokeStyle = preview ? "rgba(255,201,60,0.5)" : "rgba(70,72,78,0.85)";
+      ctx.lineWidth = cell * 0.62;
+      ctx.lineCap = "round";
+      for (const [dx, dy] of dirs) {
+        ctx.beginPath();
+        ctx.moveTo(cxp, cyp);
+        ctx.lineTo(cxp + dx * cell * 0.55, cyp + dy * cell * 0.55);
+        ctx.stroke();
+      }
+      // sleepers perpendicular to the main run
+      const horizontal = dirs.some(([dx]) => dx !== 0);
+      ctx.fillStyle = preview ? "#a8842a" : "#6e5233";
+      for (const off of [-0.32, 0, 0.32]) {
+        if (horizontal) ctx.fillRect(cxp + off * cell - cell * 0.07, cyp - cell * 0.3, cell * 0.14, cell * 0.6);
+        else ctx.fillRect(cxp - cell * 0.3, cyp + off * cell - cell * 0.07, cell * 0.6, cell * 0.14);
+      }
+      // twin steel rails
+      ctx.strokeStyle = preview ? "#ffe08a" : "#c7d0d9";
+      ctx.lineWidth = Math.max(1.6, cell * 0.07);
+      for (const side of [-0.17, 0.17]) {
+        for (const [dx, dy] of dirs) {
+          ctx.beginPath();
+          ctx.moveTo(cxp + (dy !== 0 ? side * cell : 0), cyp + (dx !== 0 ? side * cell : 0));
+          ctx.lineTo(
+            cxp + dx * cell * 0.55 + (dy !== 0 ? side * cell : 0),
+            cyp + dy * cell * 0.55 + (dx !== 0 ? side * cell : 0),
+          );
+          ctx.stroke();
+        }
+      }
+    }
+  };
+  drawRails(s.rails, false);
+  if (opts.railPreview) drawRails(opts.railPreview, true);
 
   const nets = computePowerNetworks(s);
   const buildingMap = new Map(s.buildings.map((b) => [b.id, b]));
@@ -1336,6 +1696,15 @@ export function drawWorld(
 
   const beltMap = new Map<string, Belt>();
   if (!lod || opts.beltPreview) for (const belt of s.belts) beltMap.set(key(belt.x, belt.y), belt);
+  // footprint cells for junction overflow arrows (visible zoom only)
+  const buildingCells = new Map<string, Building>();
+  if (!lod) {
+    for (const b of s.buildings) {
+      const size = buildingSize(b.kind);
+      for (let dy = 0; dy < size; dy++)
+        for (let dx = 0; dx < size; dx++) buildingCells.set(key(b.x + dx, b.y + dy), b);
+    }
+  }
 
   for (const belt of s.belts) {
     if (belt.x < x0 || belt.x > x1 || belt.y < y0 || belt.y > y1) continue;
@@ -1347,7 +1716,7 @@ export function drawWorld(
       else ctx.fillRect(p.x + cell * 0.3, p.y, Math.max(1.2, cell * 0.4), cell + 0.5);
       void bdy;
     } else {
-      drawBeltShape(ctx, beltMap, belt, p.x, p.y, cell, beltTime, false);
+      drawBeltShape(ctx, beltMap, belt, p.x, p.y, cell, beltTime, false, buildingCells);
     }
   }
 
@@ -1439,6 +1808,8 @@ export function drawWorld(
     const footprint = buildingSize(b.kind);
     if (b.x + footprint < x0 - 1 || b.x > x1 + 1 || b.y + footprint < y0 - 1 || b.y > y1 + 1) continue;
     const p = worldToScreen(s, w, h, b.x, b.y);
+    const lifted = b.id === opts.relocateId;
+    if (lifted) ctx.globalAlpha = 0.45;
     if (lod) {
       const st = BUILDING_STYLE[b.kind];
       const wpx = cell * footprint;
@@ -1458,6 +1829,14 @@ export function drawWorld(
       const bp = nets.byBuilding.get(b.id);
       const powered = bp ? bp.factor > 0 : b.burnLeft > 0;
       drawBuilding(ctx, b, p.x, p.y, cell * footprint, opts.time, powered, b.id === opts.selectedId);
+    }
+    if (lifted) {
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = "rgba(255,217,112,0.9)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(p.x + 1, p.y + 1, cell * footprint - 2, cell * footprint - 2);
+      ctx.setLineDash([]);
     }
   }
 
@@ -1493,13 +1872,14 @@ export function drawWorld(
           Math.max(a.y, b.y) < y0 - 16 || Math.min(a.y, b.y) > y1 + 16) continue;
       const pa = anchorOf(a);
       const pb = anchorOf(b);
+      const liftedCable = a.id === opts.relocateId || b.id === opts.relocateId;
       if (lod) {
-        drawCableLine(pa.x, pa.y, pb.x, pb.y, "rgba(40,32,24,0.55)", 1);
+        drawCableLine(pa.x, pa.y, pb.x, pb.y, liftedCable ? "rgba(40,32,24,0.25)" : "rgba(40,32,24,0.55)", 1);
       } else {
         const netId = nets.byBuilding.get(a.id)?.networkId;
         const net = netId !== null && netId !== undefined ? netMap.get(netId) : undefined;
-        drawCableLine(pa.x, pa.y, pb.x, pb.y, "rgba(30,24,18,0.9)", Math.max(1.6, cell * 0.055));
-        if (net && net.capacity > 0) {
+        drawCableLine(pa.x, pa.y, pb.x, pb.y, liftedCable ? "rgba(30,24,18,0.3)" : "rgba(30,24,18,0.9)", Math.max(1.6, cell * 0.055), liftedCable);
+        if (!liftedCable && net && net.capacity > 0) {
           drawCableLine(pa.x, pa.y, pb.x, pb.y, "rgba(255,201,60,0.35)", Math.max(1, cell * 0.03));
         }
       }
@@ -1592,7 +1972,12 @@ export function drawWorld(
       ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
       continue;
     }
-    const bob = robot.phase === "idle" ? Math.sin(opts.time * 2.4 + robot.id) * cell * 0.02 : Math.abs(Math.sin(opts.time * 9 + robot.id)) * cell * 0.045;
+    const robotOn = s.robotEnabled && robot.enabled !== false;
+    const bob = robot.path.length
+      ? Math.abs(Math.sin(opts.time * 9 + robot.id)) * cell * 0.045
+      : robotOn
+        ? Math.sin(opts.time * 2.4 + robot.id) * cell * 0.02
+        : 0; // parked and switched off: perfectly still
     const by = p.y - bob;
     ctx.fillStyle = "rgba(0,0,0,0.3)";
     ctx.beginPath();
@@ -1625,7 +2010,7 @@ export function drawWorld(
     ctx.moveTo(p.x, by - cell * 0.24);
     ctx.lineTo(p.x, by - cell * 0.44);
     ctx.stroke();
-    ctx.fillStyle = s.robotEnabled ? "#8fe388" : "#8a8a94";
+    ctx.fillStyle = robotOn ? "#8fe388" : "#8a8a94";
     ctx.beginPath();
     ctx.arc(p.x, by - cell * 0.48, cell * 0.07, 0, Math.PI * 2);
     ctx.fill();
@@ -1658,12 +2043,128 @@ export function drawWorld(
     }
   }
 
+
+  // cargo trains: voxel locomotive + wagon, cargo on top, steam puffs
+  for (const train of s.trains) {
+    if (train.x < x0 - 3 || train.x > x1 + 3 || train.y < y0 - 3 || train.y > y1 + 3) continue;
+    const p = worldToScreen(s, w, h, train.x, train.y);
+    if (lod) {
+      ctx.fillStyle = "#e5484d";
+      ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+      continue;
+    }
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(train.angle);
+    const u = cell;
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.beginPath();
+    ctx.ellipse(0, u * 0.3, u * 0.95, u * 0.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // wagon behind
+    ctx.fillStyle = "#7a4a2b";
+    ctx.fillRect(-u * 1.05, -u * 0.26, u * 0.62, u * 0.52);
+    ctx.fillStyle = "#96653b";
+    ctx.fillRect(-u * 1.05, -u * 0.26, u * 0.62, u * 0.16);
+    ctx.strokeStyle = "rgba(0,0,0,0.5)";
+    ctx.lineWidth = Math.max(1.4, u * 0.04);
+    ctx.strokeRect(-u * 1.05, -u * 0.26, u * 0.62, u * 0.52);
+    // locomotive boiler + cab + chimney
+    ctx.fillStyle = "#3a3f47";
+    ctx.fillRect(-u * 0.34, -u * 0.3, u * 0.78, u * 0.6);
+    ctx.fillStyle = "#565d68";
+    ctx.fillRect(-u * 0.34, -u * 0.3, u * 0.78, u * 0.18);
+    ctx.fillStyle = "#b55255";
+    ctx.fillRect(u * 0.3, -u * 0.34, u * 0.3, u * 0.68);
+    ctx.fillStyle = "#8e3a3e";
+    ctx.fillRect(u * 0.3, -u * 0.34, u * 0.3, u * 0.2);
+    ctx.strokeRect(-u * 0.34, -u * 0.3, u * 0.94, u * 0.64);
+    ctx.fillStyle = "#22262c";
+    ctx.beginPath();
+    ctx.arc(u * 0.08, 0, u * 0.13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffd94a";
+    ctx.beginPath();
+    ctx.arc(u * 0.52, 0, u * 0.09, 0, Math.PI * 2);
+    ctx.fill();
+    // wheels
+    ctx.fillStyle = "#22262c";
+    for (const wx of [-0.85, -0.55, -0.15, 0.2, 0.45]) {
+      for (const wy of [-0.3, 0.3]) {
+        ctx.beginPath();
+        ctx.arc(wx * u, wy * u, u * 0.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    if (train.speed > 0) {
+      // steam puffs drifting back from the chimney
+      for (let i = 0; i < 3; i++) {
+        const ph = (opts.time * 1.6 + i / 3 + train.id * 0.37) % 1;
+        const bx = p.x + Math.cos(train.angle) * cell * 0.1 - Math.cos(train.angle) * ph * cell * 0.9;
+        const by = p.y + Math.sin(train.angle) * cell * 0.1 - Math.sin(train.angle) * ph * cell * 0.9 - ph * cell * 0.35;
+        ctx.fillStyle = `rgba(235,240,245,${0.4 * (1 - ph)})`;
+        ctx.beginPath();
+        ctx.arc(bx, by, cell * (0.1 + ph * 0.22), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (train.cargoItem && train.cargoCount > 0) {
+      drawItemShape(ctx, train.cargoItem, p.x - Math.cos(train.angle) * cell * 0.74, p.y - Math.sin(train.angle) * cell * 0.74 - cell * 0.1, cell * 0.5);
+      ctx.fillStyle = "#fff";
+      ctx.font = `bold ${Math.max(9, cell * 0.22)}px Verdana, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`×${train.cargoCount}`, p.x - Math.cos(train.angle) * cell * 0.74, p.y - Math.sin(train.angle) * cell * 0.74 - cell * 0.48);
+    }
+  }
+
   // day/night veil + lights
   const darkness = darknessAt(s.dayTime);
   if (darkness > 0.01) {
     ctx.fillStyle = `rgba(16,24,64,${darkness})`;
     ctx.fillRect(0, 0, w, h);
     if (!lod) drawNightLights(ctx, s, w, h, darkness, opts.time);
+  }
+
+
+  // gentle weather particles (screen space, capped count, atmosphere only)
+  if (s.weatherOn && s.weather.kind !== "clear" && !lod) {
+    const intensity = Math.max(0, Math.min(1, s.weather.intensity));
+    if (s.weather.kind === "rain") {
+      const drops = Math.min(90, Math.floor(((w * h) / 9000) * intensity));
+      ctx.strokeStyle = "rgba(174,205,235,0.5)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      for (let i = 0; i < drops; i++) {
+        const seed = hash(i * 7 + 1, 13);
+        const speed = 620 + seed * 260;
+        const x = ((seed * (w + 120) + opts.time * 90) % (w + 120)) - 60;
+        const y = ((seed * 977 + opts.time * speed) % (h + 40)) - 20;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - 4, y + 13);
+      }
+      ctx.stroke();
+      ctx.fillStyle = "rgba(90,120,160,0.10)";
+      ctx.fillRect(0, 0, w, h);
+    } else {
+      // breeze: soft streaks and drifting specks, swaying with time
+      const streaks = Math.min(36, Math.floor(((w * h) / 26000) * intensity) + 8);
+      ctx.strokeStyle = "rgba(230,238,245,0.35)";
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      for (let i = 0; i < streaks; i++) {
+        const seed = hash(i * 11 + 3, 29);
+        const speed = 130 + seed * 150;
+        const x = ((seed * (w + 220) + opts.time * speed) % (w + 220)) - 110;
+        const y = seed * h + Math.sin(opts.time * 1.7 + i * 1.3) * 9;
+        const len = 26 + seed * 42;
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(x + len / 2, y - 5, x + len, y);
+      }
+      ctx.stroke();
+    }
   }
 
   if (opts.selection) {
@@ -1690,6 +2191,12 @@ export function drawWorld(
     ctx.strokeStyle = bp.valid ? "#50dc5a" : "#e5484d";
     ctx.lineWidth = 2.5;
     ctx.strokeRect(p.x, p.y, bp.w * cell, bp.h * cell);
+    if (bp.locked) {
+      ctx.strokeStyle = "#ffc93c";
+      ctx.lineWidth = 3;
+      const m = Math.max(3, cell * 0.14);
+      ctx.strokeRect(p.x - m, p.y - m, bp.w * cell + m * 2, bp.h * cell + m * 2);
+    }
     ctx.globalAlpha = 0.8;
     for (const belt of bp.belts) {
       const bpPos = worldToScreen(s, w, h, bp.x + belt.dx, bp.y + belt.dy);
@@ -1745,7 +2252,7 @@ export function drawWorld(
   if (opts.ghost) {
     const g = opts.ghost;
     const p = worldToScreen(s, w, h, g.x, g.y);
-    const ghostSize = g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "pipe" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable"
+    const ghostSize = g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "pipe" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable"
       ? buildingSize(g.kind)
       : 1;
     ctx.fillStyle = g.valid ? "rgba(80,220,90,0.35)" : "rgba(229,72,77,0.45)";
@@ -1753,7 +2260,22 @@ export function drawWorld(
     ctx.strokeStyle = g.valid ? "#50dc5a" : "#e5484d";
     ctx.lineWidth = 2.5;
     ctx.strokeRect(p.x + 1, p.y + 1, cell * ghostSize - 2, cell * ghostSize - 2);
-    if (ghostSize >= 1 && g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "pipe" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable" && !lod) {
+    if (g.locked) {
+      // chosen area awaiting ✓: unmistakable gold frame around the exact
+      // cells the building will occupy
+      ctx.strokeStyle = "#ffc93c";
+      ctx.lineWidth = 3;
+      const m = Math.max(3, cell * 0.14);
+      ctx.strokeRect(p.x - m, p.y - m, cell * ghostSize + m * 2, cell * ghostSize + m * 2);
+      ctx.fillStyle = "#ffc93c";
+      const dot = Math.max(3, cell * 0.16);
+      for (const [cx, cy] of [[p.x - m, p.y - m], [p.x + cell * ghostSize + m, p.y - m], [p.x - m, p.y + cell * ghostSize + m], [p.x + cell * ghostSize + m, p.y + cell * ghostSize + m]] as const) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, dot / 2 + 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (ghostSize >= 1 && g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "pipe" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable" && !lod) {
       ctx.globalAlpha = 0.75;
       drawBuilding(
         ctx,
@@ -1765,6 +2287,98 @@ export function drawWorld(
         p.x, p.y, cell * ghostSize, opts.time, false, false,
       );
       ctx.globalAlpha = 1;
+    }
+  }
+
+  if (opts.demolishPreview) {
+    for (const c of opts.demolishPreview.protectedCells) {
+      const p = worldToScreen(s, w, h, c.x, c.y);
+      ctx.fillStyle = "rgba(245,165,74,0.38)";
+      ctx.fillRect(p.x, p.y, cell, cell);
+      ctx.strokeStyle = "#f5a54a";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(p.x + 1, p.y + 1, cell - 2, cell - 2);
+      ctx.setLineDash([]);
+    }
+    for (const c of opts.demolishPreview.cells) {
+      const p = worldToScreen(s, w, h, c.x, c.y);
+      ctx.fillStyle = "rgba(229,72,77,0.42)";
+      ctx.fillRect(p.x, p.y, cell, cell);
+      ctx.strokeStyle = "#ff6b6f";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(p.x + 1, p.y + 1, cell - 2, cell - 2);
+      if (cell >= 16) {
+        ctx.strokeStyle = "rgba(255,255,255,0.85)";
+        ctx.lineWidth = Math.max(1.6, cell * 0.07);
+        ctx.beginPath();
+        const m = cell * 0.3;
+        ctx.moveTo(p.x + m, p.y + m);
+        ctx.lineTo(p.x + cell - m, p.y + cell - m);
+        ctx.moveTo(p.x + cell - m, p.y + m);
+        ctx.lineTo(p.x + m, p.y + cell - m);
+        ctx.stroke();
+      }
+    }
+  }
+
+  if (opts.ghost?.label && cell >= 13) {
+    const g = opts.ghost;
+    const label = g.label ?? "";
+    const size = g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" &&
+      g.kind !== "pipe" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable"
+      ? buildingSize(g.kind)
+      : 1;
+    const p = worldToScreen(s, w, h, g.x + size / 2, g.y);
+    ctx.font = "bold 11px Verdana, sans-serif";
+    const tw = ctx.measureText(label).width;
+    const bw = tw + 12;
+    const bh = 18;
+    const bx = Math.min(Math.max(2, p.x - bw / 2), Math.max(2, w - bw - 2));
+    const by = Math.max(2, p.y - bh - 5);
+    ctx.fillStyle = g.valid ? "rgba(24,38,24,0.92)" : "rgba(52,24,26,0.92)";
+    ctx.strokeStyle = g.valid ? "#50dc5a" : "#e5484d";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, bh, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#fff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, bx + bw / 2, by + bh / 2 + 0.5);
+  }
+
+  if (opts.optionsId !== null && !lod) {
+    const b = buildingMap.get(opts.optionsId);
+    if (b) {
+      const size = buildingSize(b.kind);
+      const p = worldToScreen(s, w, h, b.x, b.y);
+      ctx.strokeStyle = "#ffc93c";
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(p.x + 1, p.y + 1, cell * size - 2, cell * size - 2);
+      // gold output arrow from the centre, past the edge: current direction
+      const c = buildingCenter(b);
+      const [dx, dy] = DIR_VEC[b.dir] ?? [1, 0];
+      const from = worldToScreen(s, w, h, c.x, c.y);
+      const to = worldToScreen(s, w, h, c.x + dx * (size / 2 + 0.55), c.y + dy * (size / 2 + 0.55));
+      ctx.strokeStyle = "#ffc93c";
+      ctx.fillStyle = "#ffc93c";
+      ctx.lineWidth = Math.max(2.5, cell * 0.09);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
+      ctx.stroke();
+      const px = -dy;
+      const py = dx;
+      const head = Math.max(6, cell * 0.22);
+      ctx.beginPath();
+      ctx.moveTo(to.x + dx * head * 0.6, to.y + dy * head * 0.6);
+      ctx.lineTo(to.x - dx * head * 0.4 + px * head * 0.55, to.y - dy * head * 0.4 + py * head * 0.55);
+      ctx.lineTo(to.x - dx * head * 0.4 - px * head * 0.55, to.y - dy * head * 0.4 - py * head * 0.55);
+      ctx.closePath();
+      ctx.fill();
     }
   }
 
