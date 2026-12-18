@@ -111,6 +111,16 @@ import {
 import { BELT_SPEED, tick } from "./sim";
 import { aimAnchor, drawWorld, screenToWorld, worldToScreen, type Ghost } from "./render";
 import { gameAudio } from "./audio";
+import {
+  PAD,
+  PAD_MANUAL,
+  RepeatGate,
+  applyDeadzone,
+  buttonEdges,
+  padDisplayName,
+  stickDirection,
+  type PadGlyph,
+} from "./gamepad";
 
 type Tool =
   | "move"
@@ -578,6 +588,31 @@ export function App() {
     optionsRef.current = v;
     setOptionsForState(v);
   };
+  /** controle (Xbox/Gamepad): nome quando conectado, "em uso" quando o
+      jogador aperta algo nele (dicas com botões só aparecem aí) e os
+      botões apertados agora, para o destaque ao vivo no manual */
+  const [padName, setPadNameState] = useState<string | null>(null);
+  const padNameRef = useRef<string | null>(null);
+  const setPadName = (v: string | null) => { padNameRef.current = v; setPadNameState(v); };
+  const [padActive, setPadActiveState] = useState(false);
+  const padActiveRef = useRef(false);
+  const setPadActive = (v: boolean) => { padActiveRef.current = v; setPadActiveState(v); };
+  const [padPressed, setPadPressed] = useState<string[]>([]);
+  const padFocusRef = useRef<HTMLElement | null>(null);
+  const showTitleRef = useRef(true);
+  const titlePanelRef = useRef<typeof titlePanel>(null);
+  const overlayRef = useRef<typeof overlay>(null);
+  const categoryRef = useRef<Category>("machines");
+  const tutorialStepRef = useRef<number | null>(null);
+  const selectedBeltRef = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    showTitleRef.current = showTitle;
+    titlePanelRef.current = titlePanel;
+    overlayRef.current = overlay;
+    categoryRef.current = category;
+    tutorialStepRef.current = tutorialStep;
+    selectedBeltRef.current = selectedBelt;
+  });
   const [, setUiTick] = useState(0);
 
   const toolRef = useRef(tool);
@@ -1047,6 +1082,19 @@ export function App() {
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
+  // pause the title-screen logo animation while the tab is hidden
+  useEffect(() => {
+    const onVis = () => {
+      document.documentElement.dataset.tabHidden = document.hidden ? "1" : "";
+    };
+    onVis();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      delete document.documentElement.dataset.tabHidden;
+    };
+  }, []);
+
   // ---- canvas sizing + main loop ----
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -1164,7 +1212,7 @@ export function App() {
         selection: selectionRef.current,
         blueprintPreview: bpPreview,
         flashes: flashRef.current.filter((f) => now / 1000 - f.at < 0.6),
-        cursor: toolRef.current !== "move" || s.showDpad ? cursorRef.current : null,
+        cursor: toolRef.current !== "move" || s.showDpad || padActiveRef.current ? cursorRef.current : null,
         cablePreview,
         highlightNodes: toolRef.current === "cable",
         demolishPreview: demolishPlanRef.current
@@ -1341,6 +1389,422 @@ export function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // ---- controle (Xbox / Gamepad API) ----
+  // Mesmo cursor do D-pad da tela: analógico esquerdo e D-pad do controle
+  // andam célula a célula, A confirma (segurar abre opções), B volta,
+  // X gira, Y troca de aba, LB/RB troca a ferramenta, LT/RT zoom,
+  // analógico direito câmera, Menu abre o menu, View minimiza as
+  // máquinas, clique do analógico esquerdo desfaz. Nos menus/tela
+  // inicial/painéis, D-pad/analógico navega entre os botões e A clica.
+  // Sem controle conectado, nada muda; dedo/mouse/teclado seguem iguais
+  // (e escondem as dicas de botões até o controle ser usado de novo).
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("getGamepads" in navigator)) return;
+    let raf = 0;
+    let last = performance.now();
+    let prevButtons: boolean[] = [];
+    let aHeldInGame = false;
+    let prevOptionsOpen = false;
+    let pressedKey = "";
+    const lsGate = new RepeatGate();
+    const dpadGate = new RepeatGate();
+    const navGate = new RepeatGate();
+
+    const currentScope = (): HTMLElement | null => {
+      const scopes = document.querySelectorAll<HTMLElement>("[data-pad-scope]");
+      for (let i = scopes.length - 1; i >= 0; i--) {
+        const el = scopes[i];
+        if (el && el.getClientRects().length > 0) return el;
+      }
+      return null;
+    };
+    const focusablesIn = (scope: HTMLElement): HTMLElement[] =>
+      Array.from(
+        scope.querySelectorAll<HTMLElement>(
+          "button:not([disabled]), input:not([disabled]), select:not([disabled])",
+        ),
+      ).filter((el) => el.getClientRects().length > 0);
+    const setPadFocus = (el: HTMLElement | null) => {
+      if (padFocusRef.current && padFocusRef.current !== el) {
+        padFocusRef.current.classList.remove("pad-focus");
+      }
+      padFocusRef.current = el;
+      if (el) {
+        el.classList.add("pad-focus");
+        el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    };
+    const clearPadFocus = () => setPadFocus(null);
+    const focusFirstInScope = () => {
+      const scope = currentScope();
+      if (!scope) return;
+      const list = focusablesIn(scope);
+      const primary = scope.querySelector<HTMLElement>("[data-pad-primary]:not([disabled])");
+      setPadFocus(primary && list.includes(primary) ? primary : (list[0] ?? null));
+    };
+    const focusFirstSoon = () => {
+      if (padActiveRef.current) requestAnimationFrame(() => focusFirstInScope());
+    };
+    const movePadFocus = (dirSign: number) => {
+      const scope = currentScope();
+      if (!scope) return;
+      const list = focusablesIn(scope);
+      if (!list.length) return;
+      const cur = padFocusRef.current;
+      const idx = cur && scope.contains(cur) ? list.indexOf(cur) : -1;
+      if (idx < 0) {
+        focusFirstInScope();
+        return;
+      }
+      const next = list[(idx + dirSign + list.length) % list.length];
+      if (next) {
+        setPadFocus(next);
+        gameAudio.cursor();
+      }
+    };
+    const adjustRange = (input: HTMLInputElement, delta: number) => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      const next = Math.min(100, Math.max(0, Number(input.value) + delta));
+      if (setter) setter.call(input, String(next));
+      else input.value = String(next);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const closeOverlayViaPad = () => {
+      const scope = currentScope();
+      const closeBtn = scope?.querySelector<HTMLElement>('button[aria-label^="Fechar"]');
+      clearPadFocus();
+      if (closeBtn) closeBtn.click();
+      else setOverlay(null);
+    };
+    const padConfirmInMenu = () => {
+      const scope = currentScope();
+      const focused = padFocusRef.current;
+      if (scope && focused && focused.isConnected && scope.contains(focused)) {
+        focused.click();
+        return;
+      }
+      if (tutorialStepRef.current !== null && scope) {
+        const next = scope.querySelector<HTMLElement>(
+          'button[aria-label="Próximo passo do tutorial"], button[aria-label="Começar a jogar"]',
+        );
+        if (next) {
+          next.click();
+          return;
+        }
+      }
+      if (showTitleRef.current && !titlePanelRef.current && scope) {
+        const primary = scope.querySelector<HTMLElement>("[data-pad-primary]:not([disabled])");
+        if (primary) {
+          primary.click();
+          return;
+        }
+      }
+      focusFirstInScope();
+    };
+    const panCamera = (ax: number, ay: number, pxPerSec: number, dt: number) => {
+      const s = gameRef.current;
+      const cells = (pxPerSec * dt) / s.camera.cell;
+      cameraTargetRef.current = null;
+      s.camera.x = clamp(s.camera.x + ax * cells, 0, GRID_W);
+      s.camera.y = clamp(s.camera.y + ay * cells, 0, GRID_H);
+    };
+    const cursorToCameraCenter = () => {
+      const s = gameRef.current;
+      cursorRef.current = {
+        x: clamp(Math.floor(s.camera.x), 0, GRID_W - 1),
+        y: clamp(Math.floor(s.camera.y), 0, GRID_H - 1),
+      };
+    };
+    const PSEUDO_TOOLS = new Set([
+      "blueprint", "progress", "report", "orders", "achievements",
+      "robot", "dpad", "sound", "daynight", "help",
+    ]);
+    const realTools = (cat: Category) =>
+      (CATEGORIES.find((c) => c.id === cat)?.tools ?? ["move"]).filter(
+        (id) => !PSEUDO_TOOLS.has(id),
+      );
+    const pickTool = (id: string) => {
+      gameRef.current.hotbarMinimized = false;
+      setTool(id as Tool);
+      gameAudio.select();
+      showToast(TOOL_META[id]?.label ?? id, 1300);
+    };
+    const cycleCategory = () => {
+      const idx = CATEGORIES.findIndex((c) => c.id === categoryRef.current);
+      const next = CATEGORIES[(idx + 1) % CATEGORIES.length];
+      if (!next) return;
+      setCategory(next.id);
+      categoryRef.current = next.id;
+      const first =
+        realTools(next.id).find((id) => id !== "move" && !toolLock(gameRef.current, id)) ??
+        "move";
+      gameRef.current.hotbarMinimized = false;
+      setTool(first as Tool);
+      gameAudio.select();
+      showToast(`Aba ${next.label} · ${TOOL_META[first]?.label ?? first}`, 1500);
+    };
+    const cycleTool = (dirSign: number) => {
+      const tools = realTools(categoryRef.current);
+      if (tools.length < 2) {
+        showToast("Nesta aba só a Câmera — Y troca de aba.", 1500);
+        return;
+      }
+      let idx = tools.indexOf(toolRef.current);
+      if (idx < 0) idx = 0;
+      for (let n = 0; n < tools.length; n++) {
+        idx = (idx + dirSign + tools.length) % tools.length;
+        const id = tools[idx];
+        if (id && (id === "move" || !toolLock(gameRef.current, id))) {
+          pickTool(id);
+          return;
+        }
+      }
+    };
+
+    const frame = (now: number) => {
+      raf = requestAnimationFrame(frame);
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      const pad = [...pads].find((g): g is Gamepad => !!g && g.connected) ?? null;
+      if (!pad) {
+        if (padNameRef.current) {
+          setPadName(null);
+          setPadActive(false);
+          setPadPressed([]);
+          pressedKey = "";
+          clearPadFocus();
+          if (holdConfirmRef.current) {
+            window.clearTimeout(holdConfirmRef.current.timer);
+            holdConfirmRef.current = null;
+          }
+          aHeldInGame = false;
+          showToast("🎮 Controle desconectado.");
+        }
+        prevButtons = [];
+        return;
+      }
+      if (!padNameRef.current) {
+        const name = padDisplayName(pad.id);
+        setPadName(name);
+        showToast(`🎮 ${name} conectado — A confirma, Menu (☰) abre o menu.`, 3400);
+      }
+      const buttons = pad.buttons.map((b) => b.pressed);
+      const { pressed, released } = buttonEdges(prevButtons, buttons);
+      prevButtons = buttons;
+      const lsx = pad.axes[0] ?? 0;
+      const lsy = pad.axes[1] ?? 0;
+      const rsx = pad.axes[2] ?? 0;
+      const rsy = pad.axes[3] ?? 0;
+      const lsMag = Math.hypot(applyDeadzone(lsx), applyDeadzone(lsy));
+      const rsMag = Math.hypot(applyDeadzone(rsx), applyDeadzone(rsy));
+      const lt = pad.buttons[PAD.lt]?.value ?? 0;
+      const rt = pad.buttons[PAD.rt]?.value ?? 0;
+      if (pressed.length || lsMag > 0.45 || rsMag > 0.45 || lt > 0.35 || rt > 0.35) {
+        if (!padActiveRef.current) {
+          setPadActive(true);
+          if (!cursorRef.current) cursorToCameraCenter();
+        }
+        gameAudio.unlock();
+      }
+      // destaque ao vivo no manual das Configurações
+      const glyphOf: Record<number, string> = {
+        [PAD.a]: "a", [PAD.b]: "b", [PAD.x]: "x", [PAD.y]: "y",
+        [PAD.lb]: "lb", [PAD.rb]: "rb", [PAD.lt]: "lt", [PAD.rt]: "rt",
+        [PAD.view]: "view", [PAD.menu]: "menu", [PAD.l3]: "l3",
+      };
+      const ids: string[] = [];
+      buttons.forEach((down, i) => {
+        const glyph = glyphOf[i];
+        if (down && glyph) ids.push(glyph);
+      });
+      if (buttons[PAD.up] || buttons[PAD.down] || buttons[PAD.left] || buttons[PAD.right]) {
+        ids.push("dpad");
+      }
+      if (lsMag > 0.45) ids.push("ls");
+      if (rsMag > 0.45) ids.push("rs");
+      const idsKey = ids.join(",");
+      if (idsKey !== pressedKey) {
+        pressedKey = idsKey;
+        setPadPressed(ids);
+      }
+
+      const inTitle = showTitleRef.current;
+      const overlayOpen = overlayRef.current !== null;
+      const optionsOpen = !!optionsRef.current;
+      const panelOpen = selectedRef.current !== null || selectedBeltRef.current !== null;
+      const tutorialOpen = tutorialStepRef.current !== null;
+      const menuContext = inTitle || overlayOpen || optionsOpen || panelOpen || tutorialOpen;
+      if (optionsOpen && !prevOptionsOpen) focusFirstSoon();
+      prevOptionsOpen = optionsOpen;
+
+      for (const btn of pressed) {
+        if (btn === PAD.menu) {
+          if (inTitle) {
+            if (titlePanelRef.current) {
+              setTitlePanel(null);
+              clearPadFocus();
+            } else enterGame();
+          } else if (overlayOpen) closeOverlayViaPad();
+          else {
+            setOverlay("menu");
+            focusFirstSoon();
+          }
+        } else if (btn === PAD.a) {
+          if (menuContext) padConfirmInMenu();
+          else {
+            aHeldInGame = true;
+            holdConfirmStart();
+          }
+        } else if (btn === PAD.b) {
+          if (tutorialOpen) {
+            finishTutorial();
+            clearPadFocus();
+          } else if (optionsOpen) {
+            setOptionsFor(null);
+            clearPadFocus();
+            gameAudio.select();
+          } else if (panelOpen) {
+            setSelected(null);
+            setSelectedBelt(null);
+            clearPadFocus();
+            gameAudio.select();
+          } else if (overlayOpen) closeOverlayViaPad();
+          else if (inTitle) {
+            if (titlePanelRef.current) {
+              setTitlePanel(null);
+              clearPadFocus();
+            }
+          } else cancelCurrentAction();
+        } else if (btn === PAD.x) {
+          const targetId = optionsOpen
+            ? optionsRef.current?.id
+            : panelOpen
+              ? (selectedRef.current ?? undefined)
+              : undefined;
+          const target =
+            targetId !== undefined
+              ? gameRef.current.buildings.find((b) => b.id === targetId)
+              : undefined;
+          if (target && ROTATABLE_KINDS.includes(target.kind)) optionsRotate(target);
+          else if (!menuContext) rotateCurrent();
+        } else if (!menuContext) {
+          if (btn === PAD.y) cycleCategory();
+          else if (btn === PAD.lb) cycleTool(-1);
+          else if (btn === PAD.rb) cycleTool(1);
+          else if (btn === PAD.view) {
+            const g = gameRef.current;
+            g.hotbarMinimized = !g.hotbarMinimized;
+            gameAudio.select();
+            saveSoon();
+            setUiTick((v) => v + 1);
+          } else if (btn === PAD.l3) undoLast();
+        }
+      }
+      if (released.includes(PAD.a) && aHeldInGame) {
+        aHeldInGame = false;
+        holdConfirmEnd();
+      }
+
+      // navegação nos menus / cursor no mapa
+      const ls = stickDirection(lsx, lsy);
+      if (menuContext) {
+        const dpadDir =
+          buttons[PAD.down] || buttons[PAD.right]
+            ? 1
+            : buttons[PAD.up] || buttons[PAD.left]
+              ? -1
+              : 0;
+        const lsDir = ls ? (ls.dy !== 0 ? ls.dy : ls.dx) : 0;
+        const focused = padFocusRef.current;
+        const isRange = focused instanceof HTMLInputElement && focused.type === "range";
+        if (isRange && (buttons[PAD.left] || buttons[PAD.right] || (ls && ls.dx !== 0))) {
+          const dirSign = buttons[PAD.right] || (ls && ls.dx > 0) ? 1 : -1;
+          if (navGate.due(`range${dirSign}`, now, ls?.magnitude ?? 1)) {
+            adjustRange(focused, dirSign * 5);
+          }
+        } else {
+          const dir = dpadDir || lsDir;
+          const gate = dpadDir ? dpadGate : navGate;
+          if (dir && gate.due(`nav${dir}`, now, ls?.magnitude ?? 1)) movePadFocus(dir);
+          if (!dir) {
+            dpadGate.reset();
+            navGate.reset();
+          }
+        }
+        lsGate.reset();
+      } else {
+        const dpadVec = buttons[PAD.up]
+          ? { dx: 0, dy: -1 }
+          : buttons[PAD.down]
+            ? { dx: 0, dy: 1 }
+            : buttons[PAD.left]
+              ? { dx: -1, dy: 0 }
+              : buttons[PAD.right]
+                ? { dx: 1, dy: 0 }
+                : null;
+        if (dpadVec) {
+          if (dpadGate.due(`cur${dpadVec.dx},${dpadVec.dy}`, now, 1)) {
+            moveCursor(dpadVec.dx, dpadVec.dy);
+          }
+        } else dpadGate.reset();
+        navGate.reset();
+        if (ls && toolRef.current === "move" && !tracingRef.current) {
+          // sem ferramenta: analógico esquerdo passeia a câmera e o
+          // cursor acompanha o centro (A seleciona o que está no meio)
+          lsGate.reset();
+          panCamera(applyDeadzone(lsx), applyDeadzone(lsy), 560, dt);
+          cursorToCameraCenter();
+        } else if (ls) {
+          if (lsGate.due(`ls${ls.dx},${ls.dy}`, now, ls.magnitude)) {
+            moveCursor(ls.dx, ls.dy);
+          }
+        } else lsGate.reset();
+      }
+
+      // analógico direito: câmera livre; LT/RT: zoom suave
+      if (!inTitle && !overlayOpen) {
+        if (rsMag > 0) {
+          panCamera(applyDeadzone(rsx), applyDeadzone(rsy), 640, dt);
+          if (toolRef.current === "move" && !panelOpen && !optionsOpen) {
+            cursorToCameraCenter();
+          }
+        }
+        if (lt > 0.05 || rt > 0.05) {
+          const s = gameRef.current;
+          s.camera.cell = clamp(s.camera.cell * Math.exp((rt - lt) * 1.7 * dt), MIN_CELL, MAX_CELL);
+        }
+      }
+    };
+
+    const onConnect = (e: GamepadEvent) => {
+      const name = padDisplayName(e.gamepad.id);
+      setPadName(name);
+      showToast(`🎮 ${name} conectado — A confirma, Menu (☰) abre o menu.`, 3400);
+    };
+    const onDisconnect = () => {
+      prevButtons = [];
+      aHeldInGame = false;
+    };
+    const onPointerOrKey = () => {
+      if (padActiveRef.current) setPadActive(false);
+    };
+    window.addEventListener("gamepadconnected", onConnect);
+    window.addEventListener("gamepaddisconnected", onDisconnect);
+    window.addEventListener("pointerdown", onPointerOrKey);
+    window.addEventListener("keydown", onPointerOrKey);
+    raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("gamepadconnected", onConnect);
+      window.removeEventListener("gamepaddisconnected", onDisconnect);
+      window.removeEventListener("pointerdown", onPointerOrKey);
+      window.removeEventListener("keydown", onPointerOrKey);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
 
   // ---- pointer handling ----
   const cellAt = (sx: number, sy: number) => {
@@ -3141,6 +3605,43 @@ export function App() {
         },
         "Só no criativo: dispensa postes e cabos enquanto estiver ligada.",
         !s.creative)}
+      {/* manual do controle: botões desenhados + função de cada um;
+          com controle conectado, o botão apertado acende aqui */}
+      <div className="rounded-lg border-2 border-black/65 bg-[#22262c] p-3">
+        <h3 className="text-[14px] font-bold">🎮 Controle (Xbox e outros)</h3>
+        <p className="mt-0.5 text-[12px] leading-snug text-white/60">
+          {padName
+            ? `Conectado: ${padName}. Aperte um botão e veja o destaque aqui no manual.`
+            : "Nenhum controle conectado. Conecte por USB/Bluetooth (ou abra o jogo no navegador do Xbox) e aperte um botão."}
+        </p>
+        {PAD_MANUAL.map((group) => (
+          <div key={group.title} className="mt-2.5">
+            <p className="text-[11px] font-bold uppercase tracking-wide text-white/45">{group.title}</p>
+            <div className="mt-1 flex flex-col gap-1">
+              {group.entries.map((entry) => {
+                const pressedNow = padPressed.includes(entry.id);
+                return (
+                  <div
+                    key={`${group.title}-${entry.label}`}
+                    className={`flex items-start gap-2.5 rounded-md px-1.5 py-1 ${pressedNow ? "bg-[#c9a227]/20" : ""}`}
+                  >
+                    <span className="grid w-11 shrink-0 place-items-center pt-0.5">
+                      <PadGlyphChip glyph={entry.id} pressed={pressedNow} />
+                    </span>
+                    <p className="min-w-0 text-[12.5px] leading-snug text-white/80">
+                      <b className="text-white">{entry.label}</b> — {entry.fn}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+        <p className="mt-2.5 text-[12px] leading-snug text-white/55">
+          Na tela inicial e nos menus: D-pad ou analógico esquerdo navega entre os botões, <b>A</b> confirma e <b>B</b> volta.
+          Esteira, cano, cabo e trilho: <b>A</b> começa o traçado, analógico/D-pad traça, <b>A</b> constrói.
+        </p>
+      </div>
     </div>
   );
 
@@ -3295,6 +3796,7 @@ export function App() {
             <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
               <path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4" />
             </svg>
+            {padActive && <PadGlyphChip glyph="x" small />}
             {tool === "blueprintPaste" ? "Girar módulo" : `Girar · ${DIR_NAMES[dir]}`}
           </button>
         )}
@@ -3389,7 +3891,7 @@ export function App() {
         )}
 
         {selected && (
-          <section aria-label={`Painel da ${BUILDING_LABEL[selected.kind]}`} className="absolute inset-x-2 bottom-2 z-20 max-h-[52%] overflow-y-auto rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-3 shadow-xl">
+          <section data-pad-scope aria-label={`Painel da ${BUILDING_LABEL[selected.kind]}`} className="absolute inset-x-2 bottom-2 z-20 max-h-[52%] overflow-y-auto rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-3 shadow-xl">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-[16px] font-bold leading-tight">
@@ -3683,7 +4185,7 @@ export function App() {
         )}
 
         {!selected && selBelt && selectedBelt && (
-          <section aria-label="Painel da esteira" className="absolute inset-x-2 bottom-2 z-20 rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-3 shadow-xl">
+          <section data-pad-scope aria-label="Painel da esteira" className="absolute inset-x-2 bottom-2 z-20 rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-3 shadow-xl">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-[16px] font-bold leading-tight">
@@ -3740,6 +4242,26 @@ export function App() {
           </section>
         )}
 
+        {padActive && !selected && !optionsFor && (
+          <div
+            role="status"
+            aria-label="Dicas do controle"
+            className={`pointer-events-none absolute ${s.showDpad ? "bottom-[7.75rem]" : "bottom-3"} left-1/2 z-20 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-black/70 bg-[#22262c]/92 px-3 py-1.5 text-[11px] font-bold text-white/85 shadow-lg`}
+          >
+            {pendingPlacement ? (
+              <><PadGlyphChip glyph="a" small /> confirmar · <PadGlyphChip glyph="b" small /> cancelar seleção</>
+            ) : tracingRef.current ? (
+              <><PadGlyphChip glyph="a" small /> construir · <PadGlyphChip glyph="b" small /> cancelar traçado</>
+            ) : relocateInfo ? (
+              <><PadGlyphChip glyph="a" small /> soltar aqui · <PadGlyphChip glyph="b" small /> devolver</>
+            ) : tool === "move" ? (
+              <><PadGlyphChip glyph="a" small /> selecionar · segurar <PadGlyphChip glyph="a" small /> opções · <PadGlyphChip glyph="y" small /> aba</>
+            ) : (
+              <><PadGlyphChip glyph="a" small /> colocar · <PadGlyphChip glyph="x" small /> girar · <PadGlyphChip glyph="b" small /> voltar</>
+            )}
+          </div>
+        )}
+
         {toast && !demolishInfo && (
           <div role="status" className={`absolute left-1/2 z-30 w-max max-w-[88%] -translate-x-1/2 rounded-md border border-black/70 bg-[#2b2f36]/95 px-2.5 py-1 text-center text-[11.5px] font-bold shadow-lg ${relocateInfo ? "top-[68px]" : "top-2"}`}>
             {toast}
@@ -3785,8 +4307,11 @@ export function App() {
                 type="button"
                 aria-label="Cancelar seleção da área"
                 onClick={cancelPendingPlacement}
-                className="grid h-12 w-12 place-items-center rounded-full border-2 border-black/70 bg-[#5a2b2e]/95 text-[18px] font-bold text-[#ffb3b5] shadow-xl active:bg-[#6e3539]"
+                className="relative grid h-12 w-12 place-items-center rounded-full border-2 border-black/70 bg-[#5a2b2e]/95 text-[18px] font-bold text-[#ffb3b5] shadow-xl active:bg-[#6e3539]"
               >
+                {padActive && (
+                  <span className="absolute -left-2 -top-2"><PadGlyphChip glyph="b" small /></span>
+                )}
                 ✕
               </button>
               <button
@@ -3799,6 +4324,7 @@ export function App() {
                     : "border-black/70 bg-[#4a4f57]/95 text-white/70 active:bg-[#565c65]"
                 }`}
               >
+                {padActive && <PadGlyphChip glyph="a" small />}
                 <span aria-hidden className="text-[20px] leading-none">✓</span>
                 {confirmLabel}
               </button>
@@ -3808,6 +4334,7 @@ export function App() {
 
         {optionsFor && optionsBuilding && (
           <div
+            data-pad-scope
             role="menu"
             aria-label={`Opções: ${BUILDING_LABEL[optionsBuilding.kind]}`}
             className="absolute z-30 w-[228px] rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-2 shadow-xl"
@@ -4044,6 +4571,7 @@ export function App() {
                 Só sai tocando aqui de novo ou com Esc no PC. Arrastar e dar zoom não sai.
               </span>
             </button>
+            <button type="button" aria-label={paused ? "Continuar a simulação pelo menu" : "Pausar a simulação pelo menu"} onClick={() => { setPaused(!paused); gameAudio.select(); }} className="action-btn !py-3 text-left">{paused ? "▶ Continuar simulação" : "❚❚ Pausar simulação"}</button>
             <button type="button" aria-label="Rever tutorial" onClick={() => { setOverlay(null); setTutorialStep(0); }} className="action-btn !py-3 text-left">Rever tutorial</button>
             <button type="button" aria-label="Abrir painel de produção" onClick={() => setOverlay("production")} className="action-btn !py-3 text-left">Produção e gráfico</button>
             <button type="button" aria-label="Abrir blueprints" onClick={() => setOverlay("blueprints")} className="action-btn !py-3 text-left">Blueprints ({s.blueprints.length})</button>
@@ -4494,36 +5022,105 @@ export function App() {
       {overlay === "help" && (
         <Overlay label="Ajuda" onClose={() => setOverlay(null)}>
           <h2 className="text-xl font-bold">Como jogar</h2>
-          <div className="mt-2 max-h-[58vh] space-y-2.5 overflow-y-auto pr-1 text-[14px] leading-relaxed text-white/85">
-            <p><b>Objetivo:</b> relaxar montando máquinas e subir a grade de evolução 1→7. Siga as missões no topo e o objetivo do seu nível na tela Progresso.</p>
-            <p><b>Interface:</b> o botãozinho ▼ no canto da barra de construção minimiza o menu de máquinas para o mapa tomar a tela (▲ Máquinas reabre do mesmo jeito; tecla H no PC). Sete abas embaixo (Máquinas, Energia, Transporte, Fluidos, Avançado, Editar, Extra), cada botão com ícone, nome curto e custo; 🔒 mostra o nível/pesquisa que falta. HUD mostra a rede de energia principal (ou a da máquina selecionada) e avisa se outra rede está lenta ou se há máquina sem ligação. Demolir fica só na aba Editar. No menu (☰) ficam tela cheia e configurações.</p>
-            <p><b>Tela cheia:</b> botão no menu do jogo (☰ → ⛶ Tela cheia). Ela só sai tocando no botão de novo ou apertando Esc no PC — arrastar, rolar e dar zoom não sai. Câmera, ferramenta e mundo ficam como estavam.</p>
-            <p><b>Colocar máquinas — três jeitos:</b> <b>dedo:</b> encoste e arraste, o fantasma verde/vermelho fica acima do dedo com o custo; ao soltar, a área trava com moldura dourada — toque no botão verde <b>✓ Colocar aqui</b> para colocar exatamente ali, no ✕ para cancelar a seleção, ou arraste de novo para ajustar; <b>D-pad:</b> cursor célula a célula (segurar repete cada vez mais rápido) travando a área, botão ✓ ou centro do D-pad confirma; <b>mouse:</b> clique/arraste trava a área, ✓ ou um segundo clique nela confirma, Enter também. Nos três a ferramenta continua selecionada para colocar várias seguidas; Girar/R gira a saída antes de confirmar; Esc, botão direito ou o ✕ da ferramenta cancela. Esteira/cano: arraste traçando (Shift trava em linha reta; Shift+clique continua reto da última ponta) ou trace com o D-pad entre dois ✓.</p>
-            <p><b>Demolir e desfazer (aba Editar):</b> toque/clique direto apaga na hora, inclusive máquina grande. Arrastando, você pinta a linha/área: a prévia vermelha mostra o que sai e o reembolso total, e só apaga quando solta — silo e tanque grande (2×2) ficam protegidos no arrasto, destacados em laranja, e só saem com toque direto. Com o D-pad, o primeiro ✓ começa a prévia e o segundo apaga. Depois de colocar, demolir ou mover, o botão ↩ Desfazer (ou Ctrl+Z) volta a última edição.</p>
-            <p><b>Mover construção (aba Editar, grátis):</b> toque numa máquina, baú, silo, tanque, gerador ou poste para levantar e posicione no novo lugar igual a construir — dedo arrastando com o fantasma acima do dedo e soltando para travar a área (toque simples só levanta), D-pad célula a célula, ou mouse clicando/arrastando — nos três, o botão verde <b>✓ Soltar aqui</b> confirma o lugar exato (Enter, centro do D-pad ou segundo clique também), e o ✕ devolve ao lugar original. Vai tudo junto: itens dentro do baú/silo, buffers e receita da máquina, fluido do tanque, combustível, nível e rotação (dá para girar durante o mover). Lugar inválido fica vermelho e não confirma; Esc, botão direito ou o ✕ da faixa devolve a construção ao lugar original, intacta. Esteiras, canos e cabos ligados não acompanham: ficam onde estão (o fio do cabo volta pro estoque) e é só encostar/ligar de novo no lugar novo.</p>
-            <p><b>Segurar abre opções:</b> na ferramenta Câmera, pressione e segure sobre uma máquina, baú ou objeto — dedo ou mouse segurando, ✓ do D-pad segurado ou Enter segurado no PC — e abre uma abinha junto ao objeto com <b>Mover</b> (entra no modo mover já levantado), <b>Girar</b> (mostra a seta da saída atual e para onde vai girar, com a seta dourada visível no mapa; dá para girar várias vezes) e <b>Deletar</b> (mesmo cuidado do demolir: reembolso total e ↩ desfazer). Toque/clique curto continua abrindo as informações, arrastar continua passeando a câmera, e tocar fora ou Esc fecha a abinha. A aba Editar continua existindo com Mover e Demolir.</p>
-            <p><b>Grade de construção:</b> com uma ferramenta selecionada aparece a grade suave com linhas mestras douradas a cada 5 células e a célula do fantasma destacada; some no zoom amplo e sem ferramenta. Liga/desliga nas configurações do menu ou com a tecla G.</p>
-            <p><b>Postes, cabos e redes:</b> máquina só funciona dentro do raio de um poste (círculo dourado ao posicionar/selecionar o poste) ligado por cabos a um gerador. Ferramenta Cabo (aba Energia): arraste de um poste/gerador/acumulador a outro, toque nos dois, ou use o D-pad com ✓ nos dois pontos — o círculo tracejado mostra o alcance (8 células; 14 no poste grande, pesquisa do nível 4) e custa 1 fio por célula. Cada rede separada tem produção/consumo próprios: sobrecarga desacelera só aquela rede. Selo laranja com raio cortado = sem ligação; selo vermelho = sem energia na rede. Tocar num poste mostra a rede dele; tocar num cabo também. Demolir poste/cabo (aba Editar) devolve o custo e nunca apaga máquinas — elas só desligam. Esteiras e canos não consomem energia.</p>
-            <p><b>D-pad de posicionar:</b> no celular ele move um cursor dourado célula a célula (segurar repete, acelerando de leve) e o botão central ✓ confirma: coloca a máquina (a ferramenta fica para a próxima), começa/termina o traçado de esteira ou cano, liga o cabo entre dois postes/geradores, pinta piso, marca/apaga a prévia de demolição, levanta/solta construção na ferramenta Mover ou seleciona; na ferramenta Câmera, segurar o ✓ sobre uma construção abre as opções (Mover/Girar/Deletar). A câmera acompanha o cursor. Liga/desliga na aba Extra ou no menu — quem escolhe é você.</p>
-            <p><b>Zoom amplo:</b> pinça, rodinha ou +/−; o botão ⤢ afasta até ver a fábrica inteira (160×160) de uma vez, com desenho simplificado para não travar — máquinas viram blocos coloridos com pontinho de estado (verde trabalhando, laranja sem ligação, vermelho sem energia) e os cabos viram traço fino. ⌂ volta à base.</p>
-            <p><b>Grade 1→7:</b> 1 Água (15 MW) → 2 Carvão (30, esteira N2/divisor/misturador/estrutura) → 3 Óleo (50, plástico/borracha/circuito) → 4 Combustível, quartzo e ouro (90, esteira N3, máquinas N2, circuito avançado) → 5 Nuclear (250, titânio, montadora, urânio e resíduo) → 6 Fusão (600, cristais de energia, esteira N4, drone rápido, acumulador, computador quântico) → 7 Vazio (1.500, matéria exótica nos cantos, antimatéria e o Núcleo da Fábrica). Cada nível pede entregar um objetivo no Terminal; as pesquisas ficam na mesma tela Progresso, por nível. Depois do Núcleo, modo livre com pedidos infinitos.</p>
-            <p><b>Custos suaves:</b> construir gasta itens do inventário, dos baús, do silo e do terminal de estoque. Demolir (aba Editar) devolve 100% do custo e o conteúdo guardado. Sobrecarga só desacelera aquela rede, nunca destrói; nada tem prazo.</p>
-            <p><b>Armazenamento grande (pesquisa, nível 3):</b> silo 2×2 guarda 5.000 itens, paga construções com o estoque dele e devolve itens pela seta de saída; tanque grande 2×2 guarda 2.000 de água ou petróleo por canos em qualquer lado.</p>
-            <p><b>Robôs ajudantes:</b> um robozinho já mora na fábrica, o 2º libera no nível 3 e o 3º no nível 6. Eles levam até 5 de combustível a geradores famintos (do baú/silo mais próximo ou do seu estoque) e esvaziam máquinas com a saída cheia para o armazenamento mais próximo. Liga/desliga a qualquer hora na aba Extra ou nas configurações — todos de uma vez ou um por um; desligado, o robô volta pra base e estaciona, e retoma a tarefa ao religar.</p>
-            <p><b>Ferrovia (pesquisa nível 4):</b> na aba Transporte, arraste <b>Trilho</b> traçando a linha com curvas (dedo, mouse ou D-pad, igual esteira; tecla T no PC) e coloque <b>Estações</b> encostadas nos trilhos. Uma estação em modo <b>Carga</b> (faixa dourada) recebe itens das esteiras; outra em modo <b>Descarga</b> (faixa ciano) recebe do trem e empurra pela seta para a esteira. Compre o trem no painel da estação: ele carrega até 50 itens de um tipo, entrega e volta vazio, sem gastar energia — perto dele você ouve as rodas nos trilhos e o apito ao partir. Linha quebrada? O trem espera com a carga, nada se perde. Demolir trilho/estação fica na aba Editar, com reembolso.</p>
-            <p><b>Clima suave:</b> chuva leve e vento passam de vez em quando, só atmosfera (som discreto incluso), sem mudar a produção. Desliga nas configurações se preferir céu sempre limpo.</p>
-            <p><b>Som das máquinas:</b> cada máquina tem seu som (fornalha crepitando, mineradora batendo, gerador zumbindo, refinaria borbulhando, reator com hum grave) e o volume cai com a distância da câmera — perto ouve, longe some. O trem idem. Mudo e volume geral continuam no menu.</p>
-            <p><b>Vários mundos:</b> na tela inicial, <b>Saves</b> mostra 6 slots — cada um é um mundo separado com nome, nível e data. Crie um novo mundo num slot vazio sem apagar o atual, carregue outro quando quiser (o aberto salva antes), renomeie com o ✏️ e apague só com confirmação. No menu do jogo também tem o atalho 💾 Mundos salvos.</p>
-            <p><b>Relatório da fábrica (aba Extra):</b> produção total por minuto, cada rede com produção/consumo e gargalos detectados (sem ligação, sem energia, saída cheia, falta de ingrediente, gerador faminto, esteira saturada) com sugestão curta e botão Ver que leva a câmera até o problema.</p>
-            <p><b>Modo criativo (menu):</b> construir e pesquisar grátis, estoque intocado e construções permanecem ao voltar ao modo normal. Pedidos, missões, conquistas e objetivos de nível pausam no criativo; demolir nele não devolve itens. A energia infinita é um interruptor separado do criativo: ligada, dispensa postes e cabos; desligada, os cabos valem normalmente. O selo ✦ Criativo aparece no canto do mapa enquanto ativo.</p>
-            <p><b>Fluidos:</b> canos levam água OU petróleo, nunca misturam; tanque guarda 200. Bomba no poço azul, extrator no poço preto, refinaria faz plástico/borracha/combustível, e o reator nuclear bebe água de resfriamento por cano.</p>
-            <p><b>Esteiras e junções:</b> arraste ou trace com o D-pad, com curvas. N2 laranja (2×), N3 ciano (3×), N4 roxa (a mais rápida, usa borracha). Arraste por cima das antigas para melhorar. Divisor reparte 1→3, misturador junta 3→1; setas amarelas são saída, azuis entrada. Junção em T ou cruz também conecta: o caminho da frente é o principal e sempre tem preferência, mas se a máquina da frente está cheia/parada ou a esteira da frente está travada, o item espera um instante encostado e <b>desvia por transbordo</b> para outra esteira ligada ao lado (setinha dourada na junção mostra os sentidos possíveis) ou para uma máquina/baú encostado ao lado que aceite o item — sem duplicar nem perder nada. Se a frente é fim de linha, ele vira direto para o ramo. Para não girar em círculo para sempre: nunca desvia contra o fluxo de uma esteira que entra na junção, e depois de vários desvios seguidos sem um trecho longo pelo caminho principal ele volta a esperar só o principal.</p>
-            <p><b>Receitas:</b> construtora faz placa, fio, parafuso, placa reforçada, cabo, estrutura, cristal, circuito e circuito avançado. A montadora (N5) junta 3 ingredientes: liga de titânio, célula de urânio, bateria e computador quântico. A montadora avançada (N7) faz antimatéria e o Núcleo.</p>
-            <p><b>Consumo:</b> mineradora 5 MW, fornalha/construtora 8, montadora 20, montadora avançada 35, bomba 3, extrator 10, refinaria 12, drone 8, divisor/misturador 1 — sempre da rede do poste que cobre a máquina. Esteira e cano não consomem. O acumulador, ligado por cabo, guarda o que sobra na rede dele e devolve até 120 MW nos picos.</p>
-            <p><b>Blueprints:</b> aba Editar → Blueprints → selecionar área arrastando ou com o D-pad (confirma os dois cantos). Postes e cabos dentro da área entram no módulo. Cole repetido pagando a soma das peças.</p>
-            <p><b>Dia/noite e som:</b> ciclo lento, máquinas acesas à noite; fixe o dia na aba Extra.</p>
-            <p><b>Atalhos no PC:</b> setas/WASD movem o cursor (Shift = 5 células; na ferramenta Câmera, passeiam a câmera), Enter confirma (segurado, na Câmera, abre opções da construção do cursor; O abre as opções direto), R gira, F tela cheia, X demolir, V mover construção, B esteira, P cano, M câmera, G grade, Ctrl+Z desfaz, H minimiza o menu de máquinas, +/− zoom, espaço pausa, Esc cancela/fecha (e sai da tela cheia), botão direito cancela a ferramenta.</p>
-            <p><b>Save:</b> automático em cada slot, com nível e desbloqueios preservados. Fábricas de antes dos cabos ganharam postes e cabos de graça ligando tudo, para nada parar de funcionar. Na tela inicial ficam Continuar, Saves (6 mundos: criar, carregar, renomear e apagar com confirmação), Novo Jogo e o botão pequeno de Configurações no canto.</p>
+          <p className="mt-1 text-[13.5px] leading-relaxed text-white/65">
+            Um jogo calmo de montar máquinas. Sem prazo, sem derrota — monte no seu ritmo.
+          </p>
+          <div className="mt-4 max-h-[62vh] space-y-5 overflow-y-auto pr-1 text-[14px] leading-relaxed text-white/85">
+            <section aria-label="O objetivo">
+              <h3 className="text-[15px] font-bold text-[#ffd970]">🎯 O objetivo</h3>
+              <p className="mt-1.5">
+                Monte uma fábrica que se alimenta sozinha e suba os <b>7 níveis de energia</b>, da Água ao Vazio.
+                As missões no topo guiam o caminho; cada nível pede uma entrega no Terminal.
+                No fim fica o Núcleo da Fábrica — depois dele, modo livre.
+              </p>
+            </section>
+
+            <section aria-label="Primeiros passos">
+              <h3 className="text-[15px] font-bold text-[#ffd970]">🌱 Primeiros passos</h3>
+              <ol className="mt-1.5 list-decimal space-y-1 pl-5">
+                <li>Coloque uma <b>Mineradora</b> sobre um nó de minério (ferro bege, cobre laranja, carvão preto).</li>
+                <li>Ligue uma <b>Esteira</b> da mineradora até uma <b>Fornalha</b> — ela transforma minério em lingote.</li>
+                <li>Leve o lingote até um <b>Baú</b> ou uma <b>Construtora</b> (placa, fio, parafuso…).</li>
+                <li>Dê energia: <b>Gerador</b> + <b>Poste</b> perto das máquinas, ligados por <b>Cabo</b>.</li>
+              </ol>
+              <p className="mt-1.5">A seta amarela de cada máquina é a saída. Toque numa máquina para ver receita e estado.</p>
+            </section>
+
+            <section aria-label="Construir">
+              <h3 className="text-[15px] font-bold text-[#ffd970]">🔨 Construir</h3>
+              <ul className="mt-1.5 list-disc space-y-1 pl-5">
+                <li>Escolha a ferramenta nas abas de baixo. 🔒 mostra o nível ou a pesquisa que falta.</li>
+                <li>Arraste com o dedo ou o mouse (ou ande com o D-pad) até o lugar certo e confirme no botão verde <b>✓ Colocar aqui</b>. O ✕ cancela.</li>
+                <li><b>Girar</b> muda a direção da saída antes de confirmar.</li>
+                <li>Esteira, cano, cabo e trilho: arraste traçando o caminho, com curvas.</li>
+                <li><b>Segure</b> sobre uma construção para abrir <b>Mover · Girar · Deletar</b>.</li>
+                <li>Demolir devolve <b>100% do custo</b> e o conteúdo guardado. Errou? <b>↩ Desfazer</b> volta a última edição.</li>
+              </ul>
+            </section>
+
+            <section aria-label="Energia e níveis">
+              <h3 className="text-[15px] font-bold text-[#ffd970]">⚡ Energia e níveis</h3>
+              <p className="mt-1.5">
+                Máquina só funciona dentro do raio de um poste ligado por cabos a um gerador.
+                Selo laranja = sem ligação; vermelho = sem energia. Sobrecarga só desacelera aquela rede.
+              </p>
+              <ul className="mt-2 space-y-1">
+                <li><b>1 · Água</b> — 15 MW · ferro, cobre, carvão</li>
+                <li><b>2 · Carvão</b> — 30 MW · esteira rápida, divisor, drone</li>
+                <li><b>3 · Óleo</b> — 50 MW · petróleo, plástico, borracha, circuito</li>
+                <li><b>4 · Combustível</b> — 90 MW · quartzo, ouro, ferrovia</li>
+                <li><b>5 · Nuclear</b> — 250 MW · titânio, urânio, montadora</li>
+                <li><b>6 · Fusão</b> — 600 MW · cristais de energia, acumulador</li>
+                <li><b>7 · Vazio</b> — 1.500 MW · matéria exótica e o Núcleo</li>
+              </ul>
+              <p className="mt-1.5">Objetivo do nível e pesquisas ficam em <b>Extra → Progresso</b>.</p>
+            </section>
+
+            <section aria-label="Transporte">
+              <h3 className="text-[15px] font-bold text-[#ffd970]">🚚 Transporte</h3>
+              <ul className="mt-1.5 list-disc space-y-1 pl-5">
+                <li><b>Esteiras</b> levam itens; versões mais rápidas vêm nos níveis. Se a frente encher, o item desvia pelo ramo do lado.</li>
+                <li><b>Divisor</b> reparte 1→3; <b>Misturador</b> junta 3→1.</li>
+                <li><b>Canos</b> levam água ou petróleo (nunca misturam) para tanques e refinaria.</li>
+                <li><b>Drone</b> voa com itens entre duas estações de drone.</li>
+                <li><b>Trem</b> (nível 4) leva até 50 itens entre estações ligadas por trilho.</li>
+              </ul>
+            </section>
+
+            <section aria-label="Robôs e relatório">
+              <h3 className="text-[15px] font-bold text-[#ffd970]">🤖 Robôs e relatório</h3>
+              <p className="mt-1.5">
+                Um robozinho ajuda desde o início (+1 no nível 3, +1 no nível 6): leva combustível a
+                geradores famintos e esvazia máquinas cheias. Liga e desliga na aba Extra ou nas configurações.
+              </p>
+              <p className="mt-1.5">
+                O <b>Relatório da fábrica</b> (aba Extra) mostra produção, redes de energia e gargalos,
+                com botão para levar a câmera até o problema.
+              </p>
+            </section>
+
+            <section aria-label="Controles">
+              <h3 className="text-[15px] font-bold text-[#ffd970]">🎮 Controles</h3>
+              <ul className="mt-1.5 list-disc space-y-1 pl-5">
+                <li><b>Dedo:</b> arrastar passeia a câmera; pinça dá zoom. Toque curto abre informações.</li>
+                <li><b>Mouse e teclado:</b> WASD/setas movem, R gira, Enter confirma, Esc cancela, espaço pausa, F tela cheia.</li>
+                <li><b>D-pad da tela:</b> move o cursor célula a célula; o ✓ central confirma.</li>
+                <li><b>Controle (Xbox e outros):</b> analógico/D-pad move, A confirma, B volta, X gira, LT/RT zoom.
+                  O manual completo, com o desenho de cada botão, fica nas <b>Configurações</b>.</li>
+              </ul>
+            </section>
+
+            <section aria-label="Mundos salvos e modo criativo">
+              <h3 className="text-[15px] font-bold text-[#ffd970]">💾 Mundos e modo criativo</h3>
+              <p className="mt-1.5">
+                O jogo salva sozinho. Na tela inicial, <b>Saves</b> guarda até 6 mundos separados —
+                criar, carregar, renomear e apagar (sempre com confirmação).
+              </p>
+              <p className="mt-1.5">
+                No menu (☰), o <b>modo criativo</b> constrói e pesquisa de graça para testar ideias;
+                desligando, a fábrica continua de onde estava.
+              </p>
+            </section>
           </div>
           <p className="mt-3 text-center text-[12px] text-white/50"><a href="https://github.com/RichardLeichter" target="_blank" rel="noreferrer" aria-label="Criado por r_leichter — abrir GitHub do criador em nova aba" className="underline decoration-white/30 underline-offset-2 active:text-white/80">Criado por r_leichter</a></p>
         </Overlay>
@@ -4610,6 +5207,7 @@ export function App() {
       {/* tela inicial */}
       {showTitle && (
         <div
+          data-pad-scope
           className="fixed inset-0 z-40 flex flex-col items-center overflow-y-auto bg-[#1c1f24] px-6 py-6 text-center"
           role="dialog"
           aria-label="Tela inicial do BoxFactory"
@@ -4628,49 +5226,8 @@ export function App() {
           >
             <span aria-hidden className="text-[15px] leading-none">⚙</span> Configurações
           </button>
-          {/* cubinhos voxel */}
-          <div className="mb-4 mt-auto flex items-end gap-1.5" aria-hidden>
-            {["#4c9a3f", "#8a8f98", "#c9a227", "#b0653a", "#4c9a3f"].map((c, i) => (
-              <span
-                key={i}
-                className="block rounded-[3px] border-2 border-black/70"
-                style={{
-                  width: i === 2 ? 30 : 22,
-                  height: i === 2 ? 30 : 22,
-                  background: `linear-gradient(180deg, ${c} 0 38%, rgba(0,0,0,0.28) 38% 100%), ${c}`,
-                  boxShadow: "inset 0 3px 0 rgba(255,255,255,0.35), 0 3px 0 rgba(0,0,0,0.55)",
-                }}
-              />
-            ))}
-          </div>
-          {/* logo: o "o" de Box é uma fornalha acesa; esteira, engrenagens e poste enfeitam */}
-          <div className="relative max-w-full px-1 pt-9">
-            {/* poste com fio e faísca sobre o nome */}
-            <svg className="pointer-events-none absolute inset-x-0 top-0 h-10 w-full" viewBox="0 0 600 60" preserveAspectRatio="none" aria-hidden>
-              <path d="M26 6 Q300 52 574 12" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2.5" />
-              <path d="M26 2v56M10 12h32" stroke="#8a6b45" strokeWidth="6" strokeLinecap="round" />
-              <circle cx="26" cy="8" r="4" fill="#ffc93c" />
-              <path d="M520 22l3 7 7 1-6 4 2 7-6-4-6 4 2-7-6-4 7-1z" fill="#ffd970" />
-            </svg>
-            {/* engrenagens no canto */}
-            <svg className="logo-gear pointer-events-none absolute -top-1 right-6 h-8 w-8 text-[#c9a227]" viewBox="0 0 100 100" aria-hidden>
-              <g fill="currentColor">
-                {[0, 45, 90, 135, 180, 225, 270, 315].map((a) => (
-                  <rect key={a} x="42" y="4" width="16" height="20" rx="3" transform={`rotate(${a} 50 50)`} />
-                ))}
-                <circle cx="50" cy="50" r="30" />
-              </g>
-              <circle cx="50" cy="50" r="13" fill="#1c1f24" />
-            </svg>
-            <svg className="logo-gear-rev pointer-events-none absolute right-0 top-5 h-6 w-6 text-[#8a8f98]" viewBox="0 0 100 100" aria-hidden>
-              <g fill="currentColor">
-                {[0, 45, 90, 135, 180, 225, 270, 315].map((a) => (
-                  <rect key={a} x="42" y="4" width="16" height="20" rx="3" transform={`rotate(${a} 50 50)`} />
-                ))}
-                <circle cx="50" cy="50" r="30" />
-              </g>
-              <circle cx="50" cy="50" r="13" fill="#1c1f24" />
-            </svg>
+          {/* logo: o "o" de Box é uma fornalha acesa; máquina, esteira e baú embaixo */}
+          <div className="relative mt-auto max-w-full px-1 pt-2">
             <h1
               className="flex items-end justify-center font-black leading-none tracking-tight"
               style={{
@@ -4715,39 +5272,193 @@ export function App() {
               </svg>
               <span aria-hidden>x<span className="text-[#ffc93c]">Factory</span></span>
             </h1>
-            {/* esteirinha com itens passando sob as letras */}
-            <div className="relative mt-1 h-[27px] overflow-hidden" aria-hidden>
+            {/* cena sob o nome: a máquina solta minérios, a esteira leva, o baú recebe */}
+            <svg className="logo-scene mt-0.5 block h-auto w-full" viewBox="0 0 600 148" aria-hidden>
+              <defs>
+                <radialGradient id="sceneFire" cx="50%" cy="58%" r="55%">
+                  <stop offset="0%" stopColor="#fff3b0" />
+                  <stop offset="38%" stopColor="#ffb703" />
+                  <stop offset="72%" stopColor="#fb8500" />
+                  <stop offset="100%" stopColor="#9d0208" />
+                </radialGradient>
+                <clipPath id="sceneBeltClip">
+                  <rect x="112" y="112" width="384" height="16" rx="8" />
+                </clipPath>
+              </defs>
+              {/* sombra no chão */}
+              <ellipse cx="300" cy="139" rx="292" ry="7" fill="rgba(0,0,0,0.35)" />
+
+              {/* fumaça da chaminé */}
+              {[0, -1.1, -2.2].map((d) => (
+                <circle key={d} className="logo-smoke" cx="88" cy="16" r="7" fill="#ffffff" style={{ animationDelay: `${d}s` }} />
+              ))}
+
+              {/* máquina mineradora (cores da mineradora do jogo) */}
+              <g className="logo-machine-bob">
+                {/* chaminé */}
+                <rect x="78" y="16" width="20" height="26" rx="2" fill="#565d66" stroke="rgba(0,0,0,0.7)" strokeWidth="3" />
+                <rect x="72" y="10" width="32" height="9" rx="2" fill="#6b727c" stroke="rgba(0,0,0,0.7)" strokeWidth="3" />
+                {/* funil com minérios esperando */}
+                <polygon points="16,32 60,32 49,52 27,52" fill="#8a6d3b" stroke="rgba(0,0,0,0.7)" strokeWidth="3" strokeLinejoin="round" />
+                <rect x="24" y="23" width="13" height="13" rx="2.5" fill="#ffc93c" stroke="rgba(0,0,0,0.65)" strokeWidth="2.2" />
+                <rect x="39" y="20" width="13" height="13" rx="2.5" fill="#e07a3f" stroke="rgba(0,0,0,0.65)" strokeWidth="2.2" />
+                {/* corpo voxel */}
+                <rect x="14" y="50" width="104" height="78" rx="10" fill="#7d6234" stroke="rgba(0,0,0,0.75)" strokeWidth="3.5" />
+                <rect x="14" y="50" width="104" height="17" rx="8" fill="#c9a227" />
+                <rect x="14" y="112" width="104" height="16" rx="8" fill="#5d4a26" />
+                {[[25, 58], [107, 58], [25, 120], [107, 120]].map(([cx, cy]) => (
+                  <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="3.2" fill="#3a3f47" stroke="rgba(0,0,0,0.6)" strokeWidth="1.3" />
+                ))}
+                {/* janelinha acesa */}
+                <circle cx="50" cy="92" r="17" fill="#17130e" stroke="#c9a227" strokeWidth="4" />
+                <circle className="logo-furnace-glow" cx="50" cy="92" r="12" fill="url(#sceneFire)" />
+                {/* engrenagem girando na lateral */}
+                <g className="logo-machine-gear">
+                  <g fill="#c9a227" stroke="rgba(0,0,0,0.55)" strokeWidth="1.6">
+                    {[0, 60, 120, 180, 240, 300].map((a) => (
+                      <rect key={a} x="93" y="62" width="7" height="9" rx="1.6" transform={`rotate(${a} 96.5 84)`} />
+                    ))}
+                    <circle cx="96.5" cy="84" r="13" />
+                  </g>
+                  <circle cx="96.5" cy="84" r="5" fill="#5d4a26" />
+                </g>
+                {/* calha de saída apontando pra esteira */}
+                <polygon points="116,76 160,92 160,106 116,98" fill="#565d66" stroke="rgba(0,0,0,0.7)" strokeWidth="3" strokeLinejoin="round" />
+                <polygon points="116,76 160,92 160,97 116,84" fill="#6b727c" />
+              </g>
+
+              {/* esteira com ripas andando e roletes nas pontas */}
+              <g>
+                {[150, 292, 434].map((x) => (
+                  <rect key={x} x={x} y="127" width="9" height="11" fill="#2b2f36" stroke="rgba(0,0,0,0.65)" strokeWidth="2" />
+                ))}
+                <rect x="112" y="112" width="384" height="16" rx="8" fill="#22262c" stroke="rgba(0,0,0,0.7)" strokeWidth="3" />
+                <g clipPath="url(#sceneBeltClip)">
+                  <g className="logo-belt-stripes">
+                    {Array.from({ length: 24 }, (_, i) => 94 + i * 18).map((x) => (
+                      <rect key={x} x={x} y="114" width="7" height="12" rx="2" fill="rgba(255,255,255,0.20)" />
+                    ))}
+                  </g>
+                </g>
+                {[126, 482].map((cx) => (
+                  <g key={cx} className="logo-roller">
+                    <circle cx={cx} cy="120" r="6.5" fill="#3a3f47" stroke="rgba(0,0,0,0.7)" strokeWidth="2.2" />
+                    <path d={`M${cx - 5} 120h10M${cx} 115v10`} stroke="#c9a227" strokeWidth="2.2" strokeLinecap="round" />
+                  </g>
+                ))}
+              </g>
+
+              {/* minérios viajando: saem da calha, andam na esteira, caem no baú */}
               {[
                 { c: "#d7dbe0", d: "0s" },
-                { c: "#e07a3f", d: "2.3s" },
-                { c: "#ffc93c", d: "4.6s" },
-              ].map((it, i) => (
-                <span
-                  key={i}
-                  className="logo-belt-item absolute bottom-[13px] left-0 block h-[13px] w-[13px] rounded-[3px] border-2 border-black/70"
-                  style={{ background: `linear-gradient(180deg, rgba(255,255,255,0.45) 0 35%, rgba(0,0,0,0.22) 35% 100%), ${it.c}`, animationDelay: it.d }}
-                />
+                { c: "#e07a3f", d: "-2.8s" },
+                { c: "#ffc93c", d: "-5.6s" },
+              ].map((it) => (
+                <g key={it.c} className="logo-ore" style={{ animationDelay: it.d }}>
+                  <rect x="0" y="0" width="17" height="17" rx="3.5" fill={it.c} stroke="rgba(0,0,0,0.7)" strokeWidth="2.4" />
+                  <rect x="0" y="0" width="17" height="6" rx="3" fill="rgba(255,255,255,0.45)" />
+                  <circle cx="5.5" cy="11.5" r="1.7" fill="rgba(0,0,0,0.35)" />
+                  <circle cx="12" cy="13" r="1.4" fill="rgba(0,0,0,0.35)" />
+                </g>
               ))}
-              <div
-                className="absolute inset-x-0 bottom-0 h-[13px] rounded-md border-2 border-black/70 bg-[#22262c]"
-                style={{
-                  backgroundImage:
-                    "repeating-linear-gradient(90deg, rgba(255,255,255,0.20) 0 3px, transparent 3px 18px)",
-                }}
-              />
-            </div>
-          </div>
-          <p className="mt-3 max-w-xs text-[13.5px] leading-relaxed text-white/70">
-            Monte sua fábrica, ligue as esteiras e relaxe vendo tudo funcionar.
-          </p>
 
+              {/* baú recebendo (cores do baú do jogo); desenhado depois dos
+                  minérios pra eles sumirem atrás da frente ao cair dentro */}
+              <g>
+                <rect x="496" y="84" width="94" height="44" rx="6" fill="#9a6a35" stroke="rgba(0,0,0,0.75)" strokeWidth="3.5" />
+                <rect x="496" y="84" width="94" height="11" rx="5" fill="#b98548" />
+                <rect x="512" y="84" width="9" height="44" fill="#6e4a22" />
+                <rect x="565" y="84" width="9" height="44" fill="#6e4a22" />
+                {/* boca escura aberta */}
+                <rect x="501" y="75" width="84" height="12" rx="6" fill="#241708" stroke="rgba(0,0,0,0.7)" strokeWidth="2.5" />
+                {/* fechadura dourada */}
+                <rect x="535" y="95" width="16" height="18" rx="3" fill="#c9a227" stroke="rgba(0,0,0,0.65)" strokeWidth="2.4" />
+                <circle cx="543" cy="102" r="2.8" fill="#241708" />
+                <rect x="541.6" y="102" width="2.8" height="6" rx="1.4" fill="#241708" />
+                {/* dobradiças atrás (lado direito): a tampa abre inclinada
+                    para trás, longe da esteira, e o minério cai pela boca */}
+                <rect x="580" y="70" width="12" height="10" rx="2.5" fill="#6e4a22" stroke="rgba(0,0,0,0.7)" strokeWidth="2.2" />
+                {/* tampa aberta que bate a cada minério que cai */}
+                <g className="logo-chest-lid">
+                  <rect x="494" y="60" width="98" height="16" rx="7" fill="#b98548" stroke="rgba(0,0,0,0.75)" strokeWidth="3.5" />
+                  <rect x="512" y="60" width="9" height="16" fill="#6e4a22" />
+                  <rect x="565" y="60" width="9" height="16" fill="#6e4a22" />
+                  <rect x="494" y="60" width="98" height="6" rx="3" fill="rgba(255,255,255,0.22)" />
+                </g>
+              </g>
+
+              {/* +1 dourado a cada minério guardado */}
+              {["0s", "-2.8s", "-5.6s"].map((d) => (
+                <text
+                  key={d}
+                  className="logo-ore-plus"
+                  x="572"
+                  y="50"
+                  textAnchor="middle"
+                  fontSize="18"
+                  fontWeight="900"
+                  fill="#ffc93c"
+                  stroke="rgba(0,0,0,0.55)"
+                  strokeWidth="0.7"
+                  style={{ animationDelay: d }}
+                >
+                  +1
+                </text>
+              ))}
+            </svg>
+          </div>
           {/* menu principal organizado */}
-          <nav aria-label="Menu principal" className="mb-auto mt-6 flex w-full max-w-[300px] flex-col gap-2.5">
+          <nav aria-label="Menu principal" className="mb-auto mt-12 flex w-full max-w-[300px] flex-col gap-2.5">
+            <div className="relative w-full">
+              {/* robozinho ajudante andando sobre o botão principal (não bloqueia o toque) */}
+              <div
+                className="logo-robot-track pointer-events-none absolute inset-x-3 -top-[38px] z-10 h-[42px]"
+                style={{ containerType: "inline-size" }}
+                aria-hidden
+              >
+                <div className="logo-robot-walk absolute bottom-0 left-0 w-[44px]">
+                  <svg className="logo-robot-face block h-auto w-full" viewBox="0 0 64 62">
+                    <ellipse cx="32" cy="58" rx="17" ry="3.6" fill="rgba(0,0,0,0.35)" />
+                    <g className="logo-robot-bob">
+                      {/* itemzinho carregado na cabeça */}
+                      <rect x="38" y="2" width="13" height="13" rx="3" fill="#e07a3f" stroke="rgba(0,0,0,0.65)" strokeWidth="2.2" />
+                      <rect x="38" y="2" width="13" height="5" rx="2.4" fill="rgba(255,255,255,0.45)" />
+                      {/* antena com bolinha verde */}
+                      <path d="M26 16V6" stroke="#2e3238" strokeWidth="3.4" strokeLinecap="round" />
+                      <circle className="logo-robot-antenna" cx="26" cy="5" r="4.4" fill="#8fe388" stroke="rgba(0,0,0,0.55)" strokeWidth="1.6" />
+                      {/* bracinho balançando */}
+                      <g className="logo-robot-arm">
+                        <rect x="47" y="28" width="6" height="17" rx="3" fill="#c98f1f" stroke="rgba(0,0,0,0.55)" strokeWidth="1.8" />
+                        <circle cx="50" cy="46" r="4" fill="#2e3238" />
+                      </g>
+                      {/* corpo dourado voxel */}
+                      <rect x="13" y="16" width="38" height="30" rx="7" fill="#e8b13c" stroke="rgba(0,0,0,0.65)" strokeWidth="2.6" />
+                      <rect x="13" y="16" width="38" height="10" rx="5" fill="#f5cd6b" />
+                      <rect x="13" y="39" width="38" height="7" rx="3.5" fill="#c98f1f" />
+                      {/* olhão que pisca, olhando pra onde anda */}
+                      <g className="logo-robot-eye">
+                        <circle cx="35" cy="31" r="9" fill="#22262c" />
+                        <circle cx="37.5" cy="31" r="5.2" fill="#bfe3ff" />
+                        <circle cx="35.8" cy="28.8" r="1.9" fill="#ffffff" />
+                      </g>
+                      {/* bochecha */}
+                      <circle cx="19" cy="37" r="3" fill="rgba(224,122,63,0.55)" />
+                    </g>
+                    {/* rodinha única girando */}
+                    <g className="logo-robot-wheel">
+                      <circle cx="32" cy="51" r="8" fill="#2e3238" stroke="rgba(0,0,0,0.7)" strokeWidth="2.2" />
+                      <path d="M32 44v14M25 51h14" stroke="#c7d0d9" strokeWidth="2.6" strokeLinecap="round" />
+                      <circle cx="32" cy="51" r="2.4" fill="#c9a227" />
+                    </g>
+                  </svg>
+                </div>
+              </div>
             {hasSave ? (
               <button
                 type="button"
                 aria-label={ready ? "Continuar jogando BoxFactory" : "Carregando o BoxFactory"}
                 disabled={!ready}
+                data-pad-primary
                 onClick={enterGame}
                 className="w-full rounded-xl border-2 border-black/70 bg-[#c9a227] px-6 py-4 text-[19px] font-black tracking-wide text-black shadow-[0_5px_0_rgba(0,0,0,0.6)] transition-transform active:translate-y-1 active:shadow-[0_1px_0_rgba(0,0,0,0.6)] disabled:opacity-60"
               >
@@ -4758,12 +5469,14 @@ export function App() {
                 type="button"
                 aria-label={ready ? "Começar um novo jogo" : "Carregando o BoxFactory"}
                 disabled={!ready}
+                data-pad-primary
                 onClick={() => { gameAudio.unlock(); gameAudio.select(); newWorld(true); }}
                 className="w-full rounded-xl border-2 border-black/70 bg-[#c9a227] px-6 py-4 text-[19px] font-black tracking-wide text-black shadow-[0_5px_0_rgba(0,0,0,0.6)] transition-transform active:translate-y-1 active:shadow-[0_1px_0_rgba(0,0,0,0.6)] disabled:opacity-60"
               >
                 {ready ? "▶ NOVO JOGO" : "Carregando…"}
               </button>
             )}
+            </div>
             <button
               type="button"
               aria-label="Abrir saves"
@@ -4796,13 +5509,18 @@ export function App() {
               <span aria-hidden>?</span> Como jogar
             </button>
           </nav>
-          <p className="mt-6 pb-safe text-center text-[12px] text-white/45">
+          {padName && (
+            <p role="status" className="mt-5 flex items-center gap-1.5 text-center text-[12.5px] font-bold text-white/70">
+              🎮 {padName} conectado · <PadGlyphChip glyph="a" small /> continuar · D-pad navegar · <PadGlyphChip glyph="b" small /> voltar
+            </p>
+          )}
+          <p className={`${padName ? "mt-3" : "mt-6"} pb-safe text-center text-[12px] text-white/45`}>
             <a href="https://github.com/RichardLeichter" target="_blank" rel="noreferrer" aria-label="Criado por r_leichter — abrir GitHub do criador em nova aba" className="underline decoration-white/30 underline-offset-2 active:text-white/80">Criado por r_leichter</a>
           </p>
 
           {/* painel: saves — vários mundos, um por slot */}
           {titlePanel === "saves" && (
-            <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Saves">
+            <div data-pad-scope className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Saves">
               <div className="my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl">
                 <div className="flex items-center justify-between">
                   <h2 className="text-lg font-bold">💾 Mundos salvos</h2>
@@ -4938,7 +5656,7 @@ export function App() {
 
           {/* painel: confirmar novo jogo */}
           {titlePanel === "confirmNew" && (
-            <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Confirmar novo jogo">
+            <div data-pad-scope className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Confirmar novo jogo">
               <div className="my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl">
                 <h2 className="text-lg font-bold">Começar um novo jogo?</h2>
                 <p className="mt-2 text-[14px] leading-relaxed text-white/85">
@@ -4977,7 +5695,7 @@ export function App() {
 
           {/* painel: configurações */}
           {titlePanel === "settings" && (
-            <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Configurações">
+            <div data-pad-scope className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Configurações">
               <div className="my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl">
                 <div className="flex items-center justify-between">
                   <h2 className="text-lg font-bold">⚙ Configurações</h2>
@@ -5111,6 +5829,89 @@ function BufferLine({ label, rec }: { label: string; rec: Partial<Record<ItemId,
   );
 }
 
+function PadGlyphChip({
+  glyph,
+  pressed = false,
+  small = false,
+}: {
+  glyph: PadGlyph;
+  pressed?: boolean;
+  small?: boolean;
+}) {
+  const ring = pressed
+    ? "ring-2 ring-[#ffc93c] scale-110 brightness-125 shadow-[0_0_10px_rgba(255,201,60,0.65)]"
+    : "ring-1 ring-black/60";
+  const base = `inline-grid shrink-0 place-items-center font-black leading-none transition-transform ${ring}`;
+  const face: Partial<Record<PadGlyph, { bg: string; fg: string; label: string }>> = {
+    a: { bg: "#3f9e4d", fg: "#ffffff", label: "A" },
+    b: { bg: "#d64545", fg: "#ffffff", label: "B" },
+    x: { bg: "#3a7bd5", fg: "#ffffff", label: "X" },
+    y: { bg: "#e3b505", fg: "#1c1f24", label: "Y" },
+  };
+  const f = face[glyph];
+  if (f) {
+    return (
+      <span
+        aria-hidden
+        className={`${base} rounded-full ${small ? "h-5 w-5 text-[10px]" : "h-7 w-7 text-[13px]"}`}
+        style={{ background: f.bg, color: f.fg }}
+      >
+        {f.label}
+      </span>
+    );
+  }
+  if (glyph === "lb" || glyph === "rb" || glyph === "lt" || glyph === "rt") {
+    const trigger = glyph === "lt" || glyph === "rt";
+    return (
+      <span
+        aria-hidden
+        className={`${base} border border-white/25 bg-[#33383f] text-white/90 ${
+          trigger ? "rounded-t-lg rounded-b-md" : "rounded-md"
+        } ${small ? "h-5 px-1.5 text-[9px]" : "h-7 px-2 text-[11px]"} tracking-wide`}
+      >
+        {glyph.toUpperCase()}
+      </span>
+    );
+  }
+  if (glyph === "ls" || glyph === "rs" || glyph === "l3") {
+    return (
+      <span
+        aria-hidden
+        className={`${base} rounded-full border border-white/25 bg-[#33383f] text-white/90 ${
+          small ? "h-5 w-5 text-[8px]" : "h-9 w-9 text-[10px]"
+        }`}
+      >
+        <span className="flex flex-col items-center gap-0.5">
+          <span className={`rounded-full bg-[#c9a227] ${small ? "h-1 w-1" : "h-1.5 w-1.5"}`} />
+          {glyph.toUpperCase()}
+        </span>
+      </span>
+    );
+  }
+  if (glyph === "dpad") {
+    return (
+      <span
+        aria-hidden
+        className={`${base} rounded-md border border-white/25 bg-[#33383f] text-white/90 ${
+          small ? "h-5 w-5 text-[12px]" : "h-9 w-9 text-[19px]"
+        }`}
+      >
+        ✚
+      </span>
+    );
+  }
+  return (
+    <span
+      aria-hidden
+      className={`${base} rounded-full border border-white/25 bg-[#33383f] text-white/90 ${
+        small ? "h-5 w-7 text-[10px]" : "h-7 w-10 text-[13px]"
+      }`}
+    >
+      {glyph === "menu" ? "☰" : "⧉"}
+    </span>
+  );
+}
+
 function Overlay({
   label,
   onClose,
@@ -5121,7 +5922,7 @@ function Overlay({
   children: React.ReactNode;
 }) {
   return (
-    <div className="fixed inset-0 z-30 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label={label}>
+    <div data-pad-scope className="fixed inset-0 z-30 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label={label}>
       <div className="my-auto w-full max-w-md rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 shadow-2xl">
         {onClose && (
           <div className="mb-1 flex justify-end">

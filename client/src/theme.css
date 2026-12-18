@@ -109,23 +109,143 @@ body {
 @keyframes logo-spin {
   to { transform: rotate(360deg); }
 }
-@keyframes logo-spin-rev {
-  to { transform: rotate(-360deg); }
-}
 @keyframes logo-glow {
   0%, 100% { opacity: 0.75; }
   50% { opacity: 1; }
 }
-@keyframes logo-belt-move {
-  from { transform: translateX(-36px); }
-  to { transform: translateX(min(92vw, 600px)); }
+/* Cena da tela inicial: máquina solta minérios, esteira leva, baú recebe.
+   Ciclo de 8.4s com 3 minérios defasados de 2.8s (delays negativos no JSX). */
+@keyframes logo-ore-travel {
+  0% { transform: translate(116px, 76px) scale(0.55); opacity: 0; }
+  5% { transform: translate(138px, 84px) scale(1); opacity: 1; }
+  10% { transform: translate(152px, 92px) scale(1); opacity: 1; }
+  13% { transform: translate(160px, 96.5px) scale(1.06, 0.88); opacity: 1; }
+  16% { transform: translate(168px, 95px) scale(1); opacity: 1; }
+  76% { transform: translate(472px, 95px) scale(1); opacity: 1; }
+  83% { transform: translate(508px, 64px) rotate(20deg); opacity: 1; }
+  89% { transform: translate(528px, 70px) rotate(0deg); opacity: 1; }
+  93% { transform: translate(528px, 88px) scale(0.92); opacity: 0; }
+  100% { transform: translate(528px, 88px) scale(0.92); opacity: 0; }
 }
-.logo-gear { animation: logo-spin 14s linear infinite; transform-origin: center; }
-.logo-gear-rev { animation: logo-spin-rev 10s linear infinite; transform-origin: center; }
+@keyframes logo-ore-plus {
+  0%, 85% { transform: translateY(6px); opacity: 0; }
+  90% { transform: translateY(0); opacity: 1; }
+  96% { transform: translateY(-8px); opacity: 1; }
+  100% { transform: translateY(-13px); opacity: 0; }
+}
+/* Tampa do baú: dobradiça atrás (canto inferior direito), aberta
+   inclinada para trás, longe da esteira; bate quando o minério cai
+   dentro (26%, 60%, 93% do ciclo) */
+@keyframes logo-chest-lid {
+  0%, 21%, 31%, 55%, 65%, 88%, 98%, 100% { transform: rotate(17deg); }
+  26%, 60%, 93% { transform: rotate(5deg); }
+  28.5%, 62.5%, 95.5% { transform: rotate(23deg); }
+}
+@keyframes logo-belt-stripes {
+  from { transform: translateX(0); }
+  to { transform: translateX(18px); }
+}
+@keyframes logo-smoke {
+  0% { transform: translateY(0) scale(0.6); opacity: 0; }
+  25% { opacity: 0.32; }
+  100% { transform: translateY(-20px) translateX(5px) scale(1.6); opacity: 0; }
+}
+@keyframes logo-machine-bob {
+  from { transform: translateY(0); }
+  to { transform: translateY(1.4px); }
+}
 .logo-furnace-glow { animation: logo-glow 2.2s ease-in-out infinite; }
-.logo-belt-item { animation: logo-belt-move 7s linear infinite; }
+.logo-ore {
+  animation: logo-ore-travel 8.4s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+}
+.logo-ore-plus { animation: logo-ore-plus 8.4s linear infinite; opacity: 0; }
+.logo-chest-lid {
+  animation: logo-chest-lid 8.4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: 100% 100%;
+  transform: rotate(17deg);
+}
+.logo-belt-stripes { animation: logo-belt-stripes 0.3s linear infinite; }
+.logo-roller {
+  animation: logo-spin 0.63s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.logo-machine-gear {
+  animation: logo-spin 2.8s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.logo-smoke {
+  animation: logo-smoke 3.3s ease-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+}
+.logo-machine-bob { animation: logo-machine-bob 0.7s ease-in-out infinite alternate; }
+/* Robozinho andando sobre o botão principal da tela inicial */
+@keyframes logo-robot-walk {
+  0% { transform: translateX(0); }
+  46% { transform: translateX(calc(100cqw - 44px)); }
+  50% { transform: translateX(calc(100cqw - 44px)); }
+  96% { transform: translateX(0); }
+  100% { transform: translateX(0); }
+}
+@keyframes logo-robot-face {
+  0%, 46% { transform: scaleX(1); }
+  50%, 96% { transform: scaleX(-1); }
+  100% { transform: scaleX(1); }
+}
+@keyframes logo-robot-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2.6px); }
+}
+@keyframes logo-robot-eye {
+  0%, 91%, 100% { transform: scaleY(1); }
+  94% { transform: scaleY(0.12); }
+}
+@keyframes logo-robot-arm {
+  from { transform: rotate(-16deg); }
+  to { transform: rotate(18deg); }
+}
+.logo-robot-walk { animation: logo-robot-walk 13s ease-in-out infinite; }
+.logo-robot-face {
+  animation: logo-robot-face 13s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.logo-robot-bob { animation: logo-robot-bob 0.45s ease-in-out infinite; }
+.logo-robot-eye {
+  animation: logo-robot-eye 3.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.logo-robot-arm {
+  animation: logo-robot-arm 0.9s ease-in-out infinite alternate;
+  transform-box: fill-box;
+  transform-origin: 50% 8%;
+}
+.logo-robot-wheel {
+  animation: logo-spin 0.9s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.logo-robot-antenna { animation: logo-glow 1.8s ease-in-out infinite; }
+/* Aba escondida: congela a cena (efeito em App.tsx marca o <html>) */
+html[data-tab-hidden="1"] .logo-scene *,
+html[data-tab-hidden="1"] .logo-robot-track *,
+html[data-tab-hidden="1"] .logo-furnace-glow {
+  animation-play-state: paused !important;
+}
 @media (prefers-reduced-motion: reduce) {
-  .logo-gear, .logo-gear-rev, .logo-furnace-glow, .logo-belt-item { animation: none; }
+  .logo-furnace-glow, .logo-ore, .logo-ore-plus,
+  .logo-chest-lid, .logo-belt-stripes, .logo-roller, .logo-machine-gear,
+  .logo-smoke, .logo-machine-bob, .logo-robot-walk, .logo-robot-face,
+  .logo-robot-bob, .logo-robot-eye, .logo-robot-arm, .logo-robot-wheel,
+  .logo-robot-antenna { animation: none; }
 }
 
 /* Fullscreen game root (menu button; exits only via button or native Esc) */
@@ -143,4 +263,10 @@ body {
 .hotbar-anim { animation: hotbar-in 0.18s ease-out; }
 @media (prefers-reduced-motion: reduce) {
   .hotbar-anim { animation: none; }
+}
+
+/* Controle: botão focado na navegação por D-pad/analógico nos menus */
+.pad-focus {
+  outline: 3px solid #ffc93c !important;
+  outline-offset: 2px;
 }

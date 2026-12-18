@@ -1,16 +1,17 @@
 {
   "game": "BoxFactory",
-  "version": "v6-slots-trem-sons-confirmar",
+  "version": "v7-tela-inicial-controle-manual",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
-  "originalFiles": 20,
+  "originalFiles": 21,
   "binaryAssets": 0,
-  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/theme.css verbatim (sha256 do manifesto; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage com 6 slots, slot 1 = chave antiga, bootstrap Vite, safe-area).",
+  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css verbatim (sha256 do manifesto; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage com 6 slots, slot 1 = chave antiga, bootstrap Vite, safe-area).",
   "originalSha256": {
-    "client/src/App.tsx": "b0f5141121275180f908fd2b6ff2f6a24c44a5baca6f249a7125669066361169",
+    "client/src/App.tsx": "9a772ec43daab41968d82d9035be8a120b57833fc8f3612d2dffe5ed849c38b3",
     "client/src/game.ts": "90a8ed306ba751c0c77484cf775bb322f176051fed1f9335bcc50ee37f4df491",
     "client/src/sim.ts": "6caf1b16607564d38d5f70bc1aff70110f9eacff05b32e24cbdbd18b9abdb571",
     "client/src/render.ts": "51a829f234588632e3033cd102209d692c0820bce2ac0bb992fb438d89615afb",
     "client/src/audio.ts": "cc9ad02f823afd183920497dc7d418cc633c98680a6fb03eccc08778e5a07e00",
-    "client/src/theme.css": "56152ca798df0056a14da6e4827482a69ef3bd30bb836eabda7b53d9575ce4c9"
+    "client/src/theme.css": "797d9f8510f257433fa7aac27e9b6fd32f90a9fc68d9a2683fdae5800e578705",
+    "client/src/gamepad.ts": "908ba38fa1e22067af4d216c7287031beef35d00716fb135ea19bd62c4f0827f"
   }
 }
