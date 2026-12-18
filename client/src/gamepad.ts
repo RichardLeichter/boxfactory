@@ -124,7 +124,7 @@ export const PAD_MANUAL: PadManualGroup[] = [
     entries: [
       { id: "ls", label: "Analógico esquerdo", fn: "Move o cursor célula a célula; sem ferramenta, passeia a câmera (o cursor acompanha o centro)" },
       { id: "dpad", label: "D-pad", fn: "Cursor célula a célula, igual ao D-pad da tela (segurar repete)" },
-      { id: "a", label: "A", fn: "Confirmar / colocar (o ✓ Colocar aqui). Começa e termina traçado de esteira, cano, cabo e trilho. Segurar sobre uma construção abre Mover / Girar / Deletar" },
+      { id: "a", label: "A", fn: "Colocar direto no cursor (sem confirmar). No Mover, levanta a construção e o A de novo confirma onde soltar. Começa e termina traçado de esteira, cano, cabo e trilho. Segurar sobre uma construção abre Mover / Girar / Deletar" },
       { id: "b", label: "B", fn: "Cancelar / voltar / fechar painel" },
       { id: "x", label: "X", fn: "Girar a construção ou o fantasma (a seta de saída)" },
     ],

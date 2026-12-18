@@ -26,18 +26,23 @@ import {
   buildingCenter,
   computePowerNetworks,
   countDelivery,
+  droneChannelOf,
   extractorSpeed,
   deliver,
   firstItem,
   fluidGeneratorAtSource,
   fluidSourcePurity,
   generatorYieldMap,
-  key,
+  getIceWorld,
+  getWorldSeed,
   makeRobot,
+  minerIntervalFor,
+  returnToCentral,
   nodePurity,
   robotLimit,
   setWorldSeed,
   solarFactor,
+  takeFromCentralNetwork,
   yieldPercentText,
   storageCapacity,
   storageChargeMw,
@@ -64,32 +69,41 @@ export interface SimEvents {
   onTrainDepart?: (x: number, y: number) => void;
 }
 
-const MINER_INTERVAL = 2;
+// miner seconds-per-item come from minerIntervalFor (game.ts): common
+// ores 2s, higher-level nodes progressively slower
 const BURN_TIME = 8;
 export const BELT_SPEED: Record<1 | 2 | 3 | 4, number> = { 1: 1.4, 2: 2.8, 3: 4.2, 4: 6.3 }; // cells/s
 /** Buildings farther than this from the camera simulate in 0.5s batches. */
 export const NEAR_RADIUS = 42;
 const DAY_LENGTH = 240; // seconds per full day/night cycle
 
+/** Numeric cell key (offset so neighbour cells at -1/160 never collide
+ *  with a real cell). The sim rebuilds its lookup maps every tick;
+ *  numeric keys avoid thousands of "x,y" string allocations per frame
+ *  in a big factory, which was a real source of stutter at wide zoom. */
+const nkey = (x: number, y: number) => (y + 2) * 164 + (x + 2);
+const nkeyX = (k: number) => (k % 164) - 2;
+const nkeyY = (k: number) => Math.floor(k / 164) - 2;
+
 interface Index {
-  buildings: Map<string, Building>;
-  belts: Map<string, Belt>;
-  pipes: Map<string, import("./game").Pipe>;
+  buildings: Map<number, Building>;
+  belts: Map<number, Belt>;
+  pipes: Map<number, import("./game").Pipe>;
   /** cells whose belt entry slot is occupied (item with t < 0.55) */
-  busyEntry: Set<string>;
+  busyEntry: Set<number>;
 }
 
 function buildIndex(s: GameState): Index {
-  const buildings = new Map<string, Building>();
+  const buildings = new Map<number, Building>();
   for (const b of s.buildings) {
-    for (const cell of buildingCells(b)) buildings.set(key(cell.x, cell.y), b);
+    for (const cell of buildingCells(b)) buildings.set(nkey(cell.x, cell.y), b);
   }
-  const belts = new Map<string, Belt>();
-  for (const b of s.belts) belts.set(key(b.x, b.y), b);
-  const pipes = new Map<string, import("./game").Pipe>();
-  for (const pp of s.pipes) pipes.set(key(pp.x, pp.y), pp);
-  const busyEntry = new Set<string>();
-  for (const i of s.items) if (i.t < 0.55) busyEntry.add(key(i.x, i.y));
+  const belts = new Map<number, Belt>();
+  for (const b of s.belts) belts.set(nkey(b.x, b.y), b);
+  const pipes = new Map<number, import("./game").Pipe>();
+  for (const pp of s.pipes) pipes.set(nkey(pp.x, pp.y), pp);
+  const busyEntry = new Set<number>();
+  for (const i of s.items) if (i.t < 0.55) busyEntry.add(nkey(i.x, i.y));
   return { buildings, belts, pipes, busyEntry };
 }
 
@@ -108,7 +122,7 @@ function pushTo(
   ty: number,
   travelDir: Dir,
 ): boolean {
-  const target = idx.buildings.get(key(tx, ty));
+  const target = idx.buildings.get(nkey(tx, ty));
   if (target) {
     if (target.kind === "delivery") {
       if (item !== s.delivery.item) return false;
@@ -125,9 +139,9 @@ function pushTo(
     }
     return true;
   }
-  if (idx.belts.has(key(tx, ty)) && !idx.busyEntry.has(key(tx, ty))) {
+  if (idx.belts.has(nkey(tx, ty)) && !idx.busyEntry.has(nkey(tx, ty))) {
     s.items.push({ id: s.nextId++, item, x: tx, y: ty, t: 0.05 });
-    idx.busyEntry.add(key(tx, ty));
+    idx.busyEntry.add(nkey(tx, ty));
     return true;
   }
   return false;
@@ -192,9 +206,10 @@ function tickMiner(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: num
     return;
   }
   b.state = factor < 1 ? "sobrecarga: lenta" : "minerando";
+  const interval = minerIntervalFor(b.resource);
   b.progress += dt * factor * nodePurity(b.x, b.y) * extractorSpeed(b.level);
-  if (b.progress >= MINER_INTERVAL) {
-    b.progress -= MINER_INTERVAL;
+  if (b.progress >= interval) {
+    b.progress -= interval;
     b.output[b.resource] = (b.output[b.resource] ?? 0) + 1;
     countProduce(s, ev, b.resource);
     tryPush(s, ev, idx, b);
@@ -321,22 +336,22 @@ function tickMerger(s: GameState, ev: SimEvents, idx: Index, b: Building, factor
 type Fluid = "oil" | "water";
 function adjacentPipes(_s: GameState, idx: Index, b: Building, fluid: Fluid) {
   const out: Array<{ oil: number; fluid: Fluid | null }> = [];
-  const seen = new Set<string>();
-  const own = new Set(buildingCells(b).map((c) => key(c.x, c.y)));
+  const seen = new Set<number>();
+  const own = new Set(buildingCells(b).map((c) => nkey(c.x, c.y)));
   for (const cell of buildingCells(b)) {
     for (let d = 0; d < 4; d++) {
       const [dx, dy] = DIR_VEC[d] ?? [0, 0];
       const nx = cell.x + dx;
       const ny = cell.y + dy;
-      if (own.has(key(nx, ny))) continue;
-      const pipe = idx.pipes.get(key(nx, ny));
-      if (pipe && (pipe.fluid === null || pipe.fluid === fluid) && !seen.has(`p${key(nx, ny)}`)) {
-        seen.add(`p${key(nx, ny)}`);
+      if (own.has(nkey(nx, ny))) continue;
+      const pipe = idx.pipes.get(nkey(nx, ny));
+      if (pipe && (pipe.fluid === null || pipe.fluid === fluid) && !seen.has(nkey(nx, ny))) {
+        seen.add(nkey(nx, ny));
         out.push(pipe);
       }
-      const nb = idx.buildings.get(key(nx, ny));
-      if (nb && (nb.kind === "tank" || nb.kind === "bigTank") && (nb.fluid === null || nb.fluid === fluid) && !seen.has(`b${nb.id}`)) {
-        seen.add(`b${nb.id}`);
+      const nb = idx.buildings.get(nkey(nx, ny));
+      if (nb && (nb.kind === "tank" || nb.kind === "bigTank") && (nb.fluid === null || nb.fluid === fluid) && !seen.has(1_000_000 + nb.id)) {
+        seen.add(1_000_000 + nb.id);
         out.push(nb);
       }
     }
@@ -413,7 +428,7 @@ function tickPipes(s: GameState, idx: Index, dt: number, near: (x: number, y: nu
   for (const pipe of s.pipes) {
     if (!near(pipe.x, pipe.y)) continue;
     for (const [dx, dy] of [[1, 0], [0, 1]] as const) {
-      const nb = idx.pipes.get(key(pipe.x + dx, pipe.y + dy));
+      const nb = idx.pipes.get(nkey(pipe.x + dx, pipe.y + dy));
       if (!nb) continue;
       if (pipe.fluid && nb.fluid && pipe.fluid !== nb.fluid) continue; // never mix
       const diff = pipe.oil - nb.oil;
@@ -431,7 +446,7 @@ function tickPipes(s: GameState, idx: Index, dt: number, near: (x: number, y: nu
     const seenTanks = new Set<number>();
     for (let d = 0; d < 4; d++) {
       const [dx, dy] = DIR_VEC[d] ?? [0, 0];
-      const nb = idx.buildings.get(key(pipe.x + dx, pipe.y + dy));
+      const nb = idx.buildings.get(nkey(pipe.x + dx, pipe.y + dy));
       if (!nb || (nb.kind !== "tank" && nb.kind !== "bigTank") || seenTanks.has(nb.id)) continue;
       seenTanks.add(nb.id);
       if (pipe.fluid && nb.fluid && pipe.fluid !== nb.fluid) continue;
@@ -523,35 +538,46 @@ function tickNuclear(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: n
 
 function tickDrones(s: GameState, ev: SimEvents, idx: Index, dt: number, powerOf: (b: Building) => { factor: number; connected: boolean }): void {
   const pads = s.buildings.filter((b) => b.kind === "dronePad");
+  if (!pads.length && !s.drones.length) return;
+  // pairs: a pad only ever talks to pads of the SAME channel/name
+  // (A with A, B with B…); within a channel of 3+, the nearest partner
+  // wins, as before. Old saves: every pad is channel "A".
+  const channelCount = new Map<string, number>();
+  for (const pad of pads) {
+    const ch = droneChannelOf(pad);
+    channelCount.set(ch, (channelCount.get(ch) ?? 0) + 1);
+  }
   for (const pad of pads) {
     tryPush(s, ev, idx, pad);
+    const ch = droneChannelOf(pad);
     pad.state = powerOf(pad).factor <= 0
       ? powerOf(pad).connected ? "sem energia" : "sem ligação"
-      : pads.length < 2 ? "precisa de outra estação" : totalOf(pad.input) > 0 ? "aguardando drone" : "pronta";
+      : (channelCount.get(ch) ?? 0) < 2
+        ? `par ${ch}: precisa de outra estação do par`
+        : totalOf(pad.input) > 0 ? `par ${ch}: aguardando drone` : `par ${ch}: pronta`;
   }
-  // launch: one drone per pad, up to 10 of the first waiting item;
+  // launch: one drone per pad, up to 10 of the first waiting item
+  // (20 on the fast N2 pad), only to a partner of the same pair;
   // a pad without connection/power simply waits (sem ligação/sem energia)
-  if (pads.length >= 2) {
-    for (const pad of pads) {
-      if (powerOf(pad).factor <= 0) continue;
-      if (s.drones.some((d) => d.fromId === pad.id && d.phase === "go")) continue;
-      const item = firstItem(pad.input);
-      if (!item) continue;
-      let best: Building | null = null;
-      let bestDist = Infinity;
-      for (const other of pads) {
-        if (other.id === pad.id) continue;
-        const dist = Math.hypot(other.x - pad.x, other.y - pad.y);
-        if (dist < bestDist) { bestDist = dist; best = other; }
-      }
-      if (!best) continue;
-      const count = Math.min(pad.level === 2 ? 20 : 10, pad.input[item] ?? 0);
-      pad.input[item] = (pad.input[item] ?? 0) - count;
-      s.drones.push({ id: s.nextId++, x: pad.x + 0.5, y: pad.y + 0.5, fromId: pad.id, toId: best.id, item, count, phase: "go" });
-      pad.state = "drone a caminho";
+  for (const pad of pads) {
+    if (powerOf(pad).factor <= 0) continue;
+    if (s.drones.some((d) => d.fromId === pad.id && d.phase === "go")) continue;
+    const item = firstItem(pad.input);
+    if (!item) continue;
+    const ch = droneChannelOf(pad);
+    let best: Building | null = null;
+    let bestDist = Infinity;
+    for (const other of pads) {
+      if (other.id === pad.id || droneChannelOf(other) !== ch) continue;
+      const dist = Math.hypot(other.x - pad.x, other.y - pad.y);
+      if (dist < bestDist) { bestDist = dist; best = other; }
     }
+    if (!best) continue;
+    const count = Math.min(pad.level === 2 ? 20 : 10, pad.input[item] ?? 0);
+    pad.input[item] = (pad.input[item] ?? 0) - count;
+    s.drones.push({ id: s.nextId++, x: pad.x + 0.5, y: pad.y + 0.5, fromId: pad.id, toId: best.id, item, count, phase: "go", channel: ch });
+    pad.state = `par ${ch}: drone a caminho`;
   }
-  const baseSpeed = pads.some((pad) => pad.level === 2) ? 11 : 6;
   const done = new Set<number>();
   for (const drone of s.drones) {
     const target = s.buildings.find((b) => b.id === (drone.phase === "go" ? drone.toId : drone.fromId));
@@ -565,6 +591,9 @@ function tickDrones(s: GameState, ev: SimEvents, idx: Index, dt: number, powerOf
     const ty = target.y + 0.5;
     const dist = Math.hypot(tx - drone.x, ty - drone.y);
     const origin = pads.find((pad) => pad.id === drone.fromId);
+    // speed belongs to the ORIGIN pad (N2 fast pad = 11, else 6); the
+    // old code sped up every drone in the world if any pad was N2
+    const baseSpeed = origin?.level === 2 ? 11 : 6;
     const speed = baseSpeed * Math.max(origin ? powerOf(origin).factor : 0, 0.15); // slow but never stuck
     const step = speed * dt;
     if (dist > step) {
@@ -612,14 +641,23 @@ export const MAIN_RUN_RESET = 24;
 
 function tickBelts(s: GameState, ev: SimEvents, idx: Index, dt: number, factor: number, near: (x: number, y: number) => boolean): void {
   if (factor <= 0 || s.items.length === 0) return;
-  const byCell = new Map<string, typeof s.items>();
+  const byCell = new Map<number, typeof s.items>();
   for (const it of s.items) {
-    const k = key(it.x, it.y);
+    const k = nkey(it.x, it.y);
     const arr = byCell.get(k);
     if (arr) arr.push(it);
     else byCell.set(k, [it]);
   }
-  const ordered = s.items.filter((i) => near(i.x, i.y)).sort((a, b) => b.t - a.t);
+  // front-of-cell items move first (bucket sort by t: O(n), no comparator
+  // churn over thousands of belt items every frame)
+  const buckets: Array<typeof s.items> = Array.from({ length: 20 }, () => []);
+  for (const i of s.items) {
+    if (!near(i.x, i.y)) continue;
+    const b = Math.min(19, Math.max(0, Math.floor(i.t * 20)));
+    buckets[b]?.push(i);
+  }
+  const ordered: typeof s.items = [];
+  for (let b = 19; b >= 0; b--) for (const i of buckets[b] ?? []) ordered.push(i);
   const removed = new Set<number>();
 
   type ExitResult = "moved" | "blocked" | "void";
@@ -628,7 +666,8 @@ function tickBelts(s: GameState, ev: SimEvents, idx: Index, dt: number, factor: 
     const [dx, dy] = DIR_VEC[dir] ?? [1, 0];
     const nx = it.x + dx;
     const ny = it.y + dy;
-    const targetBuilding = idx.buildings.get(key(nx, ny));
+    const nk = nkey(nx, ny);
+    const targetBuilding = idx.buildings.get(nk);
     if (targetBuilding) {
       if (targetBuilding.kind === "delivery" && it.item === s.delivery.item) {
         const done = countDelivery(s, it.item);
@@ -648,14 +687,14 @@ function tickBelts(s: GameState, ev: SimEvents, idx: Index, dt: number, factor: 
       }
       return "blocked";
     }
-    const targetBelt = idx.belts.get(key(nx, ny));
+    const targetBelt = idx.belts.get(nk);
     if (targetBelt) {
-      const blocked = (byCell.get(key(nx, ny)) ?? []).some(
+      const blocked = (byCell.get(nk) ?? []).some(
         (o) => o.id !== it.id && !removed.has(o.id) && o.t < 0.55,
       );
       if (blocked) return "blocked";
       // move between cell buckets
-      const from = byCell.get(key(it.x, it.y));
+      const from = byCell.get(nkey(it.x, it.y));
       if (from) {
         const at = from.indexOf(it);
         if (at >= 0) from.splice(at, 1);
@@ -663,23 +702,23 @@ function tickBelts(s: GameState, ev: SimEvents, idx: Index, dt: number, factor: 
       it.x = nx;
       it.y = ny;
       it.t = Math.min(newT - 1, 0.4);
-      const to = byCell.get(key(nx, ny));
+      const to = byCell.get(nk);
       if (to) to.push(it);
-      else byCell.set(key(nx, ny), [it]);
+      else byCell.set(nk, [it]);
       return "moved";
     }
     return "void";
   };
 
   for (const it of ordered) {
-    const belt = idx.belts.get(key(it.x, it.y));
+    const belt = idx.belts.get(nkey(it.x, it.y));
     if (!belt) {
       removed.add(it.id);
       continue;
     }
     const newT = it.t + BELT_SPEED[belt.tier] * factor * dt;
     if (newT < 1) {
-      const ahead = (byCell.get(key(it.x, it.y)) ?? []).some(
+      const ahead = (byCell.get(nkey(it.x, it.y)) ?? []).some(
         (o) => o.id !== it.id && !removed.has(o.id) && o.t > it.t && o.t - newT < 0.45,
       );
       if (!ahead) {
@@ -704,7 +743,7 @@ function tickBelts(s: GameState, ev: SimEvents, idx: Index, dt: number, factor: 
     // points back at this cell (that lane flows into the junction)
     for (const dir of [((belt.dir + 1) % 4) as Dir, ((belt.dir + 3) % 4) as Dir, ((belt.dir + 2) % 4) as Dir]) {
       const [dx, dy] = DIR_VEC[dir] ?? [1, 0];
-      const nb = idx.belts.get(key(it.x + dx, it.y + dy));
+      const nb = idx.belts.get(nkey(it.x + dx, it.y + dy));
       if (nb && nb.dir === ((dir + 2) % 4)) continue;
       if (tryExit(it, dir, newT) === "moved") {
         it.hops = (it.hops ?? 0) + 1;
@@ -730,6 +769,30 @@ function tickSilo(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: numb
   if (pushTo(s, ev, idx, item, tx, ty, b.dir)) {
     b.storage[item] = (b.storage[item] ?? 0) - 1;
     b.progress = 0;
+  }
+}
+
+/** Central de estoque: all centrals share one network stock. With the
+ *  output switched on (panel), this central feeds items from the shared
+ *  network out of its arrow side — one every 0.5s, belt entry rules
+ *  still apply — so a far-away base draws from the same stock. Off by
+ *  default (and in every old save): nothing drains by surprise. */
+function tickCentral(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number): void {
+  if (!b.centralOutput) {
+    b.state = "central: rede compartilhada";
+    return;
+  }
+  b.state = "central: saída ligada";
+  b.progress += dt;
+  if (b.progress < 0.5) return;
+  const item = takeFromCentralNetwork(s, b);
+  if (!item) { b.progress = 0; return; }
+  const [dx, dy] = DIR_VEC[b.dir] ?? [1, 0];
+  if (pushTo(s, ev, idx, item, b.x + dx, b.y + dy, b.dir)) {
+    b.progress = 0;
+  } else {
+    returnToCentral(b, item); // exit blocked: item stays in the network
+    b.progress = 0.4; // retry soon, without spinning every tick
   }
 }
 
@@ -761,7 +824,7 @@ function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
         : `gerando ${Math.round(mw)} MW de sol${y && y.multiplier < 1 ? ` · ${yieldPercentText(y.multiplier)} (${y.rank}º do tipo)` : ""}`;
       break;
     }
-    case "storageTerminal": b.state = "armazenando"; break;
+    case "storageTerminal": tickCentral(s, ev, idx, b, dt); break;
     case "wasteStorage": b.state = `resíduo ${totalOf(b.storage)}/500`; break;
     case "splitter": {
       // far batches push several times so throughput matches near simulation
@@ -820,41 +883,95 @@ const ROBOT_FUEL: Partial<Record<string, { item: ItemId; cap: number }>> = {
 };
 const ROBOT_SPEED = 3.4; // cells/s
 
-function robotPassable(blocked: Set<string>, x: number, y: number): boolean {
+// Terrain passability for robots, cached per world seed: A* asks this
+// for every neighbour of every expanded cell, and terrainAt() walks the
+// procedural layout each time — one 160x160 grid per world, built once.
+let passableCache: { seed: number; ice: boolean; grid: Uint8Array } | null = null;
+function terrainPassable(x: number, y: number): boolean {
+  const seed = getWorldSeed();
+  const ice = getIceWorld();
+  if (!passableCache || passableCache.seed !== seed || passableCache.ice !== ice) {
+    const grid = new Uint8Array(160 * 160);
+    for (let gy = 0; gy < 160; gy++) {
+      for (let gx = 0; gx < 160; gx++) {
+        const t = terrainAt(gx, gy);
+        grid[gy * 160 + gx] = t !== "tree" && t !== "water" && t !== "oilLake" ? 1 : 0;
+      }
+    }
+    passableCache = { seed, ice, grid };
+  }
+  return passableCache.grid[y * 160 + x] === 1;
+}
+function robotPassable(blocked: Set<number>, x: number, y: number): boolean {
   if (x < 0 || y < 0 || x >= 160 || y >= 160) return false;
-  if (blocked.has(key(x, y))) return false;
-  const t = terrainAt(x, y);
-  return t !== "tree" && t !== "water" && t !== "oilLake";
+  if (blocked.has(nkey(x, y))) return false;
+  return terrainPassable(x, y);
 }
 
 /** Light A* between cells; capped expansions, straight-line fallback. */
 function robotPath(s: GameState, from: { x: number; y: number }, to: { x: number; y: number }): Array<{ x: number; y: number }> {
   const start = { x: Math.floor(from.x), y: Math.floor(from.y) };
   if (start.x === to.x && start.y === to.y) return [];
-  const blocked = new Set<string>();
-  for (const b of s.buildings) for (const cell of buildingCells(b)) blocked.add(key(cell.x, cell.y));
-  blocked.delete(key(start.x, start.y));
+  // Very long trips trundle straight (robots have no collision; the
+  // path only keeps them from visually crossing buildings). A cross-map
+  // A* in a dense factory was a frame hitch all by itself.
+  if (Math.abs(to.x - start.x) + Math.abs(to.y - start.y) > 55) return [to];
+  const blocked = new Set<number>();
+  for (const b of s.buildings) for (const cell of buildingCells(b)) blocked.add(nkey(cell.x, cell.y));
+  blocked.delete(nkey(start.x, start.y));
   if (!robotPassable(blocked, to.x, to.y)) return [to];
-  const open: Array<{ x: number; y: number; f: number }> = [{ ...start, f: 0 }];
-  const came = new Map<string, string>();
-  const gScore = new Map<string, number>([[key(start.x, start.y), 0]]);
-  const closed = new Set<string>();
+  // binary heap by f: the old linear scan + splice was O(n^2) and a
+  // cross-map robot trip could eat several ms in one frame
+  const heap: Array<{ x: number; y: number; f: number }> = [{ ...start, f: 0 }];
+  const heapPush = (node: { x: number; y: number; f: number }) => {
+    heap.push(node);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if ((heap[parent]?.f ?? Infinity) <= (heap[i]?.f ?? Infinity)) break;
+      const tmp = heap[parent]!;
+      heap[parent] = heap[i]!;
+      heap[i] = tmp;
+      i = parent;
+    }
+  };
+  const heapPop = () => {
+    const top = heap[0]!;
+    const last = heap.pop()!;
+    if (heap.length) {
+      heap[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = i * 2 + 1;
+        const r = l + 1;
+        let smallest = i;
+        if (l < heap.length && (heap[l]?.f ?? Infinity) < (heap[smallest]?.f ?? Infinity)) smallest = l;
+        if (r < heap.length && (heap[r]?.f ?? Infinity) < (heap[smallest]?.f ?? Infinity)) smallest = r;
+        if (smallest === i) break;
+        const tmp = heap[smallest]!;
+        heap[smallest] = heap[i]!;
+        heap[i] = tmp;
+        i = smallest;
+      }
+    }
+    return top;
+  };
+  const came = new Map<number, number>();
+  const gScore = new Map<number, number>([[nkey(start.x, start.y), 0]]);
+  const closed = new Set<number>();
   let expansions = 0;
-  while (open.length && expansions < 6000) {
-    let bestIdx = 0;
-    for (let i = 1; i < open.length; i++) if ((open[i]?.f ?? Infinity) < (open[bestIdx]?.f ?? Infinity)) bestIdx = i;
-    const cur = open.splice(bestIdx, 1)[0]!;
-    const ck = key(cur.x, cur.y);
+  while (heap.length && expansions < 3000) {
+    const cur = heapPop();
+    const ck = nkey(cur.x, cur.y);
     if (closed.has(ck)) continue;
     closed.add(ck);
     expansions += 1;
     if (cur.x === to.x && cur.y === to.y) {
       const path: Array<{ x: number; y: number }> = [];
       let k = ck;
-      while (k !== key(start.x, start.y)) {
-        const [px = 0, py = 0] = k.split(",").map(Number);
-        path.push({ x: px, y: py });
-        k = came.get(k) ?? key(start.x, start.y);
+      while (k !== nkey(start.x, start.y)) {
+        path.push({ x: nkeyX(k), y: nkeyY(k) });
+        k = came.get(k) ?? nkey(start.x, start.y);
       }
       return path.reverse();
     }
@@ -864,13 +981,13 @@ function robotPath(s: GameState, from: { x: number; y: number }, to: { x: number
       const nx = cur.x + dx;
       const ny = cur.y + dy;
       if (!robotPassable(blocked, nx, ny)) continue;
-      const nk = key(nx, ny);
+      const nk = nkey(nx, ny);
       if (closed.has(nk)) continue;
       const ng = g + 1;
       if (ng < (gScore.get(nk) ?? Infinity)) {
         gScore.set(nk, ng);
         came.set(nk, ck);
-        open.push({ x: nx, y: ny, f: ng + Math.abs(to.x - nx) + Math.abs(to.y - ny) });
+        heapPush({ x: nx, y: ny, f: ng + Math.abs(to.x - nx) + Math.abs(to.y - ny) });
       }
     }
   }
@@ -879,9 +996,14 @@ function robotPath(s: GameState, from: { x: number; y: number }, to: { x: number
 
 /** Nearest free cell beside a building footprint, for the robot to stand. */
 function robotStandCell(s: GameState, robot: Robot, b: Building): { x: number; y: number } {
-  const blocked = new Set<string>();
-  for (const o of s.buildings) for (const cell of buildingCells(o)) blocked.add(key(cell.x, cell.y));
-  const own = new Set(buildingCells(b).map((c) => key(c.x, c.y)));
+  // only the ≤8 candidate cells need checking — building a blocked set
+  // of every building in the world for each call was pure overhead
+  const blockedAt = (x: number, y: number) =>
+    s.buildings.some((o) => {
+      const size = o.kind === "silo" || o.kind === "bigTank" ? 2 : 1;
+      return x >= o.x && x < o.x + size && y >= o.y && y < o.y + size;
+    });
+  const own = new Set(buildingCells(b).map((c) => nkey(c.x, c.y)));
   let best: { x: number; y: number } | null = null;
   let bestDist = Infinity;
   for (const cell of buildingCells(b)) {
@@ -889,7 +1011,8 @@ function robotStandCell(s: GameState, robot: Robot, b: Building): { x: number; y
       const [dx, dy] = DIR_VEC[d] ?? [0, 0];
       const nx = cell.x + dx;
       const ny = cell.y + dy;
-      if (own.has(key(nx, ny)) || !robotPassable(blocked, nx, ny)) continue;
+      if (own.has(nkey(nx, ny)) || nx < 0 || ny < 0 || nx >= 160 || ny >= 160 || blockedAt(nx, ny)) continue;
+      if (!terrainPassable(nx, ny)) continue;
       const dist = Math.hypot(nx + 0.5 - robot.x, ny + 0.5 - robot.y);
       if (dist < bestDist) {
         bestDist = dist;
@@ -921,27 +1044,57 @@ function robotReset(robot: Robot, scan = 0.4): void {
 
 function robotFindTask(s: GameState, robot: Robot): void {
   // parked (switched-off) robots hold no claim: their targets are free again
-  const others = s.robots.filter(
-    (r) => r.id !== robot.id && s.robotEnabled && r.enabled !== false && r.phase !== "returnHome",
-  );
-  const takenTargets = new Set(others.map((r) => r.targetId).filter((v) => v !== null));
-  const takenSources = new Set(others.map((r) => r.sourceId).filter((v) => v !== null));
-  const distTo = (b: Building) => {
+  const takenTargets = new Set<number>();
+  const takenSources = new Set<number>();
+  for (const r of s.robots) {
+    if (r.id === robot.id || !s.robotEnabled || r.enabled === false || r.phase === "returnHome") continue;
+    if (r.targetId !== null) takenTargets.add(r.targetId);
+    if (r.sourceId !== null) takenSources.add(r.sourceId);
+  }
+  const dist2To = (b: Building) => {
     const c = buildingCenter(b);
-    return Math.hypot(c.x - robot.x, c.y - robot.y);
+    const dx = c.x - robot.x;
+    const dy = c.y - robot.y;
+    return dx * dx + dy * dy;
   };
-  // 1) hungry generator
-  const hungry = s.buildings
-    .filter((b) => {
-      const fuel = ROBOT_FUEL[b.kind];
-      return fuel && b.fuel <= 2 && !takenTargets.has(b.id);
-    })
-    .sort((a, b) => distTo(a) - distTo(b));
-  for (const gen of hungry) {
+  // One pass over the world collects everything the scan needs. The old
+  // version filtered + sorted every building once per hungry generator
+  // (and again for its fuel source) — in a big factory a single robot
+  // scan could eat several milliseconds and stutter the frame.
+  const fuelItems = new Set<ItemId>();
+  for (const f of Object.values(ROBOT_FUEL)) if (f) fuelItems.add(f.item);
+  const nearestSourceByItem = new Map<ItemId, { b: Building; d: number }>();
+  let nearestDest: { b: Building; d: number } | null = null;
+  const hungry: Array<{ b: Building; d: number }> = [];
+  let nearestFull: { b: Building; d: number } | null = null;
+  const COLLECT_KINDS: BuildingKind[] = ["miner", "furnace", "constructor", "assembler", "advancedAssembler", "particleAccelerator", "refinery", "nuclearReactor", "crusher", "arcFurnace"];
+  for (const b of s.buildings) {
+    if (isRobotStorage(b)) {
+      const d = dist2To(b);
+      if (robotStorageSpace(b) > 0 && (!nearestDest || d < nearestDest.d)) nearestDest = { b, d };
+      for (const item of fuelItems) {
+        if ((b.storage[item] ?? 0) > 0) {
+          const cur = nearestSourceByItem.get(item);
+          if (!cur || d < cur.d) nearestSourceByItem.set(item, { b, d });
+        }
+      }
+    }
+    const fuel = ROBOT_FUEL[b.kind];
+    if (fuel && b.fuel <= 2 && !takenTargets.has(b.id)) {
+      hungry.push({ b, d: dist2To(b) });
+    } else if (
+      COLLECT_KINDS.includes(b.kind) && !takenSources.has(b.id) &&
+      (totalOf(b.output) >= 8 || b.state === "saída cheia") && totalOf(b.output) > 0
+    ) {
+      const d = dist2To(b);
+      if (!nearestFull || d < nearestFull.d) nearestFull = { b, d };
+    }
+  }
+  // 1) hungry generator (nearest first, as before)
+  hungry.sort((a, b) => a.d - b.d);
+  for (const { b: gen } of hungry) {
     const fuel = ROBOT_FUEL[gen.kind]!;
-    const source = s.buildings
-      .filter((b) => isRobotStorage(b) && (b.storage[fuel.item] ?? 0) > 0)
-      .sort((a, b) => distTo(a) - distTo(b))[0];
+    const source = nearestSourceByItem.get(fuel.item)?.b;
     const fromStock = s.creative; // normal worlds: fuel comes from a chest
     if (!source && !fromStock) continue;
     robot.task = "fuel";
@@ -966,18 +1119,9 @@ function robotFindTask(s: GameState, robot: Robot): void {
     return;
   }
   // 2) full machine output -> storage
-  const full = s.buildings
-    .filter((b) => {
-      const kinds: BuildingKind[] = ["miner", "furnace", "constructor", "assembler", "advancedAssembler", "particleAccelerator", "refinery", "nuclearReactor", "crusher", "arcFurnace"];
-      return kinds.includes(b.kind) && !takenSources.has(b.id) &&
-        (totalOf(b.output) >= 8 || b.state === "saída cheia") && totalOf(b.output) > 0;
-    })
-    .sort((a, b) => distTo(a) - distTo(b));
-  const machine = full[0];
-  if (machine) {
-    const dest = s.buildings
-      .filter((b) => isRobotStorage(b) && robotStorageSpace(b) > 0)
-      .sort((a, b) => distTo(a) - distTo(b))[0];
+  if (nearestFull) {
+    const machine = nearestFull.b;
+    const dest = nearestDest?.b;
     robot.task = "collect";
     robot.carryItem = null;
     robot.carryCount = 0;
@@ -1162,13 +1306,13 @@ function tickStation(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: n
 
 /** Rail cells touching a station (where a train docks). */
 function stationRailCells(s: GameState, station: Building): Array<{ x: number; y: number }> {
-  const rails = new Set(s.rails.map((r) => key(r.x, r.y)));
+  const rails = new Set(s.rails.map((r) => nkey(r.x, r.y)));
   const cells: Array<{ x: number; y: number }> = [];
   for (let d = 0; d < 4; d++) {
     const [dx, dy] = DIR_VEC[d] ?? [0, 0];
     const x = station.x + dx;
     const y = station.y + dy;
-    if (rails.has(key(x, y))) cells.push({ x, y });
+    if (rails.has(nkey(x, y))) cells.push({ x, y });
   }
   return cells;
 }
@@ -1179,30 +1323,30 @@ function railPath(
   from: { x: number; y: number },
   targets: Array<{ x: number; y: number }>,
 ): Array<{ x: number; y: number }> | null {
-  const rails = new Set(s.rails.map((r) => key(r.x, r.y)));
-  const targetKeys = new Set(targets.map((c) => key(c.x, c.y)));
-  if (targetKeys.has(key(from.x, from.y))) return [];
-  if (!rails.has(key(from.x, from.y))) return null;
-  const came = new Map<string, string>();
+  const rails = new Set(s.rails.map((r) => nkey(r.x, r.y)));
+  const targetKeys = new Set(targets.map((c) => nkey(c.x, c.y)));
+  if (targetKeys.has(nkey(from.x, from.y))) return [];
+  if (!rails.has(nkey(from.x, from.y))) return null;
+  const came = new Map<number, number>();
   const queue: Array<{ x: number; y: number }> = [from];
-  const seen = new Set<string>([key(from.x, from.y)]);
-  while (queue.length) {
-    const cur = queue.shift()!;
+  const seen = new Set<number>([nkey(from.x, from.y)]);
+  let queueHead = 0;
+  while (queueHead < queue.length) {
+    const cur = queue[queueHead++]!;
     for (let d = 0; d < 4; d++) {
       const [dx, dy] = DIR_VEC[d] ?? [0, 0];
       const nx = cur.x + dx;
       const ny = cur.y + dy;
-      const nk = key(nx, ny);
+      const nk = nkey(nx, ny);
       if (seen.has(nk) || !rails.has(nk)) continue;
       seen.add(nk);
-      came.set(nk, key(cur.x, cur.y));
+      came.set(nk, nkey(cur.x, cur.y));
       if (targetKeys.has(nk)) {
         const path: Array<{ x: number; y: number }> = [];
         let k = nk;
-        while (k !== key(from.x, from.y)) {
-          const [px = 0, py = 0] = k.split(",").map(Number);
-          path.push({ x: px, y: py });
-          k = came.get(k) ?? key(from.x, from.y);
+        while (k !== nkey(from.x, from.y)) {
+          path.push({ x: nkeyX(k), y: nkeyY(k) });
+          k = came.get(k) ?? nkey(from.x, from.y);
         }
         return path.reverse();
       }
@@ -1342,12 +1486,14 @@ export function tick(s: GameState, ev: SimEvents, dt: number): void {
   const nets = computePowerNetworks(s);
   const powerOf = (b: Building) =>
     nets.byBuilding.get(b.id) ?? { networkId: null, connected: false, factor: 0 };
+  const byId = new Map<number, Building>();
+  for (const b of s.buildings) byId.set(b.id, b);
   for (const net of nets.networks) {
     // storage of this network (batteries + accumulators): charge from
     // surplus at each unit's own rate, drain on deficit. Soft factors
     // (0.6 in / 0.85 out) keep it gentle; nothing is ever lost punitively.
     const storages = net.storageIds
-      .map((id) => buildingById(s, id))
+      .map((id) => byId.get(id))
       .filter((b): b is Building => Boolean(b));
     if (storages.length) {
       const surplus = net.capacity - net.discharge - net.demand;
@@ -1373,7 +1519,7 @@ export function tick(s: GameState, ev: SimEvents, dt: number): void {
       }
     }
     for (const poleId of net.poleIds) {
-      const pole = buildingById(s, poleId);
+      const pole = byId.get(poleId);
       if (pole) {
         pole.state = net.generatorIds.length
           ? `rede ${net.id} · ${Math.round(net.capacity)}/${Math.round(net.demand)} MW`
@@ -1384,7 +1530,15 @@ export function tick(s: GameState, ev: SimEvents, dt: number): void {
   const idx = buildIndex(s);
   const cx = s.camera.x;
   const cy = s.camera.y;
-  const near = (x: number, y: number) => Math.abs(x - cx) <= NEAR_RADIUS && Math.abs(y - cy) <= NEAR_RADIUS;
+  // Near radius follows the zoom: zoomed in, everything on screen ticks
+  // every frame; at whole-map zoom (cell < 7) the far batch step moves
+  // an item by a fraction of a pixel, so a tighter near box keeps the
+  // frame light without any visible judder. Production far away is
+  // conserved either way — it just batches in 0.25s steps.
+  const nearR = s.camera.cell < 7
+    ? 30
+    : Math.min(NEAR_RADIUS, Math.max(26, 350 / s.camera.cell + 6));
+  const near = (x: number, y: number) => Math.abs(x - cx) <= nearR && Math.abs(y - cy) <= nearR;
   const far = (x: number, y: number) => !near(x, y);
 
   const tickOne = (b: Building, stepDt: number) => {

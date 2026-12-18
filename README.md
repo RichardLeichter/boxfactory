@@ -33,9 +33,9 @@ Jogo de fábrica em blocos, visão de cima: extraia minério, ligue esteiras e m
 - **Baú de armazenamento** — guarda itens da esteira; o estoque paga construções.
 - **Silo grande** — 2×2, guarda até 5.000 itens e devolve pela saída.
 - **Tanque / tanque grande** — guardam 200 / 2.000 de água ou petróleo.
-- **Terminal de estoque** — armazém central que guarda tudo e paga construções.
+- **Central de estoque** — centrais compartilham o mesmo estoque, acessível de qualquer uma; guarda tudo e paga construções.
 - **Depósito de resíduo** — guarda até 500 resíduos nucleares.
-- **Estação de drone** — itens voam até outra estação e saem pela seta dela.
+- **Estação de drone** — trabalha em pares nomeáveis (A com A, B com B): itens voam só entre estações do mesmo par e saem pela seta.
 - **Terminal de entregas** — recebe os pedidos de entrega, sem prazo, só recompensa.
 - **Robô ajudante** — leva combustível a geradores famintos e esvazia máquinas cheias para o armazenamento.
 - **Trilho** — arraste traçando a linha férrea, com curvas; o trem anda sobre ele.

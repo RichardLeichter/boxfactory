@@ -72,6 +72,14 @@ import {
   yieldPercentText,
   canRelocateBuilding,
   cableAtCell,
+  centralStock,
+  centralTotal,
+  centralsOf,
+  chestTotal,
+  depositInventoryToCentral,
+  droneChannelColor,
+  droneChannelOf,
+  dumpChestsToCentral,
   cableCost,
   computePowerNetworks,
   countDelivery,
@@ -91,6 +99,7 @@ import {
   levelDef,
   levelGate,
   makeBuilding,
+  minerIntervalFor,
   mineGate,
   missingCost,
   nodeGradeLabel,
@@ -109,6 +118,7 @@ import {
   randomWorldSeed,
   relocateBuilding,
   rotateBlueprint,
+  sendChestToCentral,
   serialize,
   setWorldSeed,
   solarFactor,
@@ -116,6 +126,7 @@ import {
   storageDischargeMw,
   terrainAt,
   tryAdvanceLevel,
+  withdrawFromCentrals,
   totalOf,
   type Belt,
   type BeltItem,
@@ -134,7 +145,7 @@ import {
   type Robot,
 } from "./game";
 import { BELT_SPEED, tick } from "./sim";
-import { aimAnchor, drawWorld, screenToWorld, worldToScreen, type Ghost } from "./render";
+import { aimAnchor, drawOverviewStatic, drawWorld, isOverviewZoom, screenToWorld, worldToScreen, type Ghost } from "./render";
 import { gameAudio } from "./audio";
 import {
   PAD,
@@ -168,7 +179,7 @@ type Category = "machines" | "energy" | "belts" | "fluids" | "advanced" | "edit"
 const TOOL_META: Record<string, { label: string; short: string; tip: string }> = {
   move: { label: "Mover câmera / selecionar", short: "Câmera", tip: "Arraste para passear. Toque numa máquina para ver o painel. Com D-pad/setas, o cursor anda célula a célula e o botão central confirma." },
   relocate: { label: "Mover construção", short: "Mover", tip: "Toque numa máquina, baú, silo, tanque, gerador ou poste para levantar e posicionar em outro lugar, grátis e sem perder nada do que está dentro. Esteiras, canos e cabos ligados ficam onde estão (o fio do cabo volta pro estoque)." },
-  miner: { label: "Mineradora", short: "Mina", tip: "Toque num nó de minério. N1: 1 item/2s (5 MW). Melhore no painel: N2 no nível 3 (2×, 9 MW), N3 no nível 5 (3,5×, 14 MW). Nós puros rendem mais." },
+  miner: { label: "Mineradora", short: "Mina", tip: "Toque num nó de minério. N1: 1 item/2s nos nós comuns (5 MW); nós de nível alto demoram mais por item. Melhore no painel: N2 no nível 3 (2×, 9 MW), N3 no nível 5 (3,5×, 14 MW). Nós puros rendem mais." },
   furnace: { label: "Fornalha", short: "Forn.", tip: "Minério vira lingote. Ligue a mineradora nela com esteira." },
   constructor: { label: "Construtora", short: "Constr.", tip: "Fabrica a receita escolhida no painel dela: placa, fio, parafuso e mais." },
   crusher: { label: "Triturador (N2)", short: "Tritur.", tip: "2 minérios de ferro viram 3 pós — cada pó vira 1 lingote na fornalha: a mesma mina rende 50% mais. Pesquisa Trituração (nível 2)." },
@@ -179,7 +190,7 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   cable: { label: "Cabo de energia", short: "Cabo", tip: "Arraste de um poste/gerador a outro (ou toque nos dois; D-pad: ✓ nos dois). Alcance 8 células no poste comum, 14 no grande." },
   silo: { label: "Silo grande", short: "Silo", tip: "2×2, guarda até 5.000 itens que chegam por esteira e devolve pela seta de saída. O estoque dele paga construções." },
   bigTank: { label: "Tanque grande", short: "Tanq.+", tip: "2×2, guarda até 2.000 de água ou petróleo. Canos enchem e esvaziam por qualquer lado." },
-  chest: { label: "Baú de armazenamento", short: "Baú", tip: "Guarda o que chega por esteira. O estoque também paga construções." },
+  chest: { label: "Baú de armazenamento", short: "Baú", tip: "Baú local: guarda o que chega por esteira, aqui neste lugar. O estoque também paga construções. Para concentrar, despeje os baús numa Central." },
   belt: { label: "Esteira", short: "Esteira", tip: "Arraste traçando o caminho, com curvas. Solte para construir." },
   belt2: { label: "Esteira nível 2", short: "Esteira N2", tip: "2× mais rápida, com trilhos laranja. Arraste sobre esteiras antigas para melhorar." },
   splitter: { label: "Divisor de esteira", short: "Divisor", tip: "Entra por trás, sai repartido para frente, esquerda e direita. Gire com o botão Girar." },
@@ -191,7 +202,7 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   belt4: { label: "Esteira nível 4", short: "Esteira N4", tip: "A mais rápida (trilhos roxos, usa borracha). Arraste sobre esteiras antigas para melhorar." },
   assembler: { label: "Montadora", short: "Montadora", tip: "Receitas de 3 ingredientes: liga de titânio, célula de urânio, bateria, computador quântico. Escolha no painel." },
   advancedAssembler: { label: "Montadora avançada", short: "Mont. adv.", tip: "Monta o Núcleo da Fábrica (antimatéria + computador quântico + estrutura de aço), o item final do nível 7." },
-  particleAccelerator: { label: "Acelerador de partículas (N7)", short: "Acelerador", tip: "Fabrica antimatéria: 2 matérias exóticas + cristal de energia + lente em 24s, consumindo 180 MW. Alimenta o Gerador do vazio (1.500 MW) e o Núcleo." },
+  particleAccelerator: { label: "Acelerador de partículas (N7)", short: "Acelerador", tip: "Fabrica antimatéria: 2 matérias exóticas + cristal de energia + lente em 45s, consumindo 180 MW. Alimenta o Gerador do vazio (1.500 MW) e o Núcleo." },
   nuclearReactor: { label: "Reator nuclear (N5)", short: "Nuclear", tip: "250 MW: célula de urânio por esteira + água de resfriamento por cano. Deixa resíduo na saída." },
   fusionReactor: { label: "Reator de fusão (N6)", short: "Fusão", tip: "600 MW queimando cristal de energia, sem resíduo." },
   voidGenerator: { label: "Gerador do vazio (N7)", short: "Vazio", tip: "O último reator: 1.500 MW por 60s queimando 1 antimatéria do acelerador de partículas. Energia para tudo." },
@@ -199,7 +210,7 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   solarPanel: { label: "Painel solar (N3)", short: "Solar", tip: "Até 25 MW no pico do meio-dia, zero à noite, sem combustível. Ligue um cabo dele até um poste; combine com baterias para a noite." },
   batteryBank: { label: "Bateria N1 (nível 4)", short: "Bat.N1", tip: "Guarda até 300 de energia excedente e devolve até 30 MW quando a rede aperta (noite/pico). Ligue com cabo; várias somam." },
   batteryBank2: { label: "Bateria N2 (nível 5)", short: "Bat.N2", tip: "Guarda até 600 e devolve até 60 MW, com carga mais rápida — o dobro da N1. Ligue com cabo; várias somam." },
-  storageTerminal: { label: "Terminal de estoque", short: "Estoque", tip: "Armazém central: guarda tudo e o estoque paga construções, como um baú gigante." },
+  storageTerminal: { label: "Central de estoque", short: "Central", tip: "Todas as centrais se comunicam: mesmo estoque em qualquer central, mesmo longe. No painel: despejar todos os baús aqui, retirar itens e ligar a saída pela seta." },
   wasteStorage: { label: "Depósito de resíduo", short: "Resíduo", tip: "Guarda até 500 resíduos nucleares. Leve o resíduo do reator até ele por esteira." },
   pipe: { label: "Cano", short: "Cano", tip: "Arraste traçando o caminho. Leva água ou petróleo (não mistura). Ligue bomba/extrator, tanque e geradores/refinaria." },
   floor: { label: "Piso de fábrica", short: "Piso", tip: "Arraste para pintar o chão da base. Fica embaixo de máquinas e esteiras." },
@@ -210,7 +221,7 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   tank: { label: "Tanque", short: "Tanque", tip: "Guarda 200 de água ou petróleo. Ligue canos nele." },
   refinery: { label: "Refinaria", short: "Refin.", tip: "Petróleo vira plástico, borracha ou combustível. Escolha no painel dela." },
   fuelGenerator: { label: "Gerador a combustível (N4)", short: "Comb.", tip: "90 MW queimando combustível refinado entregue por esteira, baú ou painel. Sem combustível, não gera." },
-  dronePad: { label: "Estação de drone", short: "Drone", tip: "Itens que chegam voam até outra estação (10 por viagem; 20 na N2 rápida) e saem pela seta dela." },
+  dronePad: { label: "Estação de drone", short: "Drone", tip: "Drones em pares: estações com o mesmo nome de par (A com A, B com B) só voam entre si. Nomeie o par no painel. 10 itens por viagem (20 na N2)." },
   delivery: { label: "Terminal de entregas", short: "Entrega", tip: "Entregue os pedidos por esteira ou pelo painel. Sem prazo, só recompensa." },
   lamp: { label: "Poste de luz", short: "Poste", tip: "Acende sozinho à noite." },
   fence: { label: "Cerca", short: "Cerca", tip: "Decoração para desenhar a base." },
@@ -230,7 +241,9 @@ const CATEGORIES: Array<{ id: Category; label: string; short: string; tools: str
 ];
 
 /** Zoom range: far enough out to see the whole 160x160 factory at once
- *  (LOD rendering keeps it light), close enough to place with a finger. */
+ *  (that far out the detailed scene stops rendering and the numbers
+ *  overview takes over — see isOverviewZoom in render.ts), close enough
+ *  to place with a finger. */
 const MIN_CELL = 2.2;
 const MAX_CELL = 72;
 
@@ -407,11 +420,11 @@ function ToolIcon({ tool }: { tool: string }) {
 const TUTORIAL = [
   {
     title: "Bem-vindo ao BoxFactory!",
-    body: "Um jogo calmo de montar máquinas. Arraste com a ferramenta Mover para passear e use pinça ou os botões +/− para zoom — afaste até ver a fábrica inteira de uma vez (o botão ⤢ faz isso). Os nós de minério são pedra com manchas: bege é ferro, preto é carvão, laranja é cobre. Longe da base os nós são puros e bem mais rápidos.",
+    body: "Um jogo calmo de montar máquinas. Arraste com a ferramenta Mover para passear e use pinça ou os botões +/− para zoom — afastando até o mapa todo (o botão ⤢ faz isso), o jogo entra na visão de números: o mapa vira um fundo leve e só os números continuam (energia, produção, construções e alertas), sem travar nem em tela grande. Aproxime o zoom e o mapa volta. Os nós de minério são pedra com manchas: bege é ferro, preto é carvão, laranja é cobre. Longe da base os nós são puros e bem mais rápidos.",
   },
   {
     title: "Construindo (com custo suave)",
-    body: "As ferramentas ficam em abas embaixo (Máquinas, Energia, Transporte, Fluidos, Avançado, Editar, Extra). Construir gasta itens do estoque; demolir (aba Editar) devolve 100%, então monte sem medo. Para colocar máquina: arraste com o dedo (o fantasma fica acima dele), clique/arraste com o mouse ou ande com o D-pad (desligado por padrão para economizar tela; ligue nas Configurações) — ao soltar, a área fica travada com moldura dourada e nada é colocado até você tocar no botão verde ✓ Colocar aqui; o ✕ cancela a seleção e arrastar de novo ajusta o lugar. A ferramenta continua selecionada para colocar várias seguidas. A seta amarela é a saída; gire com o botão Girar. Errou o lugar? Na aba Editar, a ferramenta Mover levanta máquina ou baú e põe em outro lugar, grátis e sem perder o que está dentro — ou segure o dedo/mouse sobre a máquina e escolha Mover, Girar ou Deletar na abinha que abre. O botão ▼ Minimizar menu esconde as abas para o mapa ganhar espaço, e o ▲ traz de volta; o botão de expandir na coluna do zoom maximiza o mapa escondendo toda a interface, e o Restaurar no canto volta. No menu (☰) tem tela cheia, grade liga/desliga e o resto das configurações.",
+    body: "As ferramentas ficam em abas embaixo (Máquinas, Energia, Transporte, Fluidos, Avançado, Editar, Extra). Construir gasta itens do estoque; demolir (aba Editar) devolve 100%, então monte sem medo. Para colocar máquina: toque/arraste com o dedo (a máquina cai exatamente onde o dedo está), clique com o mouse ou ande com o D-pad/controle (D-pad da tela desligado por padrão para economizar tela; ligue nas Configurações) — ao soltar o dedo, clicar ou apertar A/✓, a máquina cai direto na célula apontada, sem botão de confirmar. Errou? ↩ Desfazer volta a última edição. A ferramenta continua selecionada para colocar várias seguidas. A seta amarela é a saída; gire com o botão Girar. Quer mudar uma já colocada de lugar? Na aba Editar, a ferramenta Mover levanta máquina ou baú e põe em outro lugar, grátis e sem perder o que está dentro — ou segure o dedo/mouse sobre a máquina e escolha Mover, Girar ou Deletar na abinha que abre. Mover é o único caso com confirmação: posicione o fantasma e toque no botão verde ✓ Soltar aqui (o ✕ devolve ao lugar original). O botão ▼ Minimizar menu esconde as abas para o mapa ganhar espaço, e o ▲ traz de volta; o botão de expandir na coluna do zoom maximiza o mapa escondendo toda a interface, e o Restaurar no canto volta. No menu (☰) tem tela cheia, grade liga/desliga e o resto das configurações.",
   },
   {
     title: "Esteiras, divisor e misturador",
@@ -450,7 +463,7 @@ interface PointerTrack {
 const ROTATABLE_KINDS: BuildingKind[] = [
   "miner", "furnace", "constructor", "refinery", "dronePad", "splitter",
   "merger", "assembler", "advancedAssembler", "particleAccelerator", "nuclearReactor", "silo", "trainStation",
-  "crusher", "arcFurnace",
+  "crusher", "arcFurnace", "storageTerminal",
 ];
 const DIR_ARROWS = ["➔", "⬇", "⬅", "⬆"] as const;
 /** Hold time that opens the options tab (finger, mouse, D-pad ✓, Enter). */
@@ -551,8 +564,9 @@ export function App() {
   const lastSampleRef = useRef(0);
   const flashRef = useRef<Array<{ x: number; y: number; at: number }>>([]);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  /** touch aim: building ghost rides above the finger; release only locks
-      the chosen area — the ✓ button confirms the exact placement */
+  /** touch aim: ghost on the exact cell under the fingertip (same as
+      mouse); releasing places new construction directly there (only
+      moving an already-placed building waits for ✓ Soltar aqui) */
   const aimingRef = useRef<number | null>(null);
   /** demolish drag trail + its live preview plan (commit on release) */
   const demolishTrailRef = useRef<Array<{ x: number; y: number }>>([]);
@@ -624,6 +638,8 @@ export function App() {
   const [tool, setToolState] = useState<Tool>("move");
   const [dir, setDirState] = useState<Dir>(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  /** two-tap confirmation for "despejar todos os baús na central" */
+  const [confirmDumpChests, setConfirmDumpChests] = useState(false);
   const [selectedBelt, setSelectedBelt] = useState<{ x: number; y: number } | null>(null);
   const [paused, setPausedState] = useState(false);
   const [speed, setSpeedState] = useState(1);
@@ -652,15 +668,29 @@ export function App() {
   } | null>(null);
   /** Mover banner while a building is lifted (label + cancel button) */
   const [relocateInfo, setRelocateInfo] = useState<{ label: string; kind: BuildingKind } | null>(null);
-  /** Chosen placement area waiting for the ✓ confirm button: the ghost is
-      locked on these exact cells and nothing is placed until confirmed.
-      Dragging/tapping again or the D-pad adjusts it before confirming. */
+  /** Moving an already-placed building: the chosen drop area waiting for
+      the ✓ Soltar aqui button — the ghost is locked on these exact cells
+      and the building only moves when confirmed. New construction never
+      waits here: it lands directly on release/tap. */
   const [pendingPlacement, setPendingPlacementState] = useState<{ x: number; y: number } | null>(null);
   const pendingRef = useRef<{ x: number; y: number } | null>(null);
   const setPendingPlacement = (v: { x: number; y: number } | null) => {
     pendingRef.current = v;
     setPendingPlacementState(v);
   };
+  /** Numbers overview at whole-map zoom: the detailed scene stops
+      rendering (static snapshot + live numbers panel, simulation keeps
+      ticking). The RAF loop flips this with hysteresis; handlers read
+      the ref to refuse blind building while it is on. */
+  const [overview, setOverviewState] = useState(false);
+  const overviewRef = useRef(false);
+  const setOverview = (v: boolean) => {
+    overviewRef.current = v;
+    setOverviewState(v);
+  };
+  /** signature of the last static overview snapshot drawn; while it
+      matches, the canvas is not touched at all between frames */
+  const overviewDrawnRef = useRef("");
   /** long-press options tab: building + anchor point inside the map */
   const [optionsFor, setOptionsForState] = useState<{ id: number; sx: number; sy: number } | null>(null);
   const optionsRef = useRef<{ id: number; sx: number; sy: number } | null>(null);
@@ -1199,10 +1229,20 @@ export function App() {
     const wrap = wrapRef.current;
     const canvas = canvasRef.current;
     if (!wrap || !canvas) return;
+    let currentDpr = 0;
     const resize = () => {
       const rect = wrap.getBoundingClientRect();
       sizeRef.current = { w: Math.max(200, rect.width), h: Math.max(200, rect.height) };
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      // Pixel ratio follows the zoom: the numbers overview (whole-map)
+      // is a static snapshot, so 1x is plenty even on a TV; wide LOD
+      // zoom renders at 1.25x (fill-bound on big screens); detailed
+      // zoom keeps full sharpness.
+      const cellNow = gameRef.current.camera.cell;
+      const dprCap = isOverviewZoom(cellNow, sizeRef.current.w, sizeRef.current.h, overviewRef.current)
+        ? 1
+        : cellNow < 10 ? 1.25 : 2;
+      const dpr = Math.min(dprCap, window.devicePixelRatio || 1);
+      currentDpr = dpr;
       canvas.width = Math.round(sizeRef.current.w * dpr);
       canvas.height = Math.round(sizeRef.current.h * dpr);
       canvas.style.width = `${sizeRef.current.w}px`;
@@ -1250,8 +1290,39 @@ export function App() {
       }
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // Whole-map zoom: stop rendering the detailed scene. The static
+      // snapshot below + the live numbers panel replace it while the
+      // simulation above keeps ticking; zooming back in (past the
+      // hysteresis band) resumes the normal scene exactly as it was.
+      const overviewNow = isOverviewZoom(s.camera.cell, sizeRef.current.w, sizeRef.current.h, overviewRef.current);
+      if (overviewNow !== overviewRef.current) setOverview(overviewNow);
+      const wantDpr = Math.min(overviewNow ? 1 : s.camera.cell < 10 ? 1.25 : 2, window.devicePixelRatio || 1);
+      if (Math.abs(wantDpr - currentDpr) > 0.01) resize();
+      ctx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
+      if (overviewNow) {
+        // Redraw the static snapshot only when the camera, viewport or
+        // factory layout actually changed; while the player watches
+        // the numbers, the canvas is not touched at all (zero draw
+        // cost per frame, however big the screen).
+        let layoutHash = s.buildings.length * 3 + s.belts.length * 5 + s.pipes.length * 7 + s.rails.length * 11 + s.cables.length * 13;
+        for (const b of s.buildings) {
+          layoutHash = (layoutHash * 31 + b.x * 160 + b.y + (b.state.startsWith("sem ") || b.state.includes("bloquead") || b.state.includes("cheia") ? 100003 : 0)) | 0;
+        }
+        for (const belt of s.belts) layoutHash = (layoutHash * 31 + belt.x * 160 + belt.y) | 0;
+        for (const pipe of s.pipes) layoutHash = (layoutHash * 31 + pipe.x * 160 + pipe.y) | 0;
+        const sig = [
+          s.worldSeed, s.iceWorld ? 1 : 0,
+          sizeRef.current.w, sizeRef.current.h, currentDpr,
+          s.camera.cell.toFixed(3), s.camera.x.toFixed(2), s.camera.y.toFixed(2),
+          layoutHash,
+        ].join("|");
+        if (sig !== overviewDrawnRef.current) {
+          overviewDrawnRef.current = sig;
+          drawOverviewStatic(ctx, s, sizeRef.current.w, sizeRef.current.h);
+        }
+        return;
+      }
+      overviewDrawnRef.current = "";
       const tier = (toolRef.current === "belt4" ? 4 : toolRef.current === "belt3" ? 3 : toolRef.current === "belt2" ? 2 : 1) as 1 | 2 | 3 | 4;
       const preview = beltPathRef.current.length
         ? pathToBelts(beltPathRef.current, dirRef.current, beltEndRef.current, tier)
@@ -1274,7 +1345,7 @@ export function App() {
             pipes: placed.pipes,
             floors: placed.floors,
             cables: placed.cables,
-            locked: pendingRef.current?.x === bpHoverRef.current.x && pendingRef.current?.y === bpHoverRef.current.y,
+            locked: false,
           };
         }
       }
@@ -1980,7 +2051,7 @@ export function App() {
           : `falta ${costText(missingCost(s, cost))}`;
       }
     }
-    ghostRef.current = { x, y, valid, kind: t, dir: dirRef.current, label, locked: pendingRef.current?.x === x && pendingRef.current?.y === y };
+    ghostRef.current = { x, y, valid, kind: t, dir: dirRef.current, label, locked: false };
   }
 
   /** Footprint (w,h in cells) of what is being aimed right now. */
@@ -2016,15 +2087,12 @@ export function App() {
     refreshGhost();
   };
 
-  /** Touch aiming: the ghost rides above the fingertip by ~1.6 cells
-   *  (clamped 44–76px) so the offset means the same at every zoom —
-   *  a fixed pixel offset used to be several cells when zoomed out.
-   *  Releasing only locks the chosen area; the ✓ button confirms. */
-  const updateGhostTouchAim = (sx: number, sy: number) => {
-    const cell = gameRef.current.camera.cell;
-    const lift = Math.min(76, Math.max(44, cell * 1.6));
-    updateGhost(sx, Math.max(0, sy - lift));
-  };
+  // Touch aims exactly like the mouse: the ghost sits on the very cell
+  // under the fingertip (no lift/offset — an earlier above-the-finger
+  // ghost placed machines 1–5 cells above where the player tapped,
+  // depending on zoom). Releasing places new construction directly on
+  // that cell; only moving an already-placed building locks the area
+  // for the ✓ Soltar aqui confirmation.
 
   function isBuildingTool(t: Tool): t is BuildingKind {
     return t !== "move" && t !== "cable" && t !== "belt" && t !== "belt2" && t !== "belt3" &&
@@ -2046,7 +2114,7 @@ export function App() {
     }
     if (buildingAt(s, x, y)) {
       gameAudio.error();
-      showToast("Lugar ocupado — arraste o fantasma para uma área livre e confirme.");
+      showToast("Lugar ocupado — arraste o fantasma para uma área livre e solte.");
       return false;
     }
     if (!canPlaceBuilding(s, t, x, y)) {
@@ -2283,11 +2351,13 @@ export function App() {
     }
   };
 
-  // ---- confirm-the-area placement ----
-  // Dragging/tapping only LOCKS the ghost on the chosen cells (gold frame);
-  // nothing is placed until the big ✓ button (or Enter / D-pad centre /
-  // a second click on the same area) confirms. The building then lands
-  // exactly on the locked cells — never where the finger happened to lift.
+  // ---- confirm-the-area: ONLY for moving an already-placed building ----
+  // New construction lands directly on release/tap, exactly on the ghost
+  // cells. Moving is the one case that still locks the chosen drop area
+  // (gold frame) and waits for the big ✓ Soltar aqui button (or Enter /
+  // D-pad centre / a second click on the same area), so a building that
+  // already exists — with everything inside it — never jumps to a cell
+  // the finger happened to lift on.
   const armPendingPlacement = (x: number, y: number) => {
     cursorRef.current = { x, y };
     if (toolRef.current === "blueprintPaste") bpHoverRef.current = { x, y };
@@ -2296,16 +2366,17 @@ export function App() {
     setUiTick((v) => v + 1);
   };
 
-  /** ✓ button: place/drop/paste on the locked area, exactly as shown. */
+  /** ✓ Soltar aqui button: drop the lifted building on the locked area,
+   *  exactly as shown. (New construction never reaches this.) */
   const confirmPendingPlacement = () => {
     const pending = pendingRef.current;
     if (!pending) return;
     gameAudio.unlock();
-    const t = toolRef.current;
-    let done = false;
-    if (t === "relocate") done = dropBuilding(pending.x, pending.y);
-    else if (t === "blueprintPaste") done = tryPasteBlueprint(pending.x, pending.y);
-    else if (isBuildingTool(t)) done = placeBuilding(pending.x, pending.y);
+    if (toolRef.current !== "relocate") {
+      setPendingPlacement(null);
+      return;
+    }
+    const done = dropBuilding(pending.x, pending.y);
     if (done) {
       setPendingPlacement(null);
       refreshGhost();
@@ -2314,8 +2385,8 @@ export function App() {
     setUiTick((v) => v + 1);
   };
 
-  /** ✕ button beside ✓: build/paste just unlocks the area (tool stays);
-   *  a lifted building goes back to its origin, intact. */
+  /** ✕ button beside ✓ Soltar aqui: the lifted building goes back to
+   *  its origin, intact. */
   const cancelPendingPlacement = () => {
     if (toolRef.current === "relocate" && relocateRef.current) {
       cancelRelocate();
@@ -2696,9 +2767,10 @@ export function App() {
     }
     gameAudio.cursor();
     refreshGhost();
-    // positioning with the D-pad/arrows locks the area as it moves, so the
-    // ✓ button always confirms exactly the ghost on screen
-    if ((isBuildingTool(t) || t === "blueprintPaste" || (t === "relocate" && relocateRef.current)) && cursorRef.current) {
+    // positioning a lifted building with the D-pad/arrows locks the drop
+    // area as it moves, so ✓ Soltar aqui always drops exactly on the
+    // ghost; new construction just follows the cursor and lands on A/Enter
+    if (t === "relocate" && relocateRef.current && cursorRef.current) {
       armPendingPlacement(cursorRef.current.x, cursorRef.current.y);
     }
     // camera follow: keep the cursor inside a margin of the visible area
@@ -2733,8 +2805,16 @@ export function App() {
     const { x, y } = cursorRef.current;
     const t = toolRef.current;
     gameAudio.unlock();
-    if (pendingRef.current && (isBuildingTool(t) || t === "blueprintPaste" || (t === "relocate" && relocateRef.current))) {
+    if (pendingRef.current && t === "relocate" && relocateRef.current) {
       confirmPendingPlacement();
+      return;
+    }
+    if (overviewRef.current && t !== "move") {
+      // numbers overview: the scene is not rendered, so nothing builds
+      // blind — zoom back in to construct (the ✓ Soltar aqui button
+      // above still drops a lifted building on its locked area)
+      gameAudio.error();
+      showToast("Visão de números: aproxime o zoom para construir.");
       return;
     }
     if (t === "move") {
@@ -2893,12 +2973,21 @@ export function App() {
       return;
     }
     const t = toolRef.current;
+    if (overviewRef.current && t !== "move") {
+      const track = pointersRef.current.get(e.pointerId);
+      if (track) track.swallow = true;
+      gameAudio.error();
+      showToast("Visão de números: aproxime o zoom para construir.");
+      return;
+    }
     if (t === "move") {
       // hold on a building (finger or mouse) opens Mover/Girar/Deletar;
       // a short tap still inspects, dragging still pans the camera
+      // (no long-press in the numbers overview: markers are too small
+      // to aim options at — tap still inspects, pan/zoom still work)
       const cell = cellAt(sx, sy);
       const b = buildingAt(gameRef.current, cell.x, cell.y);
-      if (b) {
+      if (b && !overviewRef.current) {
         const pointerId = e.pointerId;
         const timer = window.setTimeout(() => {
           longPressRef.current = null;
@@ -2914,8 +3003,9 @@ export function App() {
     const touchAim = e.pointerType === "touch" && (isBuildingTool(t) || t === "blueprintPaste" || t === "relocate");
     if (touchAim) {
       if (t === "relocate" && !relocateRef.current) {
-        // finger down on a building lifts it; the ghost then rides above
-        // the fingertip and release drops it (a plain tap just lifts)
+        // finger down on a building lifts it; dragging aims the ghost
+        // on the exact cell under the fingertip, release locks that
+        // area for ✓ Soltar aqui (a plain tap just lifts)
         const cell = cellAt(sx, sy);
         const b = buildingAt(gameRef.current, cell.x, cell.y);
         if (!b) {
@@ -2927,11 +3017,12 @@ export function App() {
       } else if (t === "relocate") {
         relocatePressRef.current = { pointerId: e.pointerId, pickedUp: false };
       }
-      // finger aims with the ghost above the fingertip; release only locks
-      // the chosen area — the ✓ button confirms the exact placement
+      // finger aims the ghost on the exact cell it touches; release
+      // places new construction directly there, no confirmation
+      // (Mover locks the area for ✓ Soltar aqui instead)
       aimingRef.current = e.pointerId;
       if (!(t === "relocate" && relocatePressRef.current?.pickedUp)) {
-        updateGhostTouchAim(sx, sy);
+        updateGhost(sx, sy);
       }
       gameAudio.select();
       return;
@@ -2976,7 +3067,7 @@ export function App() {
     else if (t === "blueprintPaste") { bpHoverRef.current = { x, y }; }
     else if (t === "relocate") {
       // click lifts; while carrying, press/drag only aims — release locks
-      // the area and ✓ (or a second click on it) drops the building there
+      // the drop area and ✓ Soltar aqui (or a second click) drops it there
       const wasCarrying = Boolean(relocateRef.current);
       if (!wasCarrying) relocateTapCell(x, y);
       relocatePressRef.current = {
@@ -2984,8 +3075,8 @@ export function App() {
         pickedUp: !wasCarrying && Boolean(relocateRef.current),
       };
     }
-    // building tools: press/drag only aims the ghost; release locks the
-    // area and ✓ confirms — the machine never falls where the press began
+    // building tools: press/drag aims the ghost; release places directly
+    // on the ghost cells — never where the press began
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -3014,13 +3105,13 @@ export function App() {
     }
     const t = toolRef.current;
     if (aimingRef.current === e.pointerId) {
-      updateGhostTouchAim(sx, sy);
+      updateGhost(sx, sy);
       if (t === "blueprintPaste" && cursorRef.current) bpHoverRef.current = { ...cursorRef.current };
       if (track) { track.x = sx; track.y = sy; }
       return;
     }
-    if (!track && pendingRef.current && (isBuildingTool(t) || t === "relocate" || t === "blueprintPaste")) {
-      return; // area locked: hover does not move the ghost away from ✓
+    if (!track && pendingRef.current && t === "relocate") {
+      return; // drop area locked: hover does not move the ghost away from ✓
     }
     updateGhost(sx, sy);
     if (!track) return;
@@ -3077,6 +3168,11 @@ export function App() {
     }
     if (track?.swallow || track?.longPressed) return;
     const t = toolRef.current;
+    if (overviewRef.current && t !== "move") {
+      // pinch-out release in the numbers overview never builds blind
+      aimingRef.current = null;
+      return;
+    }
     const { x, y } = cellAt(sx, sy);
     if (aimingRef.current === e.pointerId) {
       aimingRef.current = null;
@@ -3088,12 +3184,17 @@ export function App() {
         if (carried) armPendingPlacement(carried.x, carried.y);
         return;
       }
-      updateGhostTouchAim(sx, sy);
+      updateGhost(sx, sy);
       const cur = cursorRef.current;
-      if (cur && (isBuildingTool(t) || t === "relocate" || t === "blueprintPaste")) {
-        // release locks the exact area under the ghost; ✓ confirms it
+      if (cur && t === "relocate") {
+        // moving: release locks the exact drop area; ✓ Soltar aqui drops
         armPendingPlacement(cur.x, cur.y);
         gameAudio.select();
+      } else if (cur && isBuildingTool(t)) {
+        // new construction: release places directly on the ghost cells
+        placeBuilding(cur.x, cur.y);
+      } else if (cur && t === "blueprintPaste") {
+        tryPasteBlueprint(cur.x, cur.y);
       }
       refreshGhost();
       return;
@@ -3119,16 +3220,13 @@ export function App() {
       return;
     }
     if (isBuildingTool(t) || t === "blueprintPaste") {
+      // click or drag-release places directly on the ghost cells the
+      // hover/drag was showing — no confirmation step for new builds
       updateGhost(sx, sy);
       const cur = cursorRef.current;
-      if (cur) {
-        if (!track?.moved && pendingRef.current?.x === cur.x && pendingRef.current?.y === cur.y) {
-          confirmPendingPlacement(); // second click on the area = ✓
-        } else {
-          armPendingPlacement(cur.x, cur.y);
-          gameAudio.select();
-        }
-      }
+      if (cur && isBuildingTool(t)) placeBuilding(cur.x, cur.y);
+      else if (cur) tryPasteBlueprint(cur.x, cur.y);
+      refreshGhost();
       return;
     }
     if (t === "cable" && track?.moved && cableStartRef.current !== null) {
@@ -3228,17 +3326,43 @@ export function App() {
     ? s.buildings.find((b) => b.id === optionsFor.id)
     : undefined;
   const selBelt = selectedBelt ? beltAt(s, selectedBelt.x, selectedBelt.y) : undefined;
-  // HUD shows the selected building's network, else the busiest one;
-  // any other overloaded network still raises the alert
-  const selectedNetId = selected ? power.byBuilding.get(selected.id)?.networkId ?? null : null;
-  const principalNet =
-    power.networks.find((n) => n.id === selectedNetId) ??
-    [...power.networks].sort((a, b) => b.demand - a.demand || b.capacity - a.capacity)[0];
-  const hudCapacity = principalNet ? principalNet.capacity : 0;
-  const hudDemand = principalNet ? principalNet.demand : 0;
-  const otherOverloaded = power.networks.find((n) => n.overloaded && n.id !== principalNet?.id);
-  const overload = Boolean(principalNet?.overloaded || otherOverloaded);
+  // HUD shows the TOTAL of every network summed (generation / demand /
+  // free), updated on the spot — the old display showed only one
+  // network (the selected building's, else the busiest), so building
+  // more generators elsewhere never appeared in the total and it looked
+  // like the meter was stuck. Capacity already includes the
+  // diminishing-returns yields and battery discharge; a single
+  // overloaded network still raises its own named alert.
+  const hudCapacity = power.capacity;
+  const hudDemand = power.demand;
+  const hudFree = hudCapacity - hudDemand;
+  const generationMw = hudCapacity - power.discharge;
+  const overloadedNet = power.networks.find((n) => n.overloaded);
+  const overload = Boolean(overloadedNet);
   const powerPct = hudDemand <= 0 ? 0 : Math.min(100, (hudCapacity / Math.max(hudDemand, 1)) * 100);
+  // Numbers overview data: production rates, building counts by type and
+  // alert tallies for the live panel that replaces the rendered scene at
+  // whole-map zoom. Only computed while the overview is on.
+  const overviewRates = overview
+    ? (Object.keys(ITEM_LABEL) as ItemId[])
+        .map((item) => ({ item, rate: rateFor(item) }))
+        .filter((r) => r.rate > 0)
+        .sort((a, b) => b.rate - a.rate)
+    : [];
+  const overviewTotalRate = Math.round(overviewRates.reduce((n, r) => n + r.rate, 0) * 10) / 10;
+  const overviewKinds = overview
+    ? [...s.buildings.reduce((map, b) => map.set(b.kind, (map.get(b.kind) ?? 0) + 1), new Map<BuildingKind, number>()).entries()]
+        .sort((a, b) => b[1] - a[1])
+    : [];
+  const overviewAlerts = overview
+    ? {
+        unconnected: power.unconnectedMachines,
+        overloaded: power.networks.filter((n) => n.overloaded).length,
+        noPower: s.buildings.filter((b) => b.state === "sem energia").length,
+        noFuel: s.buildings.filter((b) => b.state === "sem carvão" || b.state === "sem combustível" || b.state === "sem cristal de energia" || b.state === "sem antimatéria").length,
+        blocked: s.buildings.filter((b) => b.state.includes("bloquead") || b.state.includes("cheia")).length,
+      }
+    : null;
   const night = isNight(s.dayTime);
   const biome = BIOME_LABEL[biomeAt(clamp(Math.floor(s.camera.x), 0, GRID_W - 1), clamp(Math.floor(s.camera.y), 0, GRID_H - 1))];
 
@@ -4017,7 +4141,7 @@ export function App() {
           <div
             className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-md border px-2 py-1 ${overload ? "border-[#e5484d] bg-[#3a2226]" : "border-black/60 bg-[#2b2f36]"}`}
             role="status"
-            aria-label={`Energia${principalNet ? ` da rede ${principalNet.id}` : ""}: ${s.creative && s.creativePower ? "infinita no modo criativo" : `${Math.round(hudCapacity)} de ${Math.round(hudDemand)} megawatts`}${overload ? ", sobrecarga" : ""}${power.unconnectedMachines ? `, ${power.unconnectedMachines} máquina(s) sem ligação` : ""}. Estoque: ${availableOf(s, "ironPlate")} placas, ${availableOf(s, "copperWire")} fios, ${availableOf(s, "coal")} carvão.`}
+            aria-label={`Energia total de todas as redes: ${s.creative && s.creativePower ? "infinita no modo criativo" : `gerando ${Math.round(generationMw)} megawatts${power.discharge > 0.5 ? ` mais ${Math.round(power.discharge)} das baterias` : ""}, consumo ${Math.round(hudDemand)}, ${hudFree >= 0 ? `${Math.round(hudFree)} livres` : `faltando ${Math.round(-hudFree)}`}`}${overloadedNet ? `, rede ${overloadedNet.id} sobrecarregada` : ""}${power.unconnectedMachines ? `, ${power.unconnectedMachines} máquina(s) sem ligação` : ""}. Estoque: ${availableOf(s, "ironPlate")} placas, ${availableOf(s, "copperWire")} fios, ${availableOf(s, "coal")} carvão.`}
           >
             <svg viewBox="0 0 24 24" className={`h-4 w-4 shrink-0 ${overload ? "text-[#e5484d]" : "text-[#ffc93c]"}`} fill="currentColor" aria-hidden>
               <path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z" />
@@ -4026,17 +4150,22 @@ export function App() {
               <div className="flex items-baseline gap-1.5 whitespace-nowrap font-mono text-[11.5px] leading-none">
                 <span className="font-bold">
                   {s.creative && s.creativePower ? "∞" : `${Math.round(hudCapacity)}/${Math.round(hudDemand)}`} MW
-                  {power.networks.length > 1 && principalNet ? <span className="font-normal text-white/55"> rede {principalNet.id}</span> : null}
+                  {!(s.creative && s.creativePower) && hudDemand > 0 ? (
+                    <span className={`font-normal ${hudFree >= 0 ? "text-white/55" : "font-bold text-[#ff8589]"}`}>
+                      {" "}· {hudFree >= 0 ? `${Math.round(hudFree)} livre` : `falta ${Math.round(-hudFree)}`}
+                    </span>
+                  ) : null}
+                  {power.networks.length > 1 ? <span className="font-normal text-white/55"> · {power.networks.length} redes</span> : null}
                 </span>
                 <span className={`text-[10px] ${overload || power.unconnectedMachines ? "font-bold text-[#ff8589]" : "text-white/60"}`}>
                   {s.creative && s.creativePower
                     ? "criativo"
-                    : principalNet?.overloaded
-                      ? hudCapacity <= 0 ? "parado!" : "lento!"
-                      : otherOverloaded
-                        ? `rede ${otherOverloaded.id} lenta!`
-                        : power.unconnectedMachines
-                          ? `${power.unconnectedMachines} sem ligação`
+                    : overloadedNet
+                      ? overloadedNet.capacity <= 0 ? `rede ${overloadedNet.id} parada!` : `rede ${overloadedNet.id} lenta!`
+                      : power.unconnectedMachines
+                        ? `${power.unconnectedMachines} sem ligação`
+                        : power.discharge > 0.5
+                          ? `bateria +${Math.round(power.discharge)} MW`
                           : hudDemand <= 0 ? "livre" : "ok"}
                 </span>
               </div>
@@ -4101,7 +4230,7 @@ export function App() {
         <canvas
           ref={canvasRef}
           role="application"
-          aria-label="Mapa da fábrica. Arraste para mover, pinça para zoom, toque para construir com a ferramenta selecionada."
+          aria-label="Mapa da fábrica. Arraste para mover, pinça para zoom, toque para construir com a ferramenta selecionada. No zoom total o mapa vira a visão de números; aproxime o zoom para voltar a construir."
           className="block touch-none select-none [-webkit-touch-callout:none]"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -4123,7 +4252,7 @@ export function App() {
           <button type="button" aria-label="Afastar zoom" onClick={() => zoomBy(0.8)} className="zoom-btn">−</button>
           <button
             type="button"
-            aria-label="Ver a fábrica inteira, zoom máximo para fora"
+            aria-label="Ver a fábrica inteira na visão de números, zoom máximo para fora"
             onClick={zoomFit}
             className="zoom-btn !text-[13px]"
           >
@@ -4177,7 +4306,80 @@ export function App() {
           {s.creative ? <span className="text-[#ffd970]"> · ✦ Criativo</span> : null}
         </div>
 
-        {(tool !== "move" && tool !== "cable" && tool !== "demolish" && tool !== "blueprintSelect" && tool !== "pipe" && tool !== "rail" && tool !== "floor" && tool !== "lamp" && tool !== "fence" && tool !== "sign" && tool !== "tank" && tool !== "bigTank" && tool !== "delivery" && tool !== "hydroGenerator" && tool !== "oilGenerator" && tool !== "fuelGenerator" && tool !== "generator" && tool !== "chest" && tool !== "fusionReactor" && tool !== "voidGenerator" && tool !== "accumulator" && tool !== "solarPanel" && tool !== "batteryBank" && tool !== "batteryBank2" && tool !== "storageTerminal" && tool !== "wasteStorage" && tool !== "powerPole" && tool !== "bigPowerPole" &&
+        {overview && !selected && (
+          <section
+            role="status"
+            aria-label={`Visão de números da fábrica inteira. Energia gerando ${Math.round(generationMw)} de ${Math.round(hudDemand)} megawatts de consumo, ${hudFree >= 0 ? `${Math.round(hudFree)} livres` : `faltando ${Math.round(-hudFree)}`}. Produção total ${overviewTotalRate} itens por minuto. ${s.buildings.length} construções, ${s.belts.length} esteiras. Aproxime o zoom para voltar ao mapa e construir.`}
+            className="overview-panel ui-scale pointer-events-none absolute inset-x-2 bottom-2 z-20 rounded-xl border-2 border-black/70 bg-[#22262c]/94 p-3 shadow-xl sm:inset-x-auto sm:bottom-auto sm:right-2 sm:top-12 sm:w-[352px]"
+          >
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="text-[14px] font-bold leading-tight">📊 Visão de números</h2>
+              <p className="text-right text-[10.5px] leading-tight text-white/55">aproxime o zoom<br />para voltar ao mapa</p>
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2.5 sm:grid-cols-1">
+              <div className="min-w-0">
+                <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#ffd970]">⚡ Energia</h3>
+                <p className="mt-0.5 font-mono text-[13px] leading-snug">
+                  {s.creative && s.creativePower ? "∞" : `${Math.round(generationMw)}/${Math.round(hudDemand)}`} MW
+                  {!(s.creative && s.creativePower) && hudDemand > 0 ? (
+                    <span className={hudFree >= 0 ? "text-white/60" : "font-bold text-[#ff8589]"}>
+                      {" "}· {hudFree >= 0 ? `${Math.round(hudFree)} livre` : `falta ${Math.round(-hudFree)}`}
+                    </span>
+                  ) : null}
+                </p>
+                <p className="font-mono text-[11.5px] leading-snug text-white/60">
+                  {power.networks.length} rede(s){power.discharge > 0.5 ? ` · bateria +${Math.round(power.discharge)} MW` : ""}
+                </p>
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#ffd970]">🏭 Produção</h3>
+                <p className="mt-0.5 font-mono text-[13px] leading-snug">
+                  <b className="text-[#8fe388]">{overviewTotalRate}</b> itens/min
+                </p>
+                {overviewRates.length ? (
+                  <ul className="font-mono text-[11.5px] leading-snug text-white/70">
+                    {overviewRates.slice(0, 4).map((r) => (
+                      <li key={r.item} className="truncate">{ITEM_LABEL[r.item]} · {r.rate}/min</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-[11.5px] leading-snug text-white/55">nada produzindo agora</p>
+                )}
+              </div>
+              <div className="col-span-2 min-w-0 sm:col-span-1">
+                <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#ffd970]">🧱 Fábrica</h3>
+                <p className="mt-0.5 font-mono text-[12px] leading-snug text-white/80">
+                  {s.buildings.length} construções · {s.belts.length} esteiras · {s.pipes.length} canos · {s.cables.length} cabos · {s.items.length} itens viajando
+                </p>
+                {overviewKinds.length ? (
+                  <p className="mt-0.5 text-[11.5px] leading-snug text-white/65">
+                    {overviewKinds.slice(0, 6).map(([kind, n]) => `${BUILDING_LABEL[kind]} ×${n}`).join(" · ")}
+                    {overviewKinds.length > 6 ? ` · +${overviewKinds.length - 6} tipos` : ""}
+                  </p>
+                ) : (
+                  <p className="mt-0.5 text-[11.5px] leading-snug text-white/55">nenhuma construção ainda</p>
+                )}
+              </div>
+            </div>
+            {overviewAlerts && (overviewAlerts.unconnected > 0 || overviewAlerts.overloaded > 0 || overviewAlerts.noPower > 0 || overviewAlerts.noFuel > 0 || overviewAlerts.blocked > 0) ? (
+              <p className="mt-2.5 rounded-lg bg-[#3a2226] px-2.5 py-1.5 text-[12px] font-bold leading-snug text-[#ffb3b5]">
+                ⚠ {[
+                  overviewAlerts.unconnected > 0 ? `${overviewAlerts.unconnected} sem ligação` : "",
+                  overviewAlerts.overloaded > 0 ? `${overviewAlerts.overloaded} rede(s) sobrecarregada(s)` : "",
+                  overviewAlerts.noPower > 0 ? `${overviewAlerts.noPower} sem energia` : "",
+                  overviewAlerts.noFuel > 0 ? `${overviewAlerts.noFuel} sem combustível` : "",
+                  overviewAlerts.blocked > 0 ? `${overviewAlerts.blocked} com saída bloqueada/cheia` : "",
+                ].filter(Boolean).join(" · ")}
+              </p>
+            ) : (
+              <p className="mt-2.5 rounded-lg bg-black/25 px-2.5 py-1.5 text-[12px] font-bold leading-snug text-[#8fe388]">
+                ✓ Sem alertas — a fábrica está fluindo.
+              </p>
+            )}
+          </section>
+        )}
+
+        {(!overview && tool !== "move" && tool !== "cable" && tool !== "demolish" && tool !== "blueprintSelect" && tool !== "pipe" && tool !== "rail" && tool !== "floor" && tool !== "lamp" && tool !== "fence" && tool !== "sign" && tool !== "tank" && tool !== "bigTank" && tool !== "delivery" && tool !== "hydroGenerator" && tool !== "oilGenerator" && tool !== "fuelGenerator" && tool !== "generator" && tool !== "chest" && tool !== "fusionReactor" && tool !== "voidGenerator" && tool !== "accumulator" && tool !== "solarPanel" && tool !== "batteryBank" && tool !== "batteryBank2" && tool !== "storageTerminal" && tool !== "wasteStorage" && tool !== "powerPole" && tool !== "bigPowerPole" &&
           (tool !== "relocate" || (relocateInfo !== null && ROTATABLE_KINDS.includes(relocateInfo.kind)))) && !s.mapMaximized && !selected && (
           <button
             type="button"
@@ -4192,11 +4394,11 @@ export function App() {
             {tool === "blueprintPaste" ? "Girar módulo" : `Girar · ${DIR_NAMES[dir]}`}
           </button>
         )}
-        {s.showDpad && !s.mapMaximized && !selected && (
+        {s.showDpad && !s.mapMaximized && !selected && !overview && (
           <div
             className="ui-scale absolute bottom-3 left-2 z-20 grid grid-cols-3 gap-1 opacity-95"
             role="group"
-            aria-label="D-pad para posicionar: setas movem o cursor célula a célula, botão central confirma"
+            aria-label="D-pad para posicionar: setas movem o cursor célula a célula, botão central coloca direto (no Mover, confirma onde soltar)"
           >
             {([
               null,
@@ -4223,7 +4425,7 @@ export function App() {
                       : tool === "demolish" ? "Confirmar: começar a prévia de demolição aqui"
                       : tracingRef.current ? "Confirmar: construir o traçado"
                       : tool.startsWith("belt") || tool === "pipe" || tool === "rail" ? "Confirmar: começar o traçado aqui"
-                      : "Confirmar: posicionar aqui"
+                      : "Colocar aqui, direto no cursor"
                     }
                     className={`grid h-11 w-11 touch-none place-items-center rounded-full border-2 text-[17px] font-bold shadow-lg ${
                       tracingRef.current
@@ -4427,7 +4629,7 @@ export function App() {
                       className={`rounded-lg border-2 px-2 py-1.5 text-[12px] font-bold ${(selected.recipe ?? "plastic") === r.out ? "border-[#ffc93c] bg-[#4a4230] text-[#ffd970]" : "border-white/15 bg-[#33383f]"}`}
                     >
                       {ITEM_LABEL[r.out]}
-                      <span className="block font-mono text-[10.5px] font-normal text-white/60">{r.oil} petróleo → {r.n} {ITEM_SHORT[r.out]}</span>
+                      <span className="block font-mono text-[10.5px] font-normal text-white/60">{r.oil} petróleo → {r.n} {ITEM_SHORT[r.out]} · {r.time}s</span>
                     </button>
                   ))}
                 </div>
@@ -4467,11 +4669,81 @@ export function App() {
                 {selected.burnLeft > 0 ? ` · gerando (${Math.ceil(selected.burnLeft)}s)` : ""}
               </p>
             )}
-            {selected.kind === "dronePad" && (
-              <p className="mt-1.5 font-mono text-[12.5px]">
-                Estações no mapa: {s.buildings.filter((b) => b.kind === "dronePad").length} · entregas de drone: {s.droneDeliveries}
-              </p>
-            )}
+            {selected.kind === "dronePad" && (() => {
+              const channel = droneChannelOf(selected);
+              const pads = s.buildings.filter((b) => b.kind === "dronePad");
+              const partners = pads.filter((b) => b.id !== selected.id && droneChannelOf(b) === channel);
+              const channels = [...new Set(pads.map((b) => droneChannelOf(b)))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+              const setChannel = (name: string) => {
+                const clean = name.trim().slice(0, 14) || "A";
+                if (clean === channel) return;
+                selected.droneChannel = clean;
+                gameAudio.select();
+                showToast(`🛸 Par ${clean}: esta estação só voa com estações do par ${clean}.`);
+                saveSoon();
+                setUiTick((v) => v + 1);
+              };
+              return (
+                <div className="mt-2">
+                  <p className="font-mono text-[12.5px]">
+                    <span
+                      aria-hidden
+                      className="mr-1.5 inline-block h-3 w-3 rounded-full align-[-1px]"
+                      style={{ background: droneChannelColor(channel) }}
+                    />
+                    Par <b>{channel}</b> · {partners.length
+                      ? `${partners.length + 1} estações neste par (voa até a parceira mais perto)`
+                      : "sem parceira — coloque outra estação e ponha o mesmo nome de par nela"}
+                    {" "}· entregas de drone: {s.droneDeliveries}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[12.5px] font-bold text-white/85">Nome do par:</span>
+                    {["A", "B", "C", "D"].map((letter) => (
+                      <button
+                        key={letter}
+                        type="button"
+                        aria-label={`Par ${letter}`}
+                        aria-pressed={channel === letter}
+                        onClick={() => setChannel(letter)}
+                        className={`rounded-lg border-2 px-2.5 py-1.5 text-[12.5px] font-bold ${channel === letter ? "border-[#ffc93c] bg-[#4a4230] text-[#ffd970]" : "border-white/15 bg-[#33383f]"}`}
+                      >
+                        <span aria-hidden className="mr-1 inline-block h-2.5 w-2.5 rounded-full align-[-1px]" style={{ background: droneChannelColor(letter) }} />
+                        {letter}
+                      </button>
+                    ))}
+                    {channels.filter((c) => !["A", "B", "C", "D"].includes(c)).map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        aria-label={`Par ${c}`}
+                        aria-pressed={channel === c}
+                        onClick={() => setChannel(c)}
+                        className={`rounded-lg border-2 px-2.5 py-1.5 text-[12.5px] font-bold ${channel === c ? "border-[#ffc93c] bg-[#4a4230] text-[#ffd970]" : "border-white/15 bg-[#33383f]"}`}
+                      >
+                        <span aria-hidden className="mr-1 inline-block h-2.5 w-2.5 rounded-full align-[-1px]" style={{ background: droneChannelColor(c) }} />
+                        {c}
+                      </button>
+                    ))}
+                    <input
+                      key={`${selected.id}-${channel}`}
+                      type="text"
+                      defaultValue={channel}
+                      maxLength={14}
+                      aria-label="Nomear o par de drones desta estação"
+                      placeholder="Nome do par"
+                      className="w-32 rounded-lg border-2 border-white/15 bg-[#1c1f24] px-2 py-1.5 text-[12.5px] font-bold text-white outline-none focus:border-[#ffc93c]"
+                      onBlur={(e) => setChannel(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                      }}
+                    />
+                  </div>
+                  <p className="mt-1.5 text-[12px] leading-snug text-white/65">
+                    A com A, B com B: drones só se comunicam dentro do mesmo par. Dê o mesmo nome às duas estações da rota (ex.: “Minério” na mina e “Minério” na base).
+                  </p>
+                </div>
+              );
+            })()}
             {selected.kind === "trainStation" && (
               <div className="mt-2">
                 <p className="font-mono text-[12.5px]">
@@ -4511,6 +4783,152 @@ export function App() {
                 </p>
               </div>
             )}
+            {selected.kind === "storageTerminal" && (() => {
+              const centrals = centralsOf(s);
+              const stock = centralStock(s);
+              const stockEntries = (Object.entries(stock) as Array<[ItemId, number]>)
+                .filter(([, v]) => v > 0)
+                .sort((a, b) => b[1] - a[1]);
+              const inChests = chestTotal(s);
+              const personalTotal = totalOf(s.inventory);
+              return (
+                <div className="mt-2">
+                  <p className="font-mono text-[12.5px]">
+                    📡 Rede de centrais: <b>{centrals.length}</b> central(is) ligada(s) · <b>{centralTotal(s)}</b> itens na rede
+                    {centrals.length > 1 ? " — o mesmo estoque aparece em todas, mesmo longe" : " — coloque outra central longe e acesse o mesmo estoque de lá"}
+                  </p>
+                  {stockEntries.length ? (
+                    <div className="mt-1.5 space-y-1">
+                      {stockEntries.slice(0, 12).map(([item, n]) => (
+                        <div key={item} className="flex items-center gap-1.5">
+                          <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">
+                            {ITEM_LABEL[item]} <b>×{n}</b>
+                            <span className="text-white/50"> · com você: {s.inventory[item] ?? 0}</span>
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Retirar 10 ${ITEM_LABEL[item]} da rede de centrais`}
+                            onClick={() => {
+                              const took = withdrawFromCentrals(s, item, 10, selected);
+                              if (took > 0) { gameAudio.place(); saveSoon(); setUiTick((v) => v + 1); }
+                            }}
+                            className="action-btn !px-2 !py-1 !text-[12px]"
+                          >
+                            +10
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Retirar todos os ${ITEM_LABEL[item]} da rede de centrais`}
+                            onClick={() => {
+                              const took = withdrawFromCentrals(s, item, n, selected);
+                              if (took > 0) { gameAudio.place(); saveSoon(); setUiTick((v) => v + 1); }
+                            }}
+                            className="action-btn !px-2 !py-1 !text-[12px]"
+                          >
+                            Tudo
+                          </button>
+                        </div>
+                      ))}
+                      {stockEntries.length > 12 ? (
+                        <p className="font-mono text-[11.5px] text-white/55">…e mais {stockEntries.length - 12} tipos de item na rede (o estoque completo paga construções e pesquisas).</p>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <p className="mt-1.5 text-[12.5px] text-white/65">Rede vazia: ligue esteiras até uma central ou despeje os baús aqui embaixo.</p>
+                  )}
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      aria-label={confirmDumpChests ? "Confirmar: despejar todos os baús nesta central" : "Despejar todos os baús nesta central"}
+                      onClick={() => {
+                        if (!confirmDumpChests) {
+                          setConfirmDumpChests(true);
+                          window.setTimeout(() => setConfirmDumpChests(false), 4000);
+                          return;
+                        }
+                        setConfirmDumpChests(false);
+                        const moved = dumpChestsToCentral(s, selected);
+                        gameAudio.advanced();
+                        showToast(moved > 0
+                          ? `📦 ${moved} itens de todos os baús concentrados na rede de centrais.`
+                          : "Os baús já estavam vazios — nada para despejar.");
+                        saveSoon();
+                        setUiTick((v) => v + 1);
+                      }}
+                      className={`action-btn ${confirmDumpChests ? "!bg-[#e5484d] !text-white" : "!bg-[#c9a227] !text-black"}`}
+                    >
+                      {confirmDumpChests
+                        ? `Confirmar despejo (${inChests} itens dos baús)`
+                        : `📦 Despejar todos os baús aqui${inChests > 0 ? ` (${inChests} itens)` : ""}`}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Guardar todo o estoque pessoal nesta central"
+                      onClick={() => {
+                        const moved = depositInventoryToCentral(s, selected);
+                        gameAudio.place();
+                        showToast(moved > 0 ? `📦 ${moved} itens do seu estoque guardados na rede.` : "Seu estoque pessoal já está vazio.");
+                        saveSoon();
+                        setUiTick((v) => v + 1);
+                      }}
+                      className="action-btn"
+                    >
+                      Guardar meu estoque{personalTotal > 0 ? ` (${personalTotal})` : ""}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={selected.centralOutput ? "Desligar a saída da central pela seta" : "Ligar a saída da central pela seta"}
+                      aria-pressed={Boolean(selected.centralOutput)}
+                      onClick={() => {
+                        selected.centralOutput = !selected.centralOutput;
+                        gameAudio.select();
+                        showToast(selected.centralOutput
+                          ? `➔ Saída ligada: a central devolve itens da rede pela seta (${DIR_NAMES[selected.dir]}). Gire no painel para mudar o lado.`
+                          : "Saída da central desligada.");
+                        saveSoon();
+                        setUiTick((v) => v + 1);
+                      }}
+                      className={`action-btn ${selected.centralOutput ? "!bg-[#2ec4d6] !text-black" : ""}`}
+                    >
+                      {selected.centralOutput ? `➔ Saída ligada (${DIR_NAMES[selected.dir]})` : "➔ Ligar saída pela seta"}
+                    </button>
+                  </div>
+                  <p className="mt-1.5 text-[12px] leading-snug text-white/65">
+                    Baús são locais; centrais se comunicam. Com a saída ligada, esta central alimenta a esteira com itens da rede compartilhada — ideal para uma base longe do estoque principal.
+                  </p>
+                </div>
+              );
+            })()}
+            {selected.kind === "chest" && (() => {
+              const centrals = centralsOf(s);
+              const here = totalOf(selected.storage);
+              return (
+                <div className="mt-2">
+                  <p className="font-mono text-[12.5px]">
+                    Baú local: <b>{here}</b> itens guardados aqui
+                    {centrals.length
+                      ? ` · rede de centrais: ${centralTotal(s)} itens em ${centrals.length} central(is)`
+                      : " · nenhuma central no mapa ainda (aba Máquinas, nível 2)"}
+                  </p>
+                  {centrals.length > 0 && here > 0 ? (
+                    <button
+                      type="button"
+                      aria-label="Enviar todo o conteúdo deste baú para a central"
+                      onClick={() => {
+                        const moved = sendChestToCentral(s, selected);
+                        gameAudio.advanced();
+                        showToast(`📦 ${moved} itens enviados para a rede de centrais.`);
+                        saveSoon();
+                        setUiTick((v) => v + 1);
+                      }}
+                      className="action-btn mt-1.5 !bg-[#c9a227] !text-black"
+                    >
+                      📦 Enviar este baú para a central ({here} itens)
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })()}
             {(selected.kind === "accumulator" || selected.kind === "batteryBank" || selected.kind === "batteryBank2") && (
               <div className="mt-2">
                 <div className="h-2.5 overflow-hidden rounded bg-black/50" aria-label={`Carga da ${BUILDING_LABEL[selected.kind]}`}>
@@ -4545,7 +4963,7 @@ export function App() {
             })()}
             {selected.kind === "particleAccelerator" && (
               <p className="mt-1.5 font-mono text-[12.5px] text-[#e8b8f0]">
-                Consome {ACCELERATOR_MW} MW · 1 antimatéria a cada 24s · cada célula = Gerador do vazio a 1.500 MW por 60s
+                Consome {ACCELERATOR_MW} MW · 1 antimatéria a cada 45s · cada célula = Gerador do vazio a 1.500 MW por 60s
               </p>
             )}
             {selected.kind === "voidGenerator" && (
@@ -4595,7 +5013,7 @@ export function App() {
             )}
             <BufferLine label="Entrada" rec={selected.input} />
             <BufferLine label="Saída" rec={selected.output} />
-            {(selected.kind === "chest" || selected.kind === "storageTerminal" || selected.kind === "wasteStorage" || selected.kind === "silo" || selected.kind === "trainStation") && <BufferLine label="Guardado" rec={selected.storage} />}
+            {(selected.kind === "chest" || selected.kind === "wasteStorage" || selected.kind === "silo" || selected.kind === "trainStation") && <BufferLine label="Guardado" rec={selected.storage} />}
             {([
               ["generator", "coal", 20],
               ["generator", "solidFuel", 20],
@@ -4619,7 +5037,7 @@ export function App() {
               <div className="mt-2.5">
                 <p className="font-mono text-[12.5px] text-white/75">
                   {BUILDING_LABEL[selected.kind]} N{selected.level}: {extractorSpeed(selected.level).toLocaleString("pt-BR")}× velocidade · {extractorMw(selected.kind, selected.level)} MW
-                  {selected.kind === "miner" ? ` · 1 item a cada ${(2 / extractorSpeed(selected.level)).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}s em nó normal` : ""}
+                  {selected.kind === "miner" && selected.resource ? ` · 1 ${ITEM_SHORT[selected.resource]} a cada ${(minerIntervalFor(selected.resource) / extractorSpeed(selected.level)).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}s em nó normal (nós de nível alto demoram mais)` : ""}
                 </p>
                 {selected.level < 3 && (() => {
                   const nextTier = (selected.level + 1) as 2 | 3;
@@ -4780,7 +5198,7 @@ export function App() {
             className={`pointer-events-none absolute ${s.showDpad ? "bottom-[7.75rem]" : s.hotbarMinimized ? "bottom-3" : "bottom-6"} left-1/2 z-20 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-black/70 bg-[#22262c]/92 px-3 py-1.5 text-[11px] font-bold text-white/85 shadow-lg`}
           >
             {pendingPlacement ? (
-              <><PadGlyphChip glyph="a" small /> confirmar · <PadGlyphChip glyph="b" small /> cancelar seleção</>
+              <><PadGlyphChip glyph="a" small /> soltar aqui · <PadGlyphChip glyph="b" small /> devolver ao lugar</>
             ) : tracingRef.current ? (
               <><PadGlyphChip glyph="a" small /> construir · <PadGlyphChip glyph="b" small /> cancelar traçado</>
             ) : relocateInfo ? (
@@ -4820,23 +5238,25 @@ export function App() {
           </div>
         )}
 
-        {pendingPlacement && !selected && (isBuildingTool(tool) || tool === "blueprintPaste" || (tool === "relocate" && relocateInfo)) && (() => {
-          // keep the buttons away from the ghost: ghost low -> bar on top,
-          // ghost high -> bar near the hotbar (thumb reach)
-          const foot = tool === "relocate" && relocateInfo ? buildingSize(relocateInfo.kind) : isBuildingTool(tool) ? buildingSize(tool) : 1;
+        {pendingPlacement && !selected && tool === "relocate" && relocateInfo && (() => {
+          // ✓ Soltar aqui exists ONLY while moving an already-placed
+          // building; new construction lands directly on release/tap.
+          // Keep the buttons away from the ghost: ghost low -> bar on
+          // top, ghost high -> bar near the hotbar (thumb reach)
+          const foot = buildingSize(relocateInfo.kind);
           const ghostScreen = worldToScreen(s, sizeRef.current.w, sizeRef.current.h, pendingPlacement.x + foot / 2, pendingPlacement.y + foot / 2);
           const ghostLow = ghostScreen.y > sizeRef.current.h * 0.52;
-          const valid = tool === "blueprintPaste" ? true : (ghostRef.current?.valid ?? true);
-          const confirmLabel = tool === "relocate" ? "Soltar aqui" : tool === "blueprintPaste" ? "Colar aqui" : "Colocar aqui";
+          const valid = ghostRef.current?.valid ?? true;
+          const confirmLabel = "Soltar aqui";
           return (
             <div
               role="group"
-              aria-label={`Área selecionada${valid ? "" : " (não cabe aqui)"}: confirme para ${confirmLabel.toLowerCase()} exatamente no fantasma dourado, ou cancele e arraste para ajustar.`}
+              aria-label={`Movendo ${relocateInfo.label}: área selecionada${valid ? "" : " (não cabe aqui)"}. Confirme para soltar exatamente no fantasma dourado, ou cancele para devolver ao lugar original.`}
               className={`absolute left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 ${ghostLow ? "top-16" : "bottom-40"}`}
             >
               <button
                 type="button"
-                aria-label="Cancelar seleção da área"
+                aria-label="Cancelar mover e devolver ao lugar original"
                 onClick={cancelPendingPlacement}
                 className="relative grid h-12 w-12 place-items-center rounded-full border-2 border-black/70 bg-[#5a2b2e]/95 text-[18px] font-bold text-[#ffb3b5] shadow-xl active:bg-[#6e3539]"
               >
@@ -4847,7 +5267,7 @@ export function App() {
               </button>
               <button
                 type="button"
-                aria-label={`Confirmar seleção da área: ${confirmLabel.toLowerCase()} exatamente onde está o fantasma`}
+                aria-label={`Confirmar mover: soltar ${relocateInfo.label} exatamente onde está o fantasma`}
                 onClick={confirmPendingPlacement}
                 className={`flex h-14 items-center gap-1.5 whitespace-nowrap rounded-full border-2 px-5 text-[16px] font-bold shadow-xl ${
                   valid
@@ -5688,8 +6108,9 @@ export function App() {
               <h3 className="text-[15px] font-bold text-[#ffd970]">🔨 Construir</h3>
               <ul className="mt-1.5 list-disc space-y-1 pl-5">
                 <li>Escolha a ferramenta nas abas de baixo. 🔒 mostra o nível ou a pesquisa que falta.</li>
-                <li>Arraste com o dedo ou o mouse (ou ande com o D-pad) até o lugar certo e confirme no botão verde <b>✓ Colocar aqui</b>. O ✕ cancela.</li>
-                <li><b>Girar</b> muda a direção da saída antes de confirmar.</li>
+                <li>Toque/arraste com o dedo ou clique com o mouse: a construção cai direto <b>exatamente na célula apontada</b>, sem confirmar. Com o D-pad/controle, o ✓/A coloca direto na célula do cursor.</li>
+                <li><b>Girar</b> muda a direção da saída antes de soltar.</li>
+                <li><b>Mover</b> uma construção já colocada (aba Editar, ou segurar sobre ela) é o único caso com confirmação: posicione o fantasma e toque <b>✓ Soltar aqui</b>; o ✕ devolve ao lugar original.</li>
                 <li>Esteira, cano, cabo e trilho: arraste traçando o caminho, com curvas.</li>
                 <li><b>Segure</b> sobre uma construção para abrir <b>Mover · Girar · Deletar</b>.</li>
                 <li>Demolir devolve <b>100% do custo</b> e o conteúdo guardado. Errou? <b>↩ Desfazer</b> volta a última edição.</li>
@@ -5709,7 +6130,7 @@ export function App() {
                 <li><b>4 · Combustível</b> — 90 MW · quartzo, ouro, ferrovia · <b>aço</b> na fornalha de arco, lente de quartzo, ímã · <b>bateria N1</b> (pesquisa): guarda o excedente para a noite</li>
                 <li><b>5 · Nuclear</b> — 250 MW · titânio, urânio, montadora · parafuso de titânio, fibra de carbono · <b>gelo</b> longe na neve resfria reatores</li>
                 <li><b>6 · Fusão</b> — 600 MW · cristais de energia, chip de memória, vidro temperado, estrutura de aço, bateria N3 com ácido</li>
-                <li><b>7 · Vazio</b> — 1.500 MW · o <b>acelerador de partículas</b> consome 180 MW e transforma matéria exótica + cristal + lente em antimatéria (1 a cada 24s); cada célula gera 1.500 MW por 60s no Gerador do vazio, e o Núcleo junta antimatéria, computador quântico e estrutura de aço</li>
+                <li><b>7 · Vazio</b> — 1.500 MW · o <b>acelerador de partículas</b> consome 180 MW e transforma matéria exótica + cristal + lente em antimatéria (1 a cada 45s); cada célula gera 1.500 MW por 60s no Gerador do vazio, e o Núcleo junta antimatéria, computador quântico e estrutura de aço</li>
               </ul>
               <p className="mt-1.5">
                 <b>Rendimento decrescente:</b> os <b>3 primeiros geradores de cada tipo</b> no mundo todo
@@ -5727,13 +6148,19 @@ export function App() {
                 no nuclear substitui a água de resfriamento; na fusão, estica cada cristal.
               </p>
               <p className="mt-1.5">
+                <b>Tempos de produção:</b> cada item tem seu tempo, e ele cresce com o nível — itens do
+                nível 1 levam 4–5s, os do nível 4 já passam de 10s e os finais levam dezenas de segundos
+                (o tempo aparece em cada receita no painel da máquina). Mineradoras também demoram mais
+                nos nós raros. Para produzir mais, o caminho é máquinas em paralelo e melhorias N2.
+              </p>
+              <p className="mt-1.5">
                 A cadeia de materiais cresce junto: cada nível traz 2–3 itens novos e todos têm destino —
                 pó vira lingote e aço, vidro vira solar e estrutura, ácido entra nas baterias,
                 e o item final consome um pouco de cada era. Objetivo do nível e pesquisas ficam em <b>Extra → Progresso</b>.
               </p>
               <p className="mt-1.5">
                 <b>Mineradora, extrator e bomba têm níveis próprios</b>, melhorando no painel sem sair do lugar:
-                <b> N1</b> 1× (mineradora 1 item/2s, 5 MW) → <b>N2 no nível 3</b> 2× (9 MW) → <b>N3 no nível 5</b> 3,5× (14 MW).
+                <b> N1</b> 1× (mineradora 1 item/2s nos nós comuns — nós raros de nível alto demoram mais por item —, 5 MW) → <b>N2 no nível 3</b> 2× (9 MW) → <b>N3 no nível 5</b> 3,5× (14 MW).
                 Extrator: 10 → 16 → 24 MW. Bomba: 3 → 5 → 8 MW. A velocidade cresce mais que o consumo, então melhorar sempre compensa.
               </p>
               <p className="mt-1.5">
@@ -5749,7 +6176,8 @@ export function App() {
                 <li><b>Esteiras</b> levam itens; versões mais rápidas vêm nos níveis. Se a frente encher, o item desvia pelo ramo do lado.</li>
                 <li><b>Divisor</b> reparte 1→3; <b>Misturador</b> junta 3→1.</li>
                 <li><b>Canos</b> levam água ou petróleo (nunca misturam) para tanques e refinaria — e podem passar <b>sobre o lago</b>. A <b>bomba</b> fica na margem ou dentro do lago azul e o <b>extrator</b> na margem ou dentro do lago preto de petróleo; encoste um cano neles até um tanque ou máquina.</li>
-                <li><b>Drone</b> voa com itens entre duas estações de drone.</li>
+                <li><b>Drone</b> voa com itens entre estações do <b>mesmo par</b>: nomeie o par no painel da estação (A com A, B com B, ou um nome seu, tipo “Minério”) e ele só se comunica com a parceira.</li>
+                <li><b>Baú</b> é local. <b>Central de estoque</b> (nível 2): todas as centrais se comunicam e compartilham o mesmo estoque — acesse de qualquer central, mesmo longe. No painel dela dá para <b>despejar todos os baús</b> na rede, retirar itens e ligar a <b>saída pela seta</b> para alimentar esteiras com o estoque compartilhado.</li>
                 <li><b>Trem</b> (nível 4) leva até 50 itens entre estações ligadas por trilho.</li>
               </ul>
             </section>
@@ -5769,12 +6197,13 @@ export function App() {
             <section aria-label="Controles">
               <h3 className="text-[15px] font-bold text-[#ffd970]">🎮 Controles</h3>
               <ul className="mt-1.5 list-disc space-y-1 pl-5">
-                <li><b>Dedo:</b> arrastar passeia a câmera; pinça dá zoom. Toque curto abre informações.</li>
-                <li><b>Mouse e teclado:</b> WASD/setas movem, R gira, Enter confirma, Esc cancela, espaço pausa, F tela cheia.</li>
-                <li><b>D-pad da tela:</b> move o cursor célula a célula; o ✓ central confirma. Vem desligado para economizar tela — ligue nas <b>Configurações</b> ou na aba Extra.</li>
+                <li><b>Dedo:</b> arrastar passeia a câmera; pinça dá zoom. Toque curto abre informações. Com ferramenta de construir, a máquina cai exatamente onde o dedo solta.</li>
+                <li><b>Zoom total:</b> afastando até o mapa todo, o jogo para de desenhar a cena e mostra a <b>visão de números</b> (energia, produção, construções por tipo e alertas) sobre o mapa parado — a fábrica continua rodando e os números atualizam. Aproxime o zoom para voltar ao mapa e construir.</li>
+                <li><b>Mouse e teclado:</b> WASD/setas movem, R gira, Enter coloca direto (no Mover, confirma onde soltar), Esc cancela, espaço pausa, F tela cheia.</li>
+                <li><b>D-pad da tela:</b> move o cursor célula a célula; o ✓ central coloca direto (no Mover, confirma onde soltar). Vem desligado para economizar tela — ligue nas <b>Configurações</b> ou na aba Extra.</li>
                 <li><b>Menu de máquinas:</b> o botão <b>▼ Minimizar menu</b> esconde as abas para o mapa ganhar esse espaço; <b>▲ Mostrar menu</b> traz de volta (tecla H, ou View no controle).</li>
                 <li><b>Mapa maximizado:</b> o botão de expandir na coluna do zoom (tecla I, ou clique do analógico direito) esconde HUD, menu e botões — o mapa toma a tela toda e o botão <b>Restaurar</b> no canto traz a interface de volta.</li>
-                <li><b>Controle (Xbox e outros):</b> analógico/D-pad move, A confirma, B volta, X gira, LT/RT zoom.
+                <li><b>Controle (Xbox e outros):</b> analógico/D-pad move, A coloca direto (no Mover, confirma onde soltar), B volta, X gira, LT/RT zoom.
                   O manual completo, com o desenho de cada botão, fica nas <b>Configurações</b>.</li>
               </ul>
             </section>

@@ -255,6 +255,17 @@ html[data-tab-hidden="1"] .logo-furnace-glow {
   background: #1c1f24;
 }
 
+/* Numbers overview panel (whole-map zoom): short fade/slide in, so the
+   switch from rendered scene to numbers never pops or flickers */
+@keyframes overview-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.overview-panel { animation: overview-in 0.18s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .overview-panel { animation: none; }
+}
+
 /* Hotbar minimize/expand: short slide, tab and bar share it */
 @keyframes hotbar-in {
   from { opacity: 0.4; transform: translateY(10px); }
