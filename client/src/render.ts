@@ -32,6 +32,7 @@ import {
   type Dir,
   type GameState,
   type ItemId,
+  type Train,
 } from "./game";
 
 export interface Ghost {
@@ -752,12 +753,352 @@ function drawBeltShape(
   ctx.globalAlpha = 1;
 }
 
+// ---------- railway track ----------
+// Same union principle that fixed the belts: each rail cell draws as
+// ONE piece. A curve is a quarter-arc band around the inside corner,
+// exactly the straight bed's width all the way round, sleepers radial
+// along the arc and the twin steel rails as arcs whose endpoints land
+// exactly on the straight rails at the joint — same thickness, same
+// colour, no break, no crossing, no blob. Straight/T/cross/end cells
+// are a centre square plus one arm per connection, bed edges only on
+// the union's outer contour, sleepers regular (every third of a cell,
+// branch arm included) under the steel, and the steel itself runs
+// through junctions without slicing across a merging line: the main
+// pair stays continuous and branch rails stop where they meet the
+// main rail on their side, like a switch. An end of line gets a
+// buffer stop, unless a station sits beyond the end — then the track
+// runs flush to the station wall.
+
+type Side = readonly [number, number];
+
+/** Arc stroke for a curve cell: centre at the inside corner, radius
+ *  in cell units, from connection side d0 to side d1. */
+function strokeCellArc(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  cell: number,
+  d0: Side,
+  d1: Side,
+  radius: number,
+) {
+  const ccx = cx + (d0[0] + d1[0]) * cell * 0.5;
+  const ccy = cy + (d0[1] + d1[1]) * cell * 0.5;
+  const a0 = Math.atan2(-d1[1], -d1[0]);
+  const a1 = Math.atan2(-d0[1], -d0[0]);
+  const ccw = (-d1[0]) * (-d0[1]) - (-d1[1]) * (-d0[0]) < 0;
+  ctx.beginPath();
+  ctx.arc(ccx, ccy, radius * cell, a0, a1, ccw);
+  ctx.stroke();
+}
+
+const RAIL_BED_W = 0.66;
+const RAIL_STEEL_OFF = 0.17;
+const RAIL_SLEEPER_LEN = 0.58;
+const RAIL_SLEEPER_THICK = 0.14;
+
+function drawRailCellShape(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  cell: number,
+  dirs: Side[],
+  preview: boolean,
+  stationDir: Side | null,
+) {
+  const cx = x + cell / 2;
+  const cy = y + cell / 2;
+  const shapeDirs: Side[] = stationDir ? [...dirs, stationDir] : [...dirs];
+  const isolated = shapeDirs.length === 0;
+  const effDirs: Side[] = isolated ? [[1, 0], [-1, 0]] : shapeDirs;
+  const has = (dx: number, dy: number) => effDirs.some(([sx, sy]) => sx === dx && sy === dy);
+  const bedColor = preview ? "rgba(255,201,60,0.5)" : "rgba(70,72,78,0.92)";
+  const edgeColor = preview ? "rgba(122,90,10,0.65)" : "rgba(20,22,26,0.55)";
+  const sleeperColor = preview ? "#a8842a" : "#6e5233";
+  const steelColor = preview ? "#ffe08a" : "#c7d0d9";
+  const steelWidth = Math.max(1.6, cell * 0.07);
+  const curve =
+    effDirs.length === 2 &&
+    (effDirs[0]?.[0] ?? 0) * (effDirs[1]?.[0] ?? 0) +
+      (effDirs[0]?.[1] ?? 0) * (effDirs[1]?.[1] ?? 0) === 0;
+  if (curve) {
+    const d0 = effDirs[0] ?? [1, 0];
+    const d1 = effDirs[1] ?? [0, 1];
+    // gravel bed: arc band, butt caps flush with the cell edges
+    ctx.strokeStyle = bedColor;
+    ctx.lineWidth = cell * RAIL_BED_W;
+    ctx.lineCap = "butt";
+    strokeCellArc(ctx, cx, cy, cell, d0, d1, 0.5);
+    // bed edges on the band's real contour (inner/outer radius)
+    ctx.strokeStyle = edgeColor;
+    ctx.lineWidth = Math.max(1.2, cell * 0.035);
+    strokeCellArc(ctx, cx, cy, cell, d0, d1, 0.5 - RAIL_BED_W / 2);
+    strokeCellArc(ctx, cx, cy, cell, d0, d1, 0.5 + RAIL_BED_W / 2);
+    // sleepers radial along the arc, evenly spaced, under the steel
+    ctx.fillStyle = sleeperColor;
+    for (const t of [1 / 6, 1 / 2, 5 / 6]) {
+      const p = beltCurvePoint({ entry: [d0[0], d0[1]], exit: [d1[0], d1[1]] }, t);
+      ctx.save();
+      ctx.translate(x + p.x * cell, y + p.y * cell);
+      ctx.rotate(Math.atan2(p.ty, p.tx));
+      ctx.fillRect(
+        -cell * RAIL_SLEEPER_THICK / 2,
+        -cell * RAIL_SLEEPER_LEN / 2,
+        cell * RAIL_SLEEPER_THICK,
+        cell * RAIL_SLEEPER_LEN,
+      );
+      ctx.restore();
+    }
+    // twin steel rails as arcs: endpoints exactly on the straight
+    // rails' lines at both joints, uniform thickness and colour
+    ctx.strokeStyle = steelColor;
+    ctx.lineWidth = steelWidth;
+    ctx.lineCap = "butt";
+    strokeCellArc(ctx, cx, cy, cell, d0, d1, 0.5 - RAIL_STEEL_OFF);
+    strokeCellArc(ctx, cx, cy, cell, d0, d1, 0.5 + RAIL_STEEL_OFF);
+    return;
+  }
+  // ---- straight / T / cross / end: centre square + arms, one union ----
+  const armLen = isolated ? 0.43 : 0.5;
+  ctx.fillStyle = bedColor;
+  for (const [sx, sy] of effDirs) {
+    const wdt = cell * RAIL_BED_W;
+    if (sx !== 0) ctx.fillRect(sx > 0 ? cx : cx - armLen * cell, cy - wdt / 2, armLen * cell, wdt);
+    else ctx.fillRect(cx - wdt / 2, sy > 0 ? cy : cy - armLen * cell, wdt, armLen * cell);
+  }
+  ctx.fillRect(cx - cell * RAIL_BED_W / 2, cy - cell * RAIL_BED_W / 2, cell * RAIL_BED_W, cell * RAIL_BED_W);
+  // bed edges only on the union's outer contour
+  ctx.strokeStyle = edgeColor;
+  ctx.lineWidth = Math.max(1.2, cell * 0.035);
+  ctx.lineCap = "butt";
+  const seg = (x1: number, y1: number, x2: number, y2: number) => {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  };
+  const half = RAIL_BED_W / 2;
+  for (const [sx, sy] of effDirs) {
+    const ex = -sy;
+    const ey = sx;
+    for (const sign of [-1, 1]) {
+      seg(
+        cx + sx * cell * half + ex * sign * cell * half,
+        cy + sy * cell * half + ey * sign * cell * half,
+        cx + sx * cell * armLen + ex * sign * cell * half,
+        cy + sy * cell * armLen + ey * sign * cell * half,
+      );
+    }
+  }
+  for (let d = 0; d < 4; d++) {
+    const [qx, qy] = DIR_VEC[d] ?? [0, 0];
+    if (has(qx, qy)) continue;
+    const ex = -qy;
+    const ey = qx;
+    seg(
+      cx + qx * cell * half - ex * cell * half,
+      cy + qy * cell * half - ey * cell * half,
+      cx + qx * cell * half + ex * cell * half,
+      cy + qy * cell * half + ey * cell * half,
+    );
+  }
+  if (isolated) {
+    for (const sign of [-1, 1]) {
+      seg(cx + sign * cell * armLen, cy - cell * half, cx + sign * cell * armLen, cy + cell * half);
+    }
+  }
+  // sleepers: centre one across the main axis plus one per arm a
+  // third of a cell out — regular spacing straight through junctions
+  // and into the branch, always under the steel
+  const horizontalMain = has(1, 0) && has(-1, 0);
+  const verticalMain = has(0, 1) && has(0, -1);
+  const mainHorizontal = horizontalMain || !verticalMain;
+  ctx.fillStyle = sleeperColor;
+  const sleeper = (px: number, py: number, horizontalArm: boolean) => {
+    if (horizontalArm) {
+      ctx.fillRect(px - cell * RAIL_SLEEPER_THICK / 2, py - cell * RAIL_SLEEPER_LEN / 2,
+        cell * RAIL_SLEEPER_THICK, cell * RAIL_SLEEPER_LEN);
+    } else {
+      ctx.fillRect(px - cell * RAIL_SLEEPER_LEN / 2, py - cell * RAIL_SLEEPER_THICK / 2,
+        cell * RAIL_SLEEPER_LEN, cell * RAIL_SLEEPER_THICK);
+    }
+  };
+  sleeper(cx, cy, mainHorizontal);
+  for (const [sx, sy] of effDirs) {
+    sleeper(cx + sx * cell / 3, cy + sy * cell / 3, sx !== 0);
+  }
+  // twin steel rails, uniform thickness/colour everywhere
+  ctx.strokeStyle = steelColor;
+  ctx.lineWidth = steelWidth;
+  ctx.lineCap = "butt";
+  const off = RAIL_STEEL_OFF * cell;
+  const endDir: Side | null = effDirs.length === 1 ? (effDirs[0] ?? null) : null;
+  if (horizontalMain && verticalMain) {
+    // cross: horizontal pair continuous; vertical pair meets it from
+    // both sides instead of slicing across
+    for (const sign of [-1, 1]) {
+      seg(cx - cell / 2, cy + sign * off, cx + cell / 2, cy + sign * off);
+      seg(cx + sign * off, cy - cell / 2, cx + sign * off, cy - off);
+      seg(cx + sign * off, cy + off, cx + sign * off, cy + cell / 2);
+    }
+  } else if (horizontalMain || verticalMain) {
+    // straight or T: main pair continuous edge to edge; a branch pair
+    // runs from its edge to the main rail on the branch side
+    const branch = effDirs.find(([sx, sy]) => (horizontalMain ? sy !== 0 : sx !== 0));
+    for (const sign of [-1, 1]) {
+      if (horizontalMain) seg(cx - cell / 2, cy + sign * off, cx + cell / 2, cy + sign * off);
+      else seg(cx + sign * off, cy - cell / 2, cx + sign * off, cy + cell / 2);
+    }
+    if (branch) {
+      const [bx, by] = branch;
+      for (const sign of [-1, 1]) {
+        if (horizontalMain) {
+          seg(cx + sign * off, cy + by * cell / 2, cx + sign * off, cy + by * off);
+        } else {
+          seg(cx + bx * cell / 2, cy + sign * off, cx + bx * off, cy + sign * off);
+        }
+      }
+    }
+  } else if (endDir) {
+    // end of line: rails from the connection edge to the buffer stop
+    const [ex2, ey2] = endDir;
+    for (const sign of [-1, 1]) {
+      const px = -ey2 * sign;
+      const py = ex2 * sign;
+      seg(
+        cx + ex2 * cell / 2 + px * off,
+        cy + ey2 * cell / 2 + py * off,
+        cx - ex2 * cell * 0.26 + px * off,
+        cy - ey2 * cell * 0.26 + py * off,
+      );
+    }
+  } else {
+    // isolated piece: short straight with closed ends
+    for (const sign of [-1, 1]) {
+      seg(cx - cell * armLen, cy + sign * off, cx + cell * armLen, cy + sign * off);
+    }
+  }
+  // buffer stop(s): beam across the rails at the end of the line
+  const buffer = (bx: number, by: number, horizontalArm: boolean) => {
+    ctx.fillStyle = preview ? "#a8842a" : "#8e3a3e";
+    if (horizontalArm) ctx.fillRect(bx - cell * 0.06, by - cell * 0.26, cell * 0.12, cell * 0.52);
+    else ctx.fillRect(bx - cell * 0.26, by - cell * 0.06, cell * 0.52, cell * 0.12);
+    ctx.strokeStyle = "rgba(20,22,26,0.6)";
+    ctx.lineWidth = Math.max(1, cell * 0.028);
+    if (horizontalArm) ctx.strokeRect(bx - cell * 0.06, by - cell * 0.26, cell * 0.12, cell * 0.52);
+    else ctx.strokeRect(bx - cell * 0.26, by - cell * 0.06, cell * 0.52, cell * 0.12);
+  };
+  if (endDir) {
+    buffer(cx - endDir[0] * cell * 0.3, cy - endDir[1] * cell * 0.3, endDir[0] !== 0);
+  } else if (isolated) {
+    buffer(cx - cell * 0.37, cy, true);
+    buffer(cx + cell * 0.37, cy, true);
+  }
+}
+
+/** Batched wide-zoom paths for a cell network (rails/pipes): curve
+ *  cells become true arcs, straights stop at a curve neighbour's edge
+ *  so the arc meets them flush — no L-blob at any zoom. Entries carry
+ *  their connection dirs; `target` dirs (station wall, machine, deck
+ *  landing) draw an arm to the cell edge. */
+interface BatchEntry {
+  x: number;
+  y: number;
+  dirs: Array<{ dx: number; dy: number; target?: boolean }>;
+  emit: boolean;
+}
+type BatchPath =
+  | { kind: "line"; x1: number; y1: number; x2: number; y2: number }
+  | { kind: "arc"; cx: number; cy: number; r: number; a0: number; a1: number; ccw: boolean };
+
+function networkBatchPaths(
+  entries: BatchEntry[],
+  cell: number,
+  centerOf: (x: number, y: number) => { x: number; y: number },
+): BatchPath[] {
+  const byKey = new Map(entries.map((e) => [nkey(e.x, e.y), e]));
+  const curveOf = (e: BatchEntry) =>
+    e.dirs.length === 2 &&
+    (e.dirs[0]?.dx ?? 0) * (e.dirs[1]?.dx ?? 0) + (e.dirs[0]?.dy ?? 0) * (e.dirs[1]?.dy ?? 0) === 0;
+  const paths: BatchPath[] = [];
+  for (const e of entries) {
+    if (!e.emit) continue;
+    const c = centerOf(e.x, e.y);
+    if (curveOf(e)) {
+      const d0 = e.dirs[0] ?? { dx: 1, dy: 0 };
+      const d1 = e.dirs[1] ?? { dx: 0, dy: 1 };
+      paths.push({
+        kind: "arc",
+        cx: c.x + (d0.dx + d1.dx) * cell * 0.5,
+        cy: c.y + (d0.dy + d1.dy) * cell * 0.5,
+        r: cell * 0.5,
+        a0: Math.atan2(-d1.dy, -d1.dx),
+        a1: Math.atan2(-d0.dy, -d0.dx),
+        ccw: (-d1.dx) * (-d0.dy) - (-d1.dy) * (-d0.dx) < 0,
+      });
+      continue;
+    }
+    let joined = false;
+    for (const d of e.dirs) {
+      const nb = byKey.get(nkey(e.x + d.dx, e.y + d.dy));
+      if (d.target || !nb) {
+        paths.push({ kind: "line", x1: c.x, y1: c.y, x2: c.x + d.dx * cell * 0.5, y2: c.y + d.dy * cell * 0.5 });
+        joined = true;
+      } else if (d.dx === 1 || d.dy === 1) {
+        const toEdge = curveOf(nb);
+        paths.push({
+          kind: "line", x1: c.x, y1: c.y,
+          x2: c.x + d.dx * cell * (toEdge ? 0.5 : 1),
+          y2: c.y + d.dy * cell * (toEdge ? 0.5 : 1),
+        });
+        joined = true;
+      } else if (curveOf(nb)) {
+        paths.push({ kind: "line", x1: c.x, y1: c.y, x2: c.x + d.dx * cell * 0.5, y2: c.y + d.dy * cell * 0.5 });
+        joined = true;
+      } else {
+        joined = true; // neighbour draws the shared segment
+      }
+    }
+    if (!joined) {
+      paths.push({ kind: "line", x1: c.x - cell * 0.3, y1: c.y, x2: c.x + cell * 0.3, y2: c.y });
+    }
+  }
+  return paths;
+}
+
+function strokeBatchPaths(
+  ctx: CanvasRenderingContext2D,
+  paths: BatchPath[],
+  style: string,
+  width: number,
+  liftY = 0,
+) {
+  ctx.strokeStyle = style;
+  ctx.lineWidth = width;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  for (const p of paths) {
+    if (p.kind === "line") {
+      ctx.moveTo(p.x1, p.y1 - liftY);
+      ctx.lineTo(p.x2, p.y2 - liftY);
+    } else {
+      // moveTo first: a bare arc() would draw a straight chord from
+      // the previous subpath's end to the arc start
+      ctx.moveTo(p.cx + Math.cos(p.a0) * p.r, p.cy - liftY + Math.sin(p.a0) * p.r);
+      ctx.arc(p.cx, p.cy - liftY, p.r, p.a0, p.a1, p.ccw);
+    }
+  }
+  ctx.stroke();
+}
+
 // ---------- pipes & elevador de carga (raised deck) ----------
 // One coherent voxel-industrial language for every pipe cell: dark
 // outline, steel body, top-left sheen, a glass sight-channel in the
 // middle showing the fluid (colour + fill width + moving flow dashes),
-// flanged joints with bolts at every connection, an arc on curves (like
-// the belts) and a plain bolted hub on T/cross/end cells — no junction
+// one continuous tube through pipe-to-pipe joints (flange only where
+// the deck lands and at the machine port), a quarter-arc on curves
+// (like the belts/rails) and a plain bolted hub on T/cross/end cells — no junction
 // indicator marks, the drawing already explains itself. Raised deck pieces (belt/pipe bridge) draw lifted
 // with pillars, a cast shadow and ramps where the span meets the ground.
 
@@ -781,7 +1122,7 @@ interface PipeConn { dx: number; dy: number; kind: PipeConnKind }
 
 type PipePath =
   | { kind: "line"; x1: number; y1: number; x2: number; y2: number }
-  | { kind: "quad"; x1: number; y1: number; cx: number; cy: number; x2: number; y2: number };
+  | { kind: "arc"; cx: number; cy: number; r: number; a0: number; a1: number; ccw: boolean };
 
 function strokePipePaths(
   ctx: CanvasRenderingContext2D,
@@ -794,7 +1135,9 @@ function strokePipePaths(
 ) {
   ctx.strokeStyle = style;
   ctx.lineWidth = width;
-  ctx.lineCap = "round";
+  // butt caps flush with the cell edges, like the belts/rails: a round
+  // cap bulges half a tube into the neighbouring cell/machine
+  ctx.lineCap = "butt";
   ctx.lineJoin = "round";
   if (dash) {
     ctx.setLineDash(dash.pattern);
@@ -806,8 +1149,11 @@ function strokePipePaths(
       ctx.moveTo(path.x1 + ox, path.y1 + oy);
       ctx.lineTo(path.x2 + ox, path.y2 + oy);
     } else {
-      ctx.moveTo(path.x1 + ox, path.y1 + oy);
-      ctx.quadraticCurveTo(path.cx + ox, path.cy + oy, path.x2 + ox, path.y2 + oy);
+      ctx.moveTo(
+        path.cx + ox + Math.cos(path.a0) * path.r,
+        path.cy + oy + Math.sin(path.a0) * path.r,
+      );
+      ctx.arc(path.cx + ox, path.cy + oy, path.r, path.a0, path.a1, path.ccw);
     }
   }
   ctx.stroke();
@@ -955,7 +1301,18 @@ interface PipeDrawOpts {
   flowSign: number;
 }
 
-/** One pipe cell, detailed zoom: straight, arc curve, T, cross, end cap. */
+/** One pipe cell, detailed zoom: straight, arc curve, T, cross, end
+ *  cap — the same union principle as belts/rails. The curve is a
+ *  quarter-arc band around the inside corner, the straight tube's
+ *  width all the way round, butt caps flush with the cell edges so
+ *  the outline/steel/channel lines meet the neighbouring straight
+ *  exactly. Junction arms meet at a hub no wider than the tube, the
+ *  sheen/shade layers only run on single-path cells (on a T/cross
+ *  their offset copies sliced across the other arms), and a flange
+ *  plate only appears where it means something: where the raised
+ *  deck lands on a ground pipe (the machine wall keeps its own
+ *  flanged port, drawn over the building). Pipe-to-pipe joints are
+ *  one continuous tube, like the belts. */
 function drawPipeCellShape(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -969,78 +1326,42 @@ function drawPipeCellShape(
   const isCurve =
     dirs.length === 2 &&
     (dirs[0]?.dx ?? 0) * (dirs[1]?.dx ?? 0) + (dirs[0]?.dy ?? 0) * (dirs[1]?.dy ?? 0) === 0;
+  const straight =
+    dirs.length === 2 &&
+    (dirs[0]?.dx ?? 0) === -(dirs[1]?.dx ?? 0) &&
+    (dirs[0]?.dy ?? 0) === -(dirs[1]?.dy ?? 0);
+  const junction = dirs.length >= 3;
   const paths: PipePath[] = [];
   if (isCurve) {
-    // bézier elbow, same bend as the belts: edge centre to edge centre
-    // with the control at the cell centre, tangent to both straights
     const d0 = dirs[0] ?? { dx: 1, dy: 0 };
     const d1 = dirs[1] ?? { dx: 0, dy: 1 };
     paths.push({
-      kind: "quad",
-      x1: cx + d0.dx * cell * 0.54,
-      y1: cy + d0.dy * cell * 0.54,
-      cx,
-      cy,
-      x2: cx + d1.dx * cell * 0.54,
-      y2: cy + d1.dy * cell * 0.54,
+      kind: "arc",
+      cx: cx + (d0.dx + d1.dx) * cell * 0.5,
+      cy: cy + (d0.dy + d1.dy) * cell * 0.5,
+      r: cell * 0.5,
+      a0: Math.atan2(-d1.dy, -d1.dx),
+      a1: Math.atan2(-d0.dy, -d0.dx),
+      ccw: (-d1.dx) * (-d0.dy) - (-d1.dy) * (-d0.dx) < 0,
     });
   } else if (dirs.length === 0) {
     paths.push({ kind: "line", x1: cx - cell * 0.3, y1: cy, x2: cx + cell * 0.3, y2: cy });
   } else {
     for (const d of dirs) {
+      // a deck span landing on a ground pipe slopes down to ground
+      // level at the shared edge, meeting the ground tube flush
+      const drop = o.elev && d.kind === "ground" ? cell * 0.09 : 0;
       paths.push({
         kind: "line",
         x1: cx,
         y1: cy,
-        x2: cx + d.dx * cell * 0.54,
-        y2: cy + d.dy * cell * 0.54,
+        x2: cx + d.dx * cell * 0.5,
+        y2: cy + d.dy * cell * 0.5 + drop,
       });
     }
   }
   const detail = cell >= 22;
-  // layered body: shadow, outline, steel, sheen
-  strokePipePaths(ctx, paths, "rgba(0,0,0,0.30)", cell * 0.46, cell * 0.03, cell * (o.elev ? 0.16 : 0.07));
-  strokePipePaths(ctx, paths, o.preview ? "rgba(122,90,10,0.9)" : "#323b45", cell * 0.46);
-  strokePipePaths(
-    ctx, paths,
-    o.preview ? "rgba(255,201,60,0.88)" : o.elev ? "#a3b0bc" : "#93a1ae",
-    cell * 0.38,
-  );
-  if (detail) {
-    strokePipePaths(
-      ctx, paths,
-      o.preview ? "rgba(255,243,196,0.85)" : "rgba(216,228,238,0.8)",
-      cell * 0.18, -cell * 0.055, -cell * 0.07,
-    );
-    // lower shade for the voxel bevel
-    strokePipePaths(ctx, paths, "rgba(40,50,60,0.35)", cell * 0.14, cell * 0.06, cell * 0.085);
-  }
-  // glass sight-channel + fluid + flow
-  const style = o.fluid ? FLUID_STYLE[o.fluid] : undefined;
-  strokePipePaths(ctx, paths, o.preview ? "rgba(90,64,8,0.55)" : "#26313c", cell * 0.235);
-  if (style && o.fill > 0.02 && !o.preview) {
-    const wdt = cell * 0.235 * Math.min(1, 0.3 + o.fill * 0.7);
-    strokePipePaths(ctx, paths, style.core, wdt);
-    if (detail) {
-      const period = cell * 0.38;
-      const phaseCoord = dirs.length === 2 && dirs[0]?.dy !== 0 && dirs[1]?.dy !== 0
-        ? o.wy
-        : dirs.length === 2 && dirs[0]?.dx !== 0 && dirs[1]?.dx !== 0
-          ? o.wx
-          : o.wx + o.wy;
-      const offset = -((o.time * cell * 0.55 * o.flowSign + phaseCoord * cell) % period);
-      strokePipePaths(ctx, paths, style.flow, Math.max(1.6, cell * 0.1), 0, 0, {
-        pattern: [cell * 0.15, cell * 0.23],
-        offset,
-      });
-      // glass glint along the channel
-      strokePipePaths(ctx, paths, "rgba(255,255,255,0.35)", Math.max(1, cell * 0.035), -cell * 0.045, -cell * 0.05);
-    }
-  } else if (!o.preview && detail) {
-    // empty pipe: faint hollow centre so it reads as waiting, not broken
-    strokePipePaths(ctx, paths, "rgba(190,205,218,0.28)", Math.max(1.2, cell * 0.05));
-  }
-  // ramps where the deck meets the ground/building along its axis
+  // ramps under the tube where the deck meets the ground/building
   if (o.elev) {
     for (const d of dirs) {
       if (d.kind === "ground" || d.kind === "building") {
@@ -1048,36 +1369,76 @@ function drawPipeCellShape(
       }
     }
   }
-  // flanges at connections (pipe-to-pipe drawn once, from the east/south
-  // cell; building/preview joints always, and bigger at a machine)
-  for (const d of dirs) {
-    const onceOnly = d.kind === "pipe" || d.kind === "deck";
-    if (onceOnly && !(d.dx === 1 || d.dy === 1)) continue;
-    drawFlange(
-      ctx,
-      cx + d.dx * cell * 0.5,
-      cy + d.dy * cell * 0.5,
-      d.dx, d.dy, cell, o.preview,
-      d.kind === "building",
+  // layered body: shadow, outline, steel, sheen/shade (single path only)
+  strokePipePaths(ctx, paths, "rgba(0,0,0,0.30)", cell * 0.46, cell * 0.02, cell * (o.elev ? 0.13 : 0.045));
+  strokePipePaths(ctx, paths, o.preview ? "rgba(122,90,10,0.9)" : "#323b45", cell * 0.46);
+  strokePipePaths(
+    ctx, paths,
+    o.preview ? "rgba(255,201,60,0.88)" : o.elev ? "#a3b0bc" : "#93a1ae",
+    cell * 0.4,
+  );
+  if (detail && !junction) {
+    strokePipePaths(
+      ctx, paths,
+      o.preview ? "rgba(255,243,196,0.85)" : "rgba(216,228,238,0.8)",
+      cell * 0.16, -cell * 0.05, -cell * 0.065,
     );
+    // lower shade for the voxel bevel
+    strokePipePaths(ctx, paths, "rgba(40,50,60,0.35)", cell * 0.12, cell * 0.055, cell * 0.075);
   }
-  // hub on junction / end / isolated cells (straight and curve stay clean)
-  const straight =
-    dirs.length === 2 &&
-    (dirs[0]?.dx ?? 0) === -(dirs[1]?.dx ?? 0) &&
-    (dirs[0]?.dy ?? 0) === -(dirs[1]?.dy ?? 0);
+  // glass sight-channel + fluid + flow dashes following the same path
+  const style = o.fluid ? FLUID_STYLE[o.fluid] : undefined;
+  strokePipePaths(ctx, paths, o.preview ? "rgba(90,64,8,0.55)" : "#26313c", cell * 0.21);
+  if (style && o.fill > 0.02 && !o.preview) {
+    const wdt = cell * 0.21 * Math.min(1, 0.35 + o.fill * 0.65);
+    strokePipePaths(ctx, paths, style.core, wdt);
+    if (detail) {
+      const period = cell * 0.36;
+      const phaseCoord = dirs.length === 2 && dirs[0]?.dy !== 0 && dirs[1]?.dy !== 0
+        ? o.wy
+        : dirs.length === 2 && dirs[0]?.dx !== 0 && dirs[1]?.dx !== 0
+          ? o.wx
+          : o.wx + o.wy;
+      const offset = -((o.time * cell * 0.55 * o.flowSign + phaseCoord * cell) % period);
+      strokePipePaths(ctx, paths, style.flow, Math.max(1.6, cell * 0.09), 0, 0, {
+        pattern: [cell * 0.14, cell * 0.22],
+        offset,
+      });
+      if (!junction) {
+        // glass glint along the channel
+        strokePipePaths(ctx, paths, "rgba(255,255,255,0.35)", Math.max(1, cell * 0.035), -cell * 0.04, -cell * 0.045);
+      }
+    }
+  } else if (!o.preview && detail && !junction) {
+    // empty pipe: faint hollow centre so it reads as waiting, not broken
+    strokePipePaths(ctx, paths, "rgba(190,205,218,0.28)", Math.max(1.2, cell * 0.05));
+  }
+  // flange only where the deck lands on a ground pipe
+  if (o.elev) {
+    for (const d of dirs) {
+      if (d.kind !== "ground") continue;
+      drawFlange(
+        ctx,
+        cx + d.dx * cell * 0.5,
+        cy + d.dy * cell * 0.5 + cell * 0.09,
+        d.dx, d.dy, cell, o.preview,
+      );
+    }
+  }
+  // hub on junction / end / isolated cells, no wider than the tube
+  // (straight and curve stay clean, one continuous surface)
   if (!straight && !isCurve) {
-    const r = cell * (dirs.length >= 3 ? 0.27 : 0.24);
+    const r = cell * 0.21;
     ctx.fillStyle = "rgba(0,0,0,0.3)";
     ctx.beginPath();
-    ctx.arc(cx + cell * 0.03, cy + cell * 0.06, r, 0, Math.PI * 2);
+    ctx.arc(cx + cell * 0.02, cy + cell * 0.04, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = o.preview ? "#ffc93c" : o.elev ? "#a3b0bc" : "#93a1ae";
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = o.preview ? "rgba(122,90,10,0.9)" : "#323b45";
-    ctx.lineWidth = Math.max(1.6, cell * 0.045);
+    ctx.lineWidth = Math.max(1.4, cell * 0.04);
     ctx.stroke();
     ctx.fillStyle = style && o.fill > 0.02 && !o.preview ? style.core : "#26313c";
     ctx.beginPath();
@@ -1088,7 +1449,7 @@ function drawPipeCellShape(
       for (let i = 0; i < 4; i++) {
         const a = (i * Math.PI) / 2 + Math.PI / 4;
         ctx.beginPath();
-        ctx.arc(cx + Math.cos(a) * r * 0.8, cy + Math.sin(a) * r * 0.8, Math.max(1.2, cell * 0.04), 0, Math.PI * 2);
+        ctx.arc(cx + Math.cos(a) * r * 0.78, cy + Math.sin(a) * r * 0.78, Math.max(1.1, cell * 0.035), 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -2857,6 +3218,174 @@ export function drawOverviewStatic(
   ctx.strokeRect(origin.x - 1.5, origin.y - 1.5, mapW + 3, mapH + 3);
 }
 
+/** Visual pose of a train on the drawn track. The simulation moves
+ *  the train centre-to-centre along rail cells (unchanged); rendering
+ *  maps the half-cell before and after a turn onto the same quarter
+ *  arc the track is drawn with, tangent-continuous with the straights
+ *  on both sides, so the locomotive rounds the bend instead of
+ *  snapping 90 degrees at the cell centre. `arcCell` remembers the
+ *  turn being taken so a T/cross exit keeps the entry it came from. */
+export interface TrainPose {
+  x: number;
+  y: number;
+  angle: number;
+  /** set when the pose sits on a curve arc (for the wagon fallback) */
+  arc?: { cellX: number; cellY: number; entry: Side; exit: Side; t: number };
+}
+export interface TrainTrail {
+  arcCell: number | null;
+  arcEntry: Side | null;
+  points: TrainPose[];
+  heading: [number, number] | null;
+}
+
+export function trainVisualPose(
+  rails: Array<{ x: number; y: number }>,
+  train: Train,
+  trail?: TrainTrail,
+): TrainPose {
+  const railSet = new Set(rails.map((r) => nkey(r.x, r.y)));
+  const arcPose = (cellX: number, cellY: number, entry: Side, exit: Side, t: number): TrainPose => {
+    const p = beltCurvePoint(
+      { entry: [entry[0], entry[1]], exit: [exit[0], exit[1]] },
+      Math.min(1, Math.max(0, t)),
+    );
+    return {
+      x: cellX + p.x, y: cellY + p.y, angle: Math.atan2(p.ty, p.tx),
+      arc: { cellX, cellY, entry, exit, t: Math.min(1, Math.max(0, t)) },
+    };
+  };
+  const next = train.path[0];
+  if (train.phase === "travel" && next) {
+    const vx = next.x + 0.5 - train.x;
+    const vy = next.y + 0.5 - train.y;
+    const dist = Math.hypot(vx, vy);
+    if (dist > 1e-6 || train.path[1]) {
+      const h: Side = dist <= 1e-6
+        ? (Math.abs(Math.cos(train.angle)) >= Math.abs(Math.sin(train.angle))
+          ? [Math.sign(Math.cos(train.angle)) || 1, 0]
+          : [0, Math.sign(Math.sin(train.angle)) || 1])
+        : Math.abs(vx) >= Math.abs(vy)
+          ? [Math.sign(vx) || 1, 0]
+          : [0, Math.sign(vy) || 1];
+      const after = train.path[1];
+      if (after) {
+        const exit: Side = [after.x - next.x, after.y - next.y];
+        if (exit[0] * h[0] + exit[1] * h[1] === 0 && dist <= 0.5) {
+          // entering the turn: first half of the arc
+          if (trail) {
+            trail.arcCell = nkey(next.x, next.y);
+            trail.arcEntry = [-h[0], -h[1]];
+          }
+          return arcPose(next.x, next.y, [-h[0], -h[1]], exit, 0.5 - dist);
+        }
+      }
+      // leaving a turn: second half of the arc, inside the corner cell
+      const cellX = Math.floor(train.x);
+      const cellY = Math.floor(train.y);
+      const u = (train.x - (cellX + 0.5)) * h[0] + (train.y - (cellY + 0.5)) * h[1];
+      if (u >= -0.001 && u <= 0.5) {
+        let entry: Side | null = null;
+        if (trail && trail.arcCell === nkey(cellX, cellY) && trail.arcEntry) {
+          entry = trail.arcEntry;
+        } else if (!railSet.has(nkey(cellX - h[0], cellY - h[1]))) {
+          const sides: Side[] = h[0] !== 0 ? [[0, 1], [0, -1]] : [[1, 0], [-1, 0]];
+          const found = sides.filter(([sx, sy]) => railSet.has(nkey(cellX + sx, cellY + sy)));
+          if (found.length === 1) entry = found[0] ?? null;
+        }
+        if (entry && entry[0] * h[0] + entry[1] * h[1] === 0) {
+          return arcPose(cellX, cellY, entry, h, 0.5 + u);
+        }
+      }
+      if (trail && u > 0.5) {
+        trail.arcCell = null;
+        trail.arcEntry = null;
+      }
+      return { x: train.x, y: train.y, angle: dist > 1e-6 ? Math.atan2(vy, vx) : train.angle };
+    }
+  }
+  // stopped: sit on the arc if docked in a curve cell
+  const cellX = Math.floor(train.x);
+  const cellY = Math.floor(train.y);
+  const dirs: Side[] = [];
+  for (let d = 0; d < 4; d++) {
+    const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+    if (railSet.has(nkey(cellX + dx, cellY + dy))) dirs.push([dx, dy]);
+  }
+  if (
+    dirs.length === 2 &&
+    (dirs[0]?.[0] ?? 0) * (dirs[1]?.[0] ?? 0) + (dirs[0]?.[1] ?? 0) * (dirs[1]?.[1] ?? 0) === 0 &&
+    Math.hypot(train.x - (cellX + 0.5), train.y - (cellY + 0.5)) < 0.51
+  ) {
+    const d0 = dirs[0] ?? [1, 0];
+    const d1 = dirs[1] ?? [0, 1];
+    const pose = arcPose(cellX, cellY, d0, d1, 0.5);
+    const dot = Math.cos(pose.angle) * Math.cos(train.angle) +
+      Math.sin(pose.angle) * Math.sin(train.angle);
+    if (dot < 0) {
+      pose.angle += Math.PI;
+      if (pose.arc) {
+        const entry = pose.arc.entry;
+        pose.arc.entry = pose.arc.exit;
+        pose.arc.exit = entry;
+        pose.arc.t = 1 - pose.arc.t;
+      }
+    }
+    return pose;
+  }
+  return { x: train.x, y: train.y, angle: train.angle };
+}
+
+/** Per-train render trail (visual only, keyed by the train object):
+ *  the wagon follows the locomotive's drawn path around bends. */
+const trainTrails = new WeakMap<Train, TrainTrail>();
+
+function wagonPose(trail: TrainTrail, loco: TrainPose, behind: number): TrainPose {
+  const pts = trail.points;
+  let remaining = behind;
+  for (let i = pts.length - 1; i > 0; i--) {
+    const a = pts[i];
+    const b = pts[i - 1];
+    if (!a || !b) continue;
+    const segLen = Math.hypot(a.x - b.x, a.y - b.y);
+    if (segLen < 1e-6) continue;
+    if (remaining <= segLen) {
+      const t = remaining / segLen;
+      return {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+        angle: Math.atan2(a.y - b.y, a.x - b.x),
+      };
+    }
+    remaining -= segLen;
+  }
+  const oldest = pts[0] ?? loco;
+  if (oldest.arc && remaining > 0) {
+    // no trail yet (spawned/loaded mid-curve): place the wagon back
+    // along the same arc, then along the entry straight
+    const { cellX, cellY, entry, exit, t } = oldest.arc;
+    const arcLen = Math.PI / 4;
+    const tw = t - remaining / arcLen;
+    if (tw >= 0) {
+      const p = beltCurvePoint(
+        { entry: [entry[0], entry[1]], exit: [exit[0], exit[1]] }, tw,
+      );
+      return { x: cellX + p.x, y: cellY + p.y, angle: Math.atan2(p.ty, p.tx) };
+    }
+    const rest = -tw * arcLen;
+    return {
+      x: cellX + 0.5 + entry[0] * (0.5 + rest),
+      y: cellY + 0.5 + entry[1] * (0.5 + rest),
+      angle: Math.atan2(-entry[1], -entry[0]),
+    };
+  }
+  return {
+    x: oldest.x - Math.cos(oldest.angle) * remaining,
+    y: oldest.y - Math.sin(oldest.angle) * remaining,
+    angle: oldest.angle,
+  };
+}
+
 export function drawWorld(
   ctx: CanvasRenderingContext2D,
   s: GameState,
@@ -2974,92 +3503,97 @@ export function drawWorld(
     }
   }
 
-  // railway track: gravel bed, wooden sleepers, twin steel rails joining
-  // neighbours (curves read from the connections). Preview in gold.
-  // Wide zoom: one batched stroke of centre-to-centre segments.
+  // railway track: one union piece per cell (see drawRailCellShape) —
+  // arc curves with radial sleepers and continuous twin steel rails,
+  // T/cross/end/station joins without breaks or crossing lines.
+  // Preview in gold, with the existing neighbours it touches redrawn
+  // first so a traced branch already meets the main line cleanly.
+  // Wide zoom: batched arcs/segments, curves stay curved.
+  const stationCells = new Set<number>();
+  for (const b of s.buildings) {
+    if (b.kind === "trainStation") stationCells.add(nkey(b.x, b.y));
+  }
+  const railShape = (r: { x: number; y: number }, all: Set<number>) => {
+    const dirs: Side[] = [];
+    const stationDirs: Side[] = [];
+    for (let d = 0; d < 4; d++) {
+      const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+      if (all.has(nkey(r.x + dx, r.y + dy))) dirs.push([dx, dy]);
+      else if (stationCells.has(nkey(r.x + dx, r.y + dy))) stationDirs.push([dx, dy]);
+    }
+    // track runs flush to the station wall only beyond an end of line
+    let stationDir: Side | null = null;
+    if (dirs.length === 0) stationDir = stationDirs[0] ?? null;
+    else if (dirs.length === 1) {
+      const sole = dirs[0] ?? [1, 0];
+      stationDir = stationDirs.find(([sx, sy]) => sx === -sole[0] && sy === -sole[1]) ?? null;
+    }
+    return { dirs, stationDir };
+  };
   const drawRails = (cells: Array<{ x: number; y: number }>, preview: boolean) => {
     if (!cells.length) return;
-    if (lod && !preview) {
-      const railSet = new Set<number>();
-      for (const r of cells) railSet.add(nkey(r.x, r.y));
-      ctx.strokeStyle = "#8a8f96";
-      ctx.lineWidth = Math.max(1.2, cell * 0.34);
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      for (const r of cells) {
-        if (r.x < x0 - 1 || r.x > x1 + 1 || r.y < y0 - 1 || r.y > y1 + 1) continue;
-        const p = worldToScreen(s, w, h, r.x + 0.5, r.y + 0.5);
-        let joined = false;
-        if (railSet.has(nkey(r.x + 1, r.y))) {
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x + cell, p.y);
-          joined = true;
-        }
-        if (railSet.has(nkey(r.x, r.y + 1))) {
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x, p.y + cell);
-          joined = true;
-        }
-        if (!joined) {
-          ctx.moveTo(p.x - cell * 0.3, p.y);
-          ctx.lineTo(p.x + cell * 0.3, p.y);
-        }
-      }
-      ctx.stroke();
-      return;
-    }
     const cellSet = new Set(cells.map((c) => nkey(c.x, c.y)));
     const all = preview
       ? new Set([...s.rails.map((r) => nkey(r.x, r.y)), ...cellSet])
       : cellSet;
-    for (const r of cells) {
-      if (r.x < x0 - 1 || r.x > x1 + 1 || r.y < y0 - 1 || r.y > y1 + 1) continue;
+    if (lod) {
+      const entries: BatchEntry[] = [];
+      const seen = new Set<number>();
+      const addEntry = (r: { x: number; y: number }, emit: boolean) => {
+        const k = nkey(r.x, r.y);
+        if (seen.has(k)) return;
+        seen.add(k);
+        const { dirs, stationDir } = railShape(r, all);
+        entries.push({
+          x: r.x, y: r.y, emit,
+          dirs: [
+            ...dirs.map(([dx, dy]) => ({ dx, dy })),
+            ...(stationDir ? [{ dx: stationDir[0], dy: stationDir[1], target: true }] : []),
+          ],
+        });
+      };
+      for (const r of cells) {
+        if (r.x < x0 - 1 || r.x > x1 + 1 || r.y < y0 - 1 || r.y > y1 + 1) continue;
+        addEntry(r, true);
+        if (preview) {
+          for (let d = 0; d < 4; d++) {
+            const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+            if (all.has(nkey(r.x + dx, r.y + dy)) && !cellSet.has(nkey(r.x + dx, r.y + dy))) {
+              addEntry({ x: r.x + dx, y: r.y + dy }, false);
+            }
+          }
+        }
+      }
+      const paths = networkBatchPaths(entries, cell, (ex, ey) => worldToScreen(s, w, h, ex + 0.5, ey + 0.5));
+      if (preview) {
+        strokeBatchPaths(ctx, paths, "rgba(255,201,60,0.9)", Math.max(1.4, cell * 0.4));
+      } else {
+        strokeBatchPaths(ctx, paths, "#4a4d54", Math.max(1.4, cell * 0.62));
+        strokeBatchPaths(ctx, paths, "#9aa2ac", Math.max(1, cell * 0.3));
+      }
+      return;
+    }
+    const drawOne = (r: { x: number; y: number }, asPreview: boolean) => {
+      if (r.x < x0 - 1 || r.x > x1 + 1 || r.y < y0 - 1 || r.y > y1 + 1) return;
       const p = worldToScreen(s, w, h, r.x, r.y);
-      const cxp = p.x + cell / 2;
-      const cyp = p.y + cell / 2;
-      const dirs: Array<[number, number]> = [];
-      for (let d = 0; d < 4; d++) {
-        const [dx, dy] = DIR_VEC[d] ?? [0, 0];
-        if (all.has(nkey(r.x + dx, r.y + dy))) dirs.push([dx, dy]);
-      }
-      if (!dirs.length) dirs.push([1, 0], [-1, 0]);
-      if (lod) {
-        ctx.fillStyle = "#ffc93c";
-        ctx.fillRect(p.x, p.y + cell * 0.35, cell + 0.5, Math.max(1.2, cell * 0.3));
-        continue;
-      }
-      // gravel bed along each connection
-      ctx.strokeStyle = preview ? "rgba(255,201,60,0.5)" : "rgba(70,72,78,0.85)";
-      ctx.lineWidth = cell * 0.62;
-      ctx.lineCap = "round";
-      for (const [dx, dy] of dirs) {
-        ctx.beginPath();
-        ctx.moveTo(cxp, cyp);
-        ctx.lineTo(cxp + dx * cell * 0.55, cyp + dy * cell * 0.55);
-        ctx.stroke();
-      }
-      // sleepers perpendicular to the main run
-      const horizontal = dirs.some(([dx]) => dx !== 0);
-      ctx.fillStyle = preview ? "#a8842a" : "#6e5233";
-      for (const off of [-0.32, 0, 0.32]) {
-        if (horizontal) ctx.fillRect(cxp + off * cell - cell * 0.07, cyp - cell * 0.3, cell * 0.14, cell * 0.6);
-        else ctx.fillRect(cxp - cell * 0.3, cyp + off * cell - cell * 0.07, cell * 0.6, cell * 0.14);
-      }
-      // twin steel rails
-      ctx.strokeStyle = preview ? "#ffe08a" : "#c7d0d9";
-      ctx.lineWidth = Math.max(1.6, cell * 0.07);
-      for (const side of [-0.17, 0.17]) {
-        for (const [dx, dy] of dirs) {
-          ctx.beginPath();
-          ctx.moveTo(cxp + (dy !== 0 ? side * cell : 0), cyp + (dx !== 0 ? side * cell : 0));
-          ctx.lineTo(
-            cxp + dx * cell * 0.55 + (dy !== 0 ? side * cell : 0),
-            cyp + dy * cell * 0.55 + (dx !== 0 ? side * cell : 0),
-          );
-          ctx.stroke();
+      const { dirs, stationDir } = railShape(r, all);
+      drawRailCellShape(ctx, p.x, p.y, cell, dirs, asPreview, stationDir);
+    };
+    if (preview) {
+      // existing neighbours first, redrawn seeing the traced cells, so
+      // the branch steel already meets the main rail in the preview
+      const redrawn = new Set<number>();
+      for (const r of cells) {
+        for (let d = 0; d < 4; d++) {
+          const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+          const k = nkey(r.x + dx, r.y + dy);
+          if (!all.has(k) || cellSet.has(k) || redrawn.has(k)) continue;
+          redrawn.add(k);
+          drawOne({ x: r.x + dx, y: r.y + dy }, false);
         }
       }
     }
+    for (const r of cells) drawOne(r, preview);
   };
   drawRails(s.rails, false);
   if (opts.railPreview) drawRails(opts.railPreview, true);
@@ -3274,77 +3808,103 @@ export function drawWorld(
     }
   };
   const drawBatchedPipes = (elev: boolean) => {
-    // wide zoom: batched centre-to-centre strokes grouped by fluid,
-    // dark under-stroke first; deck lifted with a pale top edge
-    const groups = new Map<string, Array<[number, number, number, number]>>();
-    const addSeg = (color: string, ax: number, ay: number, bx: number, by: number) => {
-      const arr = groups.get(color);
-      if (arr) arr.push([ax, ay, bx, by]);
-      else groups.set(color, [[ax, ay, bx, by]]);
-    };
+    // wide zoom: batched arcs/segments grouped by fluid (curves stay
+    // curved, straights stop at a curve neighbour's edge), dark
+    // under-stroke first; deck lifted with a pale top edge
     const lift = elev ? Math.max(1.5, cell * 0.14) : 0;
+    const byFluid = new Map<string, BatchEntry[]>();
     for (const pp of s.pipes) {
       if ((pp.elev === true) !== elev) continue;
       if (pp.x < x0 - 1 || pp.x > x1 + 1 || pp.y < y0 - 1 || pp.y > y1 + 1) continue;
-      const p = worldToScreen(s, w, h, pp.x + 0.5, pp.y + 0.5);
       const color = pp.fluid === "water" ? "#2e7fd6" : pp.fluid === "oil" ? "#8a5a2e" : "#9aa4ae";
-      let joined = false;
-      if (elev) {
-        const [dx, dy] = DIR_VEC[pp.dir ?? 0] ?? [1, 0];
-        addSeg(color, p.x - dx * cell * 0.5, p.y - dy * cell * 0.5 - lift, p.x + dx * cell * 0.5, p.y + dy * cell * 0.5 - lift);
-        joined = true;
-      } else {
-        for (const [dx, dy] of [[1, 0], [0, 1]] as const) {
-          if (!groundPipeMap.has(nkey(pp.x + dx, pp.y + dy))) continue;
-          addSeg(color, p.x, p.y, p.x + dx * cell, p.y + dy * cell);
-          joined = true;
-        }
-      }
-      if (!joined) addSeg(color, p.x - cell * 0.3, p.y - lift, p.x + cell * 0.3, p.y - lift);
+      const dirs = pipeConns(pp).map((d) => ({
+        dx: d.dx, dy: d.dy,
+        // arms to a machine / the other layer end at the cell edge
+        target: d.kind === "building" || d.kind === "ground" ||
+          (d.kind === "deck" && !elev),
+      }));
+      const arr = byFluid.get(color);
+      const entry: BatchEntry = { x: pp.x, y: pp.y, dirs, emit: true };
+      if (arr) arr.push(entry);
+      else byFluid.set(color, [entry]);
     }
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
+    // neighbour lookup must see every pipe of the layer, whatever its
+    // fluid, or a curve next to another fluid would lose its joint
+    const allEntries: BatchEntry[] = [];
+    for (const arr of byFluid.values()) allEntries.push(...arr);
+    const centerOf = (ex: number, ey: number) => worldToScreen(s, w, h, ex + 0.5, ey + 0.5);
+    const groups = new Map<string, BatchPath[]>();
+    for (const [color, entries] of byFluid) {
+      const mine = new Set(entries.map((e) => nkey(e.x, e.y)));
+      const scoped = allEntries.map((e) => ({ ...e, emit: mine.has(nkey(e.x, e.y)) }));
+      groups.set(color, networkBatchPaths(scoped, cell, centerOf));
+    }
     const passes = cell < 6 ? 1 : 2;
     for (let pass = 0; pass < passes; pass++) {
-      ctx.lineWidth = Math.max(1.2, cell * (passes === 1 ? 0.52 : pass === 0 ? 0.6 : 0.44));
-      for (const [color, segs] of groups) {
-        ctx.strokeStyle = passes === 2 && pass === 0 ? (elev ? "rgba(0,0,0,0.5)" : "#39434e") : color;
-        ctx.beginPath();
-        for (const [ax, ay, bx, by] of segs) {
-          ctx.moveTo(ax, ay);
-          ctx.lineTo(bx, by);
-        }
-        ctx.stroke();
+      const width = Math.max(1.2, cell * (passes === 1 ? 0.52 : pass === 0 ? 0.6 : 0.44));
+      for (const [color, paths] of groups) {
+        strokeBatchPaths(
+          ctx, paths,
+          passes === 2 && pass === 0 ? (elev ? "rgba(0,0,0,0.5)" : "#39434e") : color,
+          width, lift,
+        );
       }
     }
     if (elev && cell >= 8) {
-      ctx.strokeStyle = "rgba(220,232,242,0.8)";
-      ctx.lineWidth = Math.max(1, cell * 0.09);
-      ctx.beginPath();
-      for (const segs of groups.values()) {
-        for (const [ax, ay, bx, by] of segs) {
-          ctx.moveTo(ax, ay - cell * 0.24);
-          ctx.lineTo(bx, by - cell * 0.24);
-        }
+      for (const paths of groups.values()) {
+        strokeBatchPaths(ctx, paths, "rgba(220,232,242,0.8)", Math.max(1, cell * 0.09), lift + cell * 0.24);
       }
-      ctx.stroke();
     }
   };
   if (lod) {
     drawBatchedPipes(false);
-    if (opts.pipePreview) {
-      ctx.fillStyle = "rgba(255,201,60,0.85)";
-      ctx.beginPath();
-      for (const pp of opts.pipePreview) {
-        const p = worldToScreen(s, w, h, pp.x, pp.y);
-        ctx.rect(p.x + cell * 0.25, p.y + cell * 0.25, Math.max(1.2, cell * 0.5), Math.max(1.2, cell * 0.5));
-      }
-      ctx.fill();
+    if (opts.pipePreview?.length) {
+      const previewSet = new Set(opts.pipePreview.map((c) => nkey(c.x, c.y)));
+      const entries: BatchEntry[] = opts.pipePreview.map((c) => {
+        const dirs: BatchEntry["dirs"] = [];
+        for (let d = 0; d < 4; d++) {
+          const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+          if (previewSet.has(nkey(c.x + dx, c.y + dy))) dirs.push({ dx, dy });
+          else if (groundPipeMap.has(nkey(c.x + dx, c.y + dy))) dirs.push({ dx, dy, target: true });
+          else if (fluidBuildingCells.has(nkey(c.x + dx, c.y + dy))) dirs.push({ dx, dy, target: true });
+        }
+        return { x: c.x, y: c.y, dirs, emit: true };
+      });
+      const paths = networkBatchPaths(entries, cell, (ex, ey) => worldToScreen(s, w, h, ex + 0.5, ey + 0.5));
+      strokeBatchPaths(ctx, paths, "rgba(255,201,60,0.9)", Math.max(1.4, cell * 0.44));
     }
   } else {
     drawPipeLayer(false);
     if (opts.pipePreview) {
       const previewSet = new Set(opts.pipePreview.map((c) => nkey(c.x, c.y)));
+      // existing neighbours redrawn seeing the traced cells, so a
+      // branch preview already meets the main tube's channel cleanly
+      const redrawn = new Set<number>();
+      for (const c of opts.pipePreview) {
+        for (let d = 0; d < 4; d++) {
+          const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+          const nb = groundPipeMap.get(nkey(c.x + dx, c.y + dy));
+          if (!nb || redrawn.has(nkey(nb.x, nb.y))) continue;
+          redrawn.add(nkey(nb.x, nb.y));
+          const conns = pipeConns(nb);
+          if (!conns.some((q) => q.dx === -dx && q.dy === -dy)) {
+            conns.push({ dx: -dx, dy: -dy, kind: "preview" });
+          }
+          const p = worldToScreen(s, w, h, nb.x, nb.y);
+          drawPipeCellShape(ctx, p.x, p.y, cell, {
+            conns,
+            fill: Math.max(0, Math.min(1, nb.oil / 10)),
+            fluid: nb.fluid,
+            preview: false,
+            elev: false,
+            dir: nb.dir ?? 0,
+            time: opts.time,
+            wx: nb.x,
+            wy: nb.y,
+            flowSign: pipeFlowSign(nb, conns),
+          });
+        }
+      }
       for (const c of opts.pipePreview) {
         const conns: PipeConn[] = [];
         for (let d = 0; d < 4; d++) {
@@ -3529,17 +4089,18 @@ export function drawWorld(
         const lift = pp.elev === true ? cell * 0.09 : 0;
         const ex = p.x + d.dx * cell * 0.5;
         const ey = p.y - lift + d.dy * cell * 0.5;
-        // stub reaching into the machine wall, fluid-coloured when full
+        // stub reaching into the machine wall, same width as the tube,
+        // fluid-coloured when full; the one flange lives here
         const style = pp.fluid ? FLUID_STYLE[pp.fluid] : undefined;
         ctx.strokeStyle = "#323b45";
-        ctx.lineWidth = cell * 0.34;
+        ctx.lineWidth = cell * 0.42;
         ctx.lineCap = "round";
         ctx.beginPath();
         ctx.moveTo(ex, ey);
         ctx.lineTo(ex + d.dx * cell * 0.22, ey + d.dy * cell * 0.22);
         ctx.stroke();
         ctx.strokeStyle = style && pp.oil > 0.05 ? style.core : "#26313c";
-        ctx.lineWidth = cell * 0.17;
+        ctx.lineWidth = cell * 0.2;
         ctx.beginPath();
         ctx.moveTo(ex, ey);
         ctx.lineTo(ex + d.dx * cell * 0.22, ey + d.dy * cell * 0.22);
@@ -3899,32 +4460,89 @@ export function drawWorld(
   }
 
 
-  // cargo trains: voxel locomotive + wagon, cargo on top, steam puffs
+  // cargo trains: voxel locomotive + wagon following the drawn arc
+  // around bends (visual pose only), cargo on top, steam puffs
   for (const train of s.trains) {
     if (train.x < x0 - 3 || train.x > x1 + 3 || train.y < y0 - 3 || train.y > y1 + 3) continue;
-    const p = worldToScreen(s, w, h, train.x, train.y);
+    let trail = trainTrails.get(train);
+    if (!trail) {
+      trail = { arcCell: null, arcEntry: null, points: [], heading: null };
+      trainTrails.set(train, trail);
+    }
+    const loco = trainVisualPose(s.rails, train, trail);
+    const heading: [number, number] = [Math.cos(loco.angle), Math.sin(loco.angle)];
+    if (
+      trail.heading && train.speed > 0 &&
+      heading[0] * trail.heading[0] + heading[1] * trail.heading[1] < -0.5
+    ) {
+      trail.points = []; // shuttle reversal: wagon trails the new heading
+    }
+    trail.heading = heading;
+    const lastPt = trail.points[trail.points.length - 1];
+    if (!lastPt || Math.hypot(loco.x - lastPt.x, loco.y - lastPt.y) > 0.03) {
+      trail.points.push(loco);
+      // keep only the last couple of cells of trail
+      let total = 0;
+      for (let i = trail.points.length - 1; i > 0; i--) {
+        const a = trail.points[i];
+        const b = trail.points[i - 1];
+        if (!a || !b) break;
+        total += Math.hypot(a.x - b.x, a.y - b.y);
+        if (total > 2.2) {
+          trail.points.splice(0, i - 1);
+          break;
+        }
+      }
+    }
+    const wagon = wagonPose(trail, loco, 0.74);
+    const p = worldToScreen(s, w, h, loco.x, loco.y);
     if (lod) {
       ctx.fillStyle = "#e5484d";
       ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
       continue;
     }
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.rotate(train.angle);
+    const wp = worldToScreen(s, w, h, wagon.x, wagon.y);
     const u = cell;
+    // coupling between wagon front and locomotive back
+    ctx.strokeStyle = "rgba(20,22,26,0.8)";
+    ctx.lineWidth = Math.max(1.6, u * 0.05);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(wp.x + Math.cos(wagon.angle) * u * 0.31, wp.y + Math.sin(wagon.angle) * u * 0.31);
+    ctx.lineTo(p.x - Math.cos(loco.angle) * u * 0.34, p.y - Math.sin(loco.angle) * u * 0.34);
+    ctx.stroke();
+    // wagon, on its own heading around the bend
+    ctx.save();
+    ctx.translate(wp.x, wp.y);
+    ctx.rotate(wagon.angle);
     ctx.fillStyle = "rgba(0,0,0,0.3)";
     ctx.beginPath();
-    ctx.ellipse(0, u * 0.3, u * 0.95, u * 0.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, u * 0.3, u * 0.42, u * 0.18, 0, 0, Math.PI * 2);
     ctx.fill();
-    // wagon behind
     ctx.fillStyle = "#7a4a2b";
-    ctx.fillRect(-u * 1.05, -u * 0.26, u * 0.62, u * 0.52);
+    ctx.fillRect(-u * 0.31, -u * 0.26, u * 0.62, u * 0.52);
     ctx.fillStyle = "#96653b";
-    ctx.fillRect(-u * 1.05, -u * 0.26, u * 0.62, u * 0.16);
+    ctx.fillRect(-u * 0.31, -u * 0.26, u * 0.62, u * 0.16);
     ctx.strokeStyle = "rgba(0,0,0,0.5)";
     ctx.lineWidth = Math.max(1.4, u * 0.04);
-    ctx.strokeRect(-u * 1.05, -u * 0.26, u * 0.62, u * 0.52);
+    ctx.strokeRect(-u * 0.31, -u * 0.26, u * 0.62, u * 0.52);
+    ctx.fillStyle = "#22262c";
+    for (const wx of [-0.16, 0.16]) {
+      for (const wy of [-0.3, 0.3]) {
+        ctx.beginPath();
+        ctx.arc(wx * u, wy * u, u * 0.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
     // locomotive boiler + cab + chimney
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(loco.angle);
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.beginPath();
+    ctx.ellipse(u * 0.1, u * 0.3, u * 0.55, u * 0.2, 0, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = "#3a3f47";
     ctx.fillRect(-u * 0.34, -u * 0.3, u * 0.78, u * 0.6);
     ctx.fillStyle = "#565d68";
@@ -3933,6 +4551,8 @@ export function drawWorld(
     ctx.fillRect(u * 0.3, -u * 0.34, u * 0.3, u * 0.68);
     ctx.fillStyle = "#8e3a3e";
     ctx.fillRect(u * 0.3, -u * 0.34, u * 0.3, u * 0.2);
+    ctx.strokeStyle = "rgba(0,0,0,0.5)";
+    ctx.lineWidth = Math.max(1.4, u * 0.04);
     ctx.strokeRect(-u * 0.34, -u * 0.3, u * 0.94, u * 0.64);
     ctx.fillStyle = "#22262c";
     ctx.beginPath();
@@ -3942,9 +4562,8 @@ export function drawWorld(
     ctx.beginPath();
     ctx.arc(u * 0.52, 0, u * 0.09, 0, Math.PI * 2);
     ctx.fill();
-    // wheels
     ctx.fillStyle = "#22262c";
-    for (const wx of [-0.85, -0.55, -0.15, 0.2, 0.45]) {
+    for (const wx of [-0.15, 0.2, 0.45]) {
       for (const wy of [-0.3, 0.3]) {
         ctx.beginPath();
         ctx.arc(wx * u, wy * u, u * 0.1, 0, Math.PI * 2);
@@ -3956,8 +4575,8 @@ export function drawWorld(
       // steam puffs drifting back from the chimney
       for (let i = 0; i < 3; i++) {
         const ph = (opts.time * 1.6 + i / 3 + train.id * 0.37) % 1;
-        const bx = p.x + Math.cos(train.angle) * cell * 0.1 - Math.cos(train.angle) * ph * cell * 0.9;
-        const by = p.y + Math.sin(train.angle) * cell * 0.1 - Math.sin(train.angle) * ph * cell * 0.9 - ph * cell * 0.35;
+        const bx = p.x + Math.cos(loco.angle) * cell * 0.1 - Math.cos(loco.angle) * ph * cell * 0.9;
+        const by = p.y + Math.sin(loco.angle) * cell * 0.1 - Math.sin(loco.angle) * ph * cell * 0.9 - ph * cell * 0.35;
         ctx.fillStyle = `rgba(235,240,245,${0.4 * (1 - ph)})`;
         ctx.beginPath();
         ctx.arc(bx, by, cell * (0.1 + ph * 0.22), 0, Math.PI * 2);
@@ -3965,12 +4584,12 @@ export function drawWorld(
       }
     }
     if (train.cargoItem && train.cargoCount > 0) {
-      drawItemShape(ctx, train.cargoItem, p.x - Math.cos(train.angle) * cell * 0.74, p.y - Math.sin(train.angle) * cell * 0.74 - cell * 0.1, cell * 0.5);
+      drawItemShape(ctx, train.cargoItem, wp.x, wp.y - cell * 0.1, cell * 0.5);
       ctx.fillStyle = "#fff";
       ctx.font = `bold ${Math.max(9, cell * 0.22)}px Verdana, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(`×${train.cargoCount}`, p.x - Math.cos(train.angle) * cell * 0.74, p.y - Math.sin(train.angle) * cell * 0.74 - cell * 0.48);
+      ctx.fillText(`×${train.cargoCount}`, wp.x, wp.y - cell * 0.48);
     }
   }
 

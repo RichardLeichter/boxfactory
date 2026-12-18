@@ -1,6 +1,6 @@
 {
   "game": "BoxFactory",
-  "version": "v16-esteiras",
+  "version": "v17-trilhos",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
   "originalFiles": 21,
   "binaryAssets": 0,
@@ -9,7 +9,7 @@
     "client/src/App.tsx": "80dd7d350959fba2bc51dfc38b130c0bb7bf33b6f60a1f1af5afa093155ac11e",
     "client/src/game.ts": "76b5ff014e3107dd41cdf07130d09dd84a6f71e4942021ee18fe68fa3ce7d4de",
     "client/src/sim.ts": "c256c2bebb9d6e047ac0e3bba51cc32987333de47f8b84dbd23e9661a9a8290a",
-    "client/src/render.ts": "b23f0765feadbd639d1bb6ab6b076dd7b36dcebbd3e5f0dae8e34d7e48fd4d17",
+    "client/src/render.ts": "5e0255f6427b848319bcf409aa0816628ce169899801d4f7f96d6d2080ed4afc",
     "client/src/audio.ts": "1cf7316c52c42e4f60311ee3fabf8e67867bdc35fb56ad83fa1bb97007e5f7cc",
     "client/src/theme.css": "d6b40f980b0f60d0247a8582f4a67239500ed47b60f4ee646922a0d10f93e189",
     "client/src/gamepad.ts": "5fb83b75c25b6c75cef943f5475b531f19a54c6fcd0abe3a6fe9a961eb46aa66",
