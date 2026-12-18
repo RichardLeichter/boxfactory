@@ -1094,6 +1094,11 @@ export interface GameState {
   showGrid: boolean;
   /** player choice: build hotbar minimized to a small tab (more map) */
   hotbarMinimized: boolean;
+  /** player choice: the 9 quick slots shown while the build menu is
+   *  minimized (Minecraft-style hotbar) — tool ids the player pinned
+   *  there, remembered per world in the save. Older saves without the
+   *  field open with DEFAULT_QUICK_SLOTS; nothing else changes. */
+  quickSlots: string[];
   /** player choice: mission box minimized to one thin line (step + title),
    *  hint hidden until maximised again (more map) */
   missionMinimized: boolean;
@@ -2138,6 +2143,26 @@ export const ACHIEVEMENTS: AchievementDef[] = [
 
 export const STARTER_KIT: Cost = { ironPlate: 50, copperWire: 30, screw: 10, coal: 30 };
 
+/** The 9 quick slots (hotbar minimizada) a fresh world starts with:
+ *  everything here is already unlocked at level 1, so the bar is useful
+ *  from the first minute — the player swaps any slot by holding it. */
+export const DEFAULT_QUICK_SLOTS: string[] = [
+  "move", "belt", "miner", "furnace", "constructor",
+  "chest", "powerPole", "cable", "demolish",
+];
+
+/** Coerce a saved quickSlots value to exactly 9 tool-id strings: a
+ *  missing/short/damaged list keeps what it has and pads with the
+ *  defaults, so old saves (no field at all) open with the default bar
+ *  and no world ever loses its other state over this field. */
+export function normalizeQuickSlots(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : [];
+  return DEFAULT_QUICK_SLOTS.map((fallback, i) => {
+    const v = list[i];
+    return typeof v === "string" && v.length > 0 ? v : fallback;
+  });
+}
+
 export function freshState(worldSeed: number = LEGACY_SEED, creative = false): GameState {
   return {
     version: 1,
@@ -2175,6 +2200,7 @@ export function freshState(worldSeed: number = LEGACY_SEED, creative = false): G
     dpadChosen: false,
     showGrid: true,
     hotbarMinimized: false,
+    quickSlots: [...DEFAULT_QUICK_SLOTS],
     missionMinimized: false,
     mapMaximized: false,
     farAccum: 0,
@@ -3949,6 +3975,7 @@ export function deserialize(raw: string | null): GameState | null {
       dpadChosen: parsed.dpadChosen === true,
       showGrid: parsed.showGrid !== false,
       hotbarMinimized: parsed.hotbarMinimized === true,
+      quickSlots: normalizeQuickSlots(parsed.quickSlots),
       missionMinimized: parsed.missionMinimized === true,
       mapMaximized: parsed.mapMaximized === true,
       farAccum: 0,

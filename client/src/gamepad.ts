@@ -132,9 +132,9 @@ export const PAD_MANUAL: PadManualGroup[] = [
   {
     title: "Ferramentas e câmera",
     entries: [
-      { id: "y", label: "Y", fn: "Trocar de aba de ferramentas (Máquinas → Energia → Transporte…)" },
-      { id: "lb", label: "LB", fn: "Ferramenta anterior da aba" },
-      { id: "rb", label: "RB", fn: "Próxima ferramenta da aba" },
+      { id: "y", label: "Y", fn: "Trocar de aba de ferramentas (Máquinas → Energia → Transporte…). Com o menu minimizado, edita o slot rápido atual" },
+      { id: "lb", label: "LB", fn: "Ferramenta anterior da aba. Com o menu minimizado, slot rápido anterior" },
+      { id: "rb", label: "RB", fn: "Próxima ferramenta da aba. Com o menu minimizado, próximo slot rápido" },
       { id: "lt", label: "LT", fn: "Zoom para longe (segurar, suave)" },
       { id: "rt", label: "RT", fn: "Zoom para perto (segurar, suave)" },
       { id: "rs", label: "Analógico direito", fn: "Mover a câmera livremente" },
@@ -146,7 +146,7 @@ export const PAD_MANUAL: PadManualGroup[] = [
     title: "Menus",
     entries: [
       { id: "menu", label: "Menu (☰)", fn: "Abrir / fechar o menu do jogo" },
-      { id: "view", label: "View (⧉)", fn: "Minimizar / expandir o menu de máquinas" },
+      { id: "view", label: "View (⧉)", fn: "Minimizar o menu de máquinas (vira a barra de slots rápidos: 8 no celular, 9 em telas maiores) / expandir de volta" },
       { id: "dpad", label: "D-pad + A nos menus", fn: "Navegar entre os botões e confirmar; B volta" },
     ],
   },

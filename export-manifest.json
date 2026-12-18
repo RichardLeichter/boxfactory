@@ -1,18 +1,18 @@
 {
   "game": "BoxFactory",
-  "version": "v13-canos-elevador-manual",
+  "version": "v14-hotbar",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
   "originalFiles": 21,
   "binaryAssets": 0,
   "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css/manual.tsx verbatim (sha256 do manifesto; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage com 6 slots, slot 1 = chave antiga, listSlots com worldSeed e creative, bootstrap Vite, safe-area).",
   "originalSha256": {
-    "client/src/App.tsx": "c1f89af67835841d7c2744d20b043185eba84fabbf43cbc2920373877e82dfd0",
-    "client/src/game.ts": "301c75d522c7ead1918e3af8d036e0dada1876cae49fca61974128ff6dd7ebca",
+    "client/src/App.tsx": "621d9db1e98c5825c8a427e714d9eebdcf8e063f3f50863df32e64b2f63a105a",
+    "client/src/game.ts": "76b5ff014e3107dd41cdf07130d09dd84a6f71e4942021ee18fe68fa3ce7d4de",
     "client/src/sim.ts": "c256c2bebb9d6e047ac0e3bba51cc32987333de47f8b84dbd23e9661a9a8290a",
     "client/src/render.ts": "10971fd0b025138bbda88eae2f31c144732c1fafad0620405a39193256bfd1d3",
     "client/src/audio.ts": "1cf7316c52c42e4f60311ee3fabf8e67867bdc35fb56ad83fa1bb97007e5f7cc",
     "client/src/theme.css": "d6b40f980b0f60d0247a8582f4a67239500ed47b60f4ee646922a0d10f93e189",
-    "client/src/gamepad.ts": "6b11299ea7411b6cef9da046b5f4d61698f8b8240462c2c8f84579b03a12b1bc",
+    "client/src/gamepad.ts": "5fb83b75c25b6c75cef943f5475b531f19a54c6fcd0abe3a6fe9a961eb46aa66",
     "client/src/manual.tsx": "196ef60a5c8b3570717541530d5571fe0ca58c5b3f8dd1fbb45d03fe6428e026"
   }
 }
