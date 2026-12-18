@@ -9,10 +9,12 @@ import {
   GRID_W,
   ITEM_COLOR,
   SILO_CAPACITY,
+  biomeAt,
   buildingCenter,
   buildingSize,
   computePowerNetworks,
   darknessAt,
+  getIceWorld,
   getWorldSeed,
   hash,
   isPowerNode,
@@ -20,6 +22,8 @@ import {
   key,
   poleRadius,
   setWorldSeed,
+  solarFactor,
+  storageCapacity,
   terrainAt,
   type Belt,
   type Building,
@@ -133,6 +137,9 @@ const TERRAIN_BASE: Record<string, string[]> = {
   uraniumOre: ["#6a7a5c", "#5f6e52"],
   energyCrystal: ["#7a8a94", "#6e7e88"],
   exoticMatter: ["#4a3a5c", "#413254"],
+  ice: ["#cfeef8", "#bfe4f2", "#dff5fb"],
+  sandNode: ["#e9d08a", "#e3c878", "#f0da9a"],
+  sulfur: ["#8a7a4a", "#7d6e42"],
   tree: ["#4f9c34", "#57a639"],
 };
 
@@ -173,7 +180,24 @@ function drawTerrainCell(
   else if (t === "dirt") speckle(ctx, x, y, size, gx, gy, ["#a06a3c", "#6e4525"]);
   else if (t === "sand") speckle(ctx, x, y, size, gx, gy, ["#efd794", "#d4b45e"], 5);
   else if (t === "snow") speckle(ctx, x, y, size, gx, gy, ["#ffffff", "#dbe7ef"], 5);
-  else if (t === "water") {
+  else if (t === "water" && biomeAt(gx, gy) === "snow") {
+    // frozen lake: pale ice sheet with cracks and snow patches (decorative;
+    // the pump still drinks from the shore as usual)
+    ctx.fillStyle = "#d8f0f8";
+    ctx.fillRect(x, y, size + 1, size + 1);
+    speckle(ctx, x, y, size, gx, gy, ["#ffffff", "#bfe4f2"], 4);
+    ctx.strokeStyle = "rgba(120,180,210,0.65)";
+    ctx.lineWidth = Math.max(1, size * 0.03);
+    for (let i = 0; i < 2; i++) {
+      const hx = 0.15 + hash(gx * 13 + i, gy * 7) * 0.5;
+      const hy = 0.2 + hash(gx * 7, gy * 13 + i) * 0.55;
+      ctx.beginPath();
+      ctx.moveTo(x + hx * size, y + hy * size);
+      ctx.lineTo(x + (hx + 0.22) * size, y + (hy + 0.1) * size);
+      ctx.lineTo(x + (hx + 0.34) * size, y + (hy - 0.06) * size);
+      ctx.stroke();
+    }
+  } else if (t === "water") {
     // lake water: two soft wave lines drifting, sandy foam rim at the shore
     for (let i = 0; i < 2; i++) {
       const shimmer = 0.22 + 0.18 * Math.sin(time * 1.6 + gx * 1.3 + gy * 2.1 + i * 2.4);
@@ -269,6 +293,48 @@ function drawTerrainCell(
     ctx.arc(x + size / 2, y + size / 2, size * 0.42, 0, Math.PI * 2);
     ctx.fill();
   }
+  if (t === "ice") {
+    // ice deposit: pale blue blocks with white tops and a soft sparkle
+    for (let i = 0; i < 5; i++) {
+      const hx = 0.14 + hash(gx * 7 + i, gy * 3) * 0.6;
+      const hy = 0.2 + hash(gx * 3, gy * 7 + i) * 0.55;
+      const bw = size * (0.2 + hash(gx + i, gy) * 0.14);
+      ctx.fillStyle = i % 2 ? "#9fd4ec" : "#bfe8f5";
+      ctx.fillRect(x + hx * size - bw / 2, y + hy * size - bw / 2, bw, bw * 0.85);
+      ctx.fillStyle = "rgba(255,255,255,0.9)";
+      ctx.fillRect(x + hx * size - bw / 2, y + hy * size - bw / 2, bw, bw * 0.28);
+    }
+    const sparkle = 0.35 + 0.3 * Math.sin(time * 2.2 + gx * 2.4 + gy * 1.7);
+    ctx.fillStyle = `rgba(255,255,255,${sparkle})`;
+    ctx.fillRect(x + size * 0.68, y + size * 0.24, Math.max(2, size * 0.07), Math.max(2, size * 0.07));
+  }
+  if (t === "sandNode") {
+    // sand deposit: pale dunes with a sparkle, reads apart from desert floor
+    for (let i = 0; i < 3; i++) {
+      const hx = 0.24 + hash(gx * 7 + i, gy * 3) * 0.5;
+      const hy = 0.34 + hash(gx * 3, gy * 7 + i) * 0.4;
+      ctx.fillStyle = i % 2 ? "#f5e6b0" : "#ecd28a";
+      ctx.beginPath();
+      ctx.ellipse(x + hx * size, y + hy * size, size * 0.26, size * 0.13, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    speckle(ctx, x, y, size, gx, gy, ["#fff6d8", "#d4b45e"], 6);
+  }
+  if (t === "sulfur") {
+    // sulfur deposit: bright yellow crystals on dull rock
+    for (let i = 0; i < 6; i++) {
+      const hx = 0.16 + hash(gx * 7 + i, gy * 3) * 0.64;
+      const hy = 0.2 + hash(gx * 3, gy * 7 + i) * 0.6;
+      const hh = size * (0.14 + hash(gx + i, gy) * 0.16);
+      ctx.fillStyle = i % 2 ? "#f2d13c" : "#e8b81f";
+      ctx.beginPath();
+      ctx.moveTo(x + hx * size, y + hy * size - hh);
+      ctx.lineTo(x + hx * size + size * 0.08, y + hy * size);
+      ctx.lineTo(x + hx * size - size * 0.08, y + hy * size);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
   if (t === "ironOre" || t === "copperOre" || t === "coal" || t === "quartz" || t === "goldOre" || t === "titaniumOre" || t === "uraniumOre") {
     const nugget = t === "ironOre" ? "#e3b18c" : t === "copperOre" ? "#e8863f" : t === "quartz" ? "#f2eefc" : t === "goldOre" ? "#ffd94a" : t === "titaniumOre" ? "#e8f2f8" : t === "uraniumOre" ? "#7ee06a" : "#26262b";
     const nugget2 = t === "ironOre" ? "#c98f5f" : t === "copperOre" ? "#3fb8a6" : t === "quartz" ? "#b8a8f0" : t === "goldOre" ? "#d9a91f" : t === "titaniumOre" ? "#9fd8e8" : t === "uraniumOre" ? "#3a8e2e" : "#3a3a41";
@@ -302,7 +368,7 @@ function drawTerrainCell(
 
 /** Building kinds that can absorb belt items (junction overflow targets). */
 const BELT_ACCEPTING: ReadonlySet<string> = new Set([
-  "furnace", "constructor", "assembler", "advancedAssembler", "generator",
+  "furnace", "constructor", "assembler", "advancedAssembler", "particleAccelerator", "crusher", "arcFurnace", "generator",
   "fuelGenerator", "nuclearReactor", "fusionReactor", "voidGenerator",
   "dronePad", "delivery", "silo", "chest", "storageTerminal",
   "wasteStorage", "splitter", "merger",
@@ -451,6 +517,18 @@ export function drawItemShape(
       ctx.arc(cx, cy, u * 0.4, 0, Math.PI * 2);
       ctx.stroke();
     }
+  } else if (item === "ice") {
+    ctx.fillRect(cx - u * 0.3, cy - u * 0.28, u * 0.6, u * 0.56);
+    ctx.strokeRect(cx - u * 0.3, cy - u * 0.28, u * 0.6, u * 0.56);
+    ctx.fillStyle = "rgba(255,255,255,0.95)";
+    ctx.fillRect(cx - u * 0.3, cy - u * 0.28, u * 0.6, u * 0.18);
+    ctx.strokeStyle = "rgba(90,160,200,0.8)";
+    ctx.lineWidth = Math.max(1.2, u * 0.05);
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.18, cy + u * 0.02);
+    ctx.lineTo(cx + u * 0.02, cy + u * 0.14);
+    ctx.lineTo(cx + u * 0.2, cy - u * 0.02);
+    ctx.stroke();
   } else if (item === "battery") {
     ctx.fillRect(cx - u * 0.2, cy - u * 0.32, u * 0.4, u * 0.64);
     ctx.strokeRect(cx - u * 0.2, cy - u * 0.32, u * 0.4, u * 0.64);
@@ -606,6 +684,158 @@ export function drawItemShape(
     ctx.moveTo(cx, cy - u * 0.32);
     ctx.lineTo(cx, cy + u * 0.32);
     ctx.stroke();
+  } else if (item === "orePowder" || item === "sand" || item === "sulfur") {
+    // little heap of powder/grains
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.36, cy + u * 0.26);
+    ctx.quadraticCurveTo(cx, cy - u * 0.42, cx + u * 0.36, cy + u * 0.26);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.55)";
+    for (const [ox, oy] of [[-0.14, 0.05], [0.08, -0.08], [0.18, 0.12]] as const) {
+      ctx.fillRect(cx + ox * u, cy + oy * u, u * 0.07, u * 0.07);
+    }
+  } else if (item === "glass" || item === "temperedGlass") {
+    ctx.globalAlpha = item === "glass" ? 0.75 : 0.95;
+    ctx.fillRect(cx - u * 0.34, cy - u * 0.3, u * 0.68, u * 0.6);
+    ctx.globalAlpha = 1;
+    ctx.strokeRect(cx - u * 0.34, cy - u * 0.3, u * 0.68, u * 0.6);
+    ctx.strokeStyle = "rgba(255,255,255,0.9)";
+    ctx.lineWidth = Math.max(1.5, u * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.2, cy + u * 0.2);
+    ctx.lineTo(cx + u * 0.05, cy - u * 0.22);
+    ctx.stroke();
+    if (item === "temperedGlass") {
+      ctx.strokeStyle = "#2e6e8e";
+      ctx.strokeRect(cx - u * 0.26, cy - u * 0.22, u * 0.52, u * 0.44);
+    }
+  } else if (item === "steel" || item === "steelStructure") {
+    if (item === "steel") {
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 0.38, cy + u * 0.2);
+      ctx.lineTo(cx - u * 0.24, cy - u * 0.2);
+      ctx.lineTo(cx + u * 0.24, cy - u * 0.2);
+      ctx.lineTo(cx + u * 0.38, cy + u * 0.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#d8ecf5";
+      ctx.fillRect(cx - u * 0.24, cy - u * 0.2, u * 0.48, u * 0.1);
+    } else {
+      ctx.lineWidth = Math.max(2.5, u * 0.13);
+      ctx.strokeStyle = ITEM_COLOR.steelStructure;
+      ctx.strokeRect(cx - u * 0.34, cy - u * 0.32, u * 0.68, u * 0.64);
+      ctx.lineWidth = Math.max(2, u * 0.09);
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 0.34, cy + u * 0.32);
+      ctx.lineTo(cx + u * 0.34, cy - u * 0.32);
+      ctx.stroke();
+      ctx.fillStyle = "#bfe8f5";
+      ctx.fillRect(cx - u * 0.12, cy - u * 0.1, u * 0.24, u * 0.2);
+    }
+  } else if (item === "acid") {
+    ctx.fillRect(cx - u * 0.2, cy - u * 0.18, u * 0.4, u * 0.5);
+    ctx.strokeRect(cx - u * 0.2, cy - u * 0.18, u * 0.4, u * 0.5);
+    ctx.fillStyle = "#5d7a1f";
+    ctx.fillRect(cx - u * 0.1, cy - u * 0.34, u * 0.2, u * 0.16);
+    ctx.fillStyle = "rgba(255,255,255,0.8)";
+    ctx.beginPath();
+    ctx.arc(cx - u * 0.06, cy + u * 0.12, u * 0.06, 0, Math.PI * 2);
+    ctx.arc(cx + u * 0.08, cy + u * 0.22, u * 0.045, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (item === "quartzLens") {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, u * 0.18, u * 0.36, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,0.9)";
+    ctx.lineWidth = Math.max(1.5, u * 0.05);
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.05, cy - u * 0.24);
+    ctx.lineTo(cx - u * 0.05, cy + u * 0.1);
+    ctx.stroke();
+  } else if (item === "magnet") {
+    ctx.lineWidth = Math.max(3, u * 0.2);
+    ctx.strokeStyle = ITEM_COLOR.magnet;
+    ctx.beginPath();
+    ctx.arc(cx, cy - u * 0.02, u * 0.24, Math.PI, 0);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.24, cy - u * 0.02);
+    ctx.lineTo(cx - u * 0.24, cy + u * 0.3);
+    ctx.moveTo(cx + u * 0.24, cy - u * 0.02);
+    ctx.lineTo(cx + u * 0.24, cy + u * 0.3);
+    ctx.stroke();
+    ctx.fillStyle = "#e8e8ec";
+    ctx.fillRect(cx - u * 0.34, cy + u * 0.2, u * 0.2, u * 0.14);
+    ctx.fillRect(cx + u * 0.14, cy + u * 0.2, u * 0.2, u * 0.14);
+  } else if (item === "titaniumScrew") {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const hx = cx - u * 0.14 + Math.cos(a) * u * 0.17;
+      const hy = cy - u * 0.12 + Math.sin(a) * u * 0.17;
+      if (i === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillRect(cx - u * 0.05, cy - u * 0.02, u * 0.16, u * 0.34);
+    ctx.strokeStyle = "#7fc4de";
+    ctx.lineWidth = Math.max(1.5, u * 0.05);
+    for (const f of [0.08, 0.18, 0.28]) {
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 0.07, cy + u * f);
+      ctx.lineTo(cx + u * 0.13, cy + u * (f + 0.05));
+      ctx.stroke();
+    }
+  } else if (item === "carbonFiber" || item === "industrialFabric" || item === "polymer") {
+    ctx.fillRect(cx - u * 0.36, cy - u * 0.28, u * 0.72, u * 0.56);
+    ctx.strokeRect(cx - u * 0.36, cy - u * 0.28, u * 0.72, u * 0.56);
+    ctx.strokeStyle = item === "carbonFiber" ? "#5a626c" : "rgba(255,255,255,0.65)";
+    ctx.lineWidth = Math.max(1.2, u * 0.045);
+    for (const f of [-0.14, 0, 0.14]) {
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 0.36, cy + u * f);
+      ctx.lineTo(cx + u * 0.36, cy + u * f);
+      ctx.stroke();
+    }
+    if (item !== "polymer") {
+      for (const f of [-0.18, 0, 0.18]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + u * f, cy - u * 0.28);
+        ctx.lineTo(cx + u * f, cy + u * 0.28);
+        ctx.stroke();
+      }
+    }
+  } else if (item === "memoryChip" || item === "solidFuel") {
+    ctx.fillRect(cx - u * 0.34, cy - u * 0.3, u * 0.68, u * 0.6);
+    ctx.strokeRect(cx - u * 0.34, cy - u * 0.3, u * 0.68, u * 0.6);
+    if (item === "memoryChip") {
+      ctx.fillStyle = "#1f6e5a";
+      ctx.fillRect(cx - u * 0.16, cy - u * 0.14, u * 0.32, u * 0.28);
+      ctx.strokeStyle = "#ffd94a";
+      ctx.lineWidth = Math.max(1.5, u * 0.05);
+      for (const ox of [-0.24, -0.08, 0.08, 0.24]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + ox * u, cy - u * 0.3);
+        ctx.lineTo(cx + ox * u, cy - u * 0.14);
+        ctx.moveTo(cx + ox * u, cy + u * 0.14);
+        ctx.lineTo(cx + ox * u, cy + u * 0.3);
+        ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = "#e8863f";
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - u * 0.18);
+      ctx.quadraticCurveTo(cx + u * 0.16, cy + u * 0.02, cx + u * 0.08, cy + u * 0.18);
+      ctx.quadraticCurveTo(cx, cy + u * 0.26, cx - u * 0.08, cy + u * 0.18);
+      ctx.quadraticCurveTo(cx - u * 0.16, cy + u * 0.02, cx, cy - u * 0.18);
+      ctx.fill();
+    }
   } else {
     // copper wire / cable coil (cable is thicker and darker)
     ctx.lineWidth = Math.max(2, u * (item === "cable" ? 0.17 : 0.11));
@@ -650,6 +880,9 @@ const BUILDING_STYLE: Record<BuildingKind, { body: string; top: string; trim: st
   fusionReactor: { body: "#2e5c7a", top: "#4580a3", trim: "#1f3d52" },
   voidGenerator: { body: "#33244a", top: "#4a3568", trim: "#1e1430" },
   accumulator: { body: "#7a6a2e", top: "#a38f45", trim: "#524618" },
+  solarPanel: { body: "#2b4a7a", top: "#3a6ab5", trim: "#1c3254" },
+  batteryBank: { body: "#4a5a3a", top: "#6a7f52", trim: "#33402a" },
+  batteryBank2: { body: "#2e5a6e", top: "#45809a", trim: "#1f3d4a" },
   storageTerminal: { body: "#8a5a2b", top: "#b57a3c", trim: "#5f3a1a" },
   wasteStorage: { body: "#8e8a3a", top: "#b5b052", trim: "#5f5c26" },
   powerPole: { body: "#7a5a38", top: "#9a7448", trim: "#523d24" },
@@ -657,6 +890,9 @@ const BUILDING_STYLE: Record<BuildingKind, { body: string; top: string; trim: st
   silo: { body: "#8d99a2", top: "#b5c2cb", trim: "#5c686f" },
   bigTank: { body: "#7d8894", top: "#a7b2bd", trim: "#525c66" },
   trainStation: { body: "#5c4a38", top: "#7d6650", trim: "#3d2f22" },
+  crusher: { body: "#7a5a3a", top: "#a07a4e", trim: "#524026" },
+  arcFurnace: { body: "#4a5a6e", top: "#64788e", trim: "#2e3a48" },
+  particleAccelerator: { body: "#3a2456", top: "#55357e", trim: "#241539" },
 };
 
 function drawArrow(
@@ -748,6 +984,7 @@ function drawBuilding(
   time: number,
   powered: boolean,
   selected: boolean,
+  sun = 0.7,
 ) {
   const st = BUILDING_STYLE[b.kind];
   if (b.kind === "powerPole" || b.kind === "bigPowerPole") {
@@ -852,6 +1089,57 @@ function drawBuilding(
     ctx.fillRect(cx - size * 0.3, cy - size * 0.28, size * 0.6, size * 0.56);
     ctx.fillStyle = "#565b64";
     ctx.fillRect(x + size * 0.72, y + size * 0.1, size * 0.16, size * 0.16);
+  } else if (b.kind === "crusher") {
+    // hopper funnel + two toothed rollers turning against each other
+    ctx.fillStyle = "#3a3f47";
+    ctx.beginPath();
+    ctx.moveTo(cx - size * 0.34, cy - size * 0.36);
+    ctx.lineTo(cx + size * 0.34, cy - size * 0.36);
+    ctx.lineTo(cx + size * 0.16, cy - size * 0.08);
+    ctx.lineTo(cx - size * 0.16, cy - size * 0.08);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#c98f5f";
+    ctx.fillRect(cx - size * 0.26, cy - size * 0.36, size * 0.52, size * 0.09);
+    const a = active ? time * 5 : 0.5;
+    for (const side of [-1, 1]) {
+      const rx = cx + side * size * 0.16;
+      const ry = cy + size * 0.14;
+      ctx.fillStyle = "#d8dee6";
+      ctx.beginPath();
+      ctx.arc(rx, ry, size * 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#4a4a50";
+      ctx.lineWidth = Math.max(1.5, size * 0.05);
+      for (let i = 0; i < 6; i++) {
+        const ang = side * a + (i * Math.PI) / 3;
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx + Math.cos(ang) * size * 0.15, ry + Math.sin(ang) * size * 0.15);
+        ctx.stroke();
+      }
+    }
+    if (b.recipe) drawItemShape(ctx, b.recipe, x + size * 0.82, y + size * 0.2, size * 0.36);
+  } else if (b.kind === "arcFurnace") {
+    // furnace mouth with a blue-white electric arc crackling inside
+    ctx.fillStyle = "#232a33";
+    ctx.fillRect(cx - size * 0.28, cy - size * 0.26, size * 0.56, size * 0.52);
+    const flick = active ? 0.7 + Math.sin(time * 17 + b.id * 3) * 0.3 : 0.18;
+    const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, size * 0.36);
+    grad.addColorStop(0, `rgba(210,240,255,${flick})`);
+    grad.addColorStop(0.5, `rgba(90,170,240,${flick * 0.8})`);
+    grad.addColorStop(1, "rgba(30,60,120,0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(cx - size * 0.32, cy - size * 0.3, size * 0.64, size * 0.6);
+    ctx.strokeStyle = "#d8dee6";
+    ctx.lineWidth = Math.max(2, size * 0.06);
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + side * size * 0.2, cy - size * 0.34);
+      ctx.lineTo(cx + side * size * 0.07, cy - size * 0.08);
+      ctx.stroke();
+    }
+    if (b.recipe) drawItemShape(ctx, b.recipe, x + size * 0.82, y + size * 0.2, size * 0.36);
   } else if (b.kind === "constructor") {
     const a = active ? time * 3 : 0.4;
     ctx.fillStyle = "#d8dee6";
@@ -1089,6 +1377,50 @@ function drawBuilding(
       ctx.fill();
     }
     if (b.recipe) drawItemShape(ctx, b.recipe, x + size * 0.82, y + size * 0.2, size * 0.36);
+  } else if (b.kind === "particleAccelerator") {
+    // voxel collider ring: segmented torus, particles racing around it
+    // while it crafts, antimatter core glowing in the middle
+    const ringR = size * 0.34;
+    ctx.strokeStyle = "#241539";
+    ctx.lineWidth = Math.max(5, size * 0.17);
+    ctx.beginPath();
+    ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+    const segs = 8;
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2 + 0.06;
+      const a1 = ((i + 1) / segs) * Math.PI * 2 - 0.06;
+      ctx.strokeStyle = i % 2 === 0 ? "#9fd8e8" : "#e85ad0";
+      ctx.lineWidth = Math.max(3.5, size * 0.11);
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR, a0, a1);
+      ctx.stroke();
+    }
+    if (active) {
+      for (let i = 0; i < 3; i++) {
+        const a = time * 3.4 + (i * Math.PI * 2) / 3 + b.id;
+        const px = cx + Math.cos(a) * ringR;
+        const py = cy + Math.sin(a) * ringR;
+        ctx.fillStyle = "rgba(232,90,208,0.35)";
+        ctx.beginPath();
+        ctx.arc(px, py, size * 0.11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(px, py, size * 0.055, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    const pulse = active ? 0.15 + Math.sin(time * 5 + b.id) * 0.035 : 0.1;
+    ctx.fillStyle = active ? "#e85ad0" : "#6a4a8e";
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * pulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * pulse * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+    drawItemShape(ctx, "antimatterCell", x + size * 0.82, y + size * 0.2, size * 0.36);
   } else if (b.kind === "nuclearReactor") {
     // cooling tower + radiation core
     ctx.fillStyle = "#d8dee6";
@@ -1140,19 +1472,89 @@ function drawBuilding(
     ctx.beginPath();
     ctx.arc(cx, cy, size * pulse * 0.55, 0, Math.PI * 2);
     ctx.fill();
-  } else if (b.kind === "accumulator") {
-    // battery with charge bars
+  } else if (b.kind === "solarPanel") {
+    // tilted blue photovoltaic panel on a stand; cells brighten with the
+    // sun and a soft glint sweeps while it generates
+    ctx.fillStyle = "#3a4149";
+    ctx.fillRect(cx - size * 0.05, cy + size * 0.16, size * 0.1, size * 0.24);
+    ctx.fillRect(cx - size * 0.22, cy + size * 0.38, size * 0.44, size * 0.07);
+    const tilt = size * 0.16;
+    const px0 = x + size * 0.1;
+    const px1 = x + size * 0.9;
+    const py0 = y + size * 0.14;
+    const py1 = y + size * 0.72;
+    const bright = 0.35 + sun * 0.65;
+    ctx.beginPath();
+    ctx.moveTo(px0, py0 + tilt);
+    ctx.lineTo(px1, py0);
+    ctx.lineTo(px1, py1 - tilt);
+    ctx.lineTo(px0, py1);
+    ctx.closePath();
+    ctx.fillStyle = `rgb(${Math.round(28 + 40 * bright)},${Math.round(70 + 70 * bright)},${Math.round(150 + 90 * bright)})`;
+    ctx.fill();
+    ctx.strokeStyle = "#c7d0d9";
+    ctx.lineWidth = Math.max(1.8, size * 0.045);
+    ctx.stroke();
+    // cell grid following the tilt
+    ctx.strokeStyle = "rgba(210,235,255,0.55)";
+    ctx.lineWidth = Math.max(1, size * 0.025);
+    for (let i = 1; i < 4; i++) {
+      const fx = px0 + ((px1 - px0) * i) / 4;
+      const drop = tilt * (1 - i / 4);
+      ctx.beginPath();
+      ctx.moveTo(fx, py0 + drop);
+      ctx.lineTo(fx, py1 - tilt + drop);
+      ctx.stroke();
+    }
+    for (let i = 1; i < 3; i++) {
+      const fy = py0 + ((py1 - py0) * i) / 3;
+      ctx.beginPath();
+      ctx.moveTo(px0, fy + tilt * (1 - i / 3));
+      ctx.lineTo(px1, fy - tilt * (i / 3));
+      ctx.stroke();
+    }
+    if (sun > 0.04) {
+      const glint = (time * 0.22 + (b.id % 9) * 0.11) % 1;
+      const gx = px0 + (px1 - px0) * glint;
+      ctx.strokeStyle = `rgba(255,246,200,${0.5 * sun * Math.sin(glint * Math.PI)})`;
+      ctx.lineWidth = Math.max(2, size * 0.07);
+      ctx.beginPath();
+      ctx.moveTo(gx, py0 + tilt * (1 - glint));
+      ctx.lineTo(gx - size * 0.12, py1 - tilt * glint);
+      ctx.stroke();
+      ctx.fillStyle = `rgba(255,217,74,${0.75 * sun})`;
+      ctx.beginPath();
+      ctx.arc(px1 - size * 0.08, py0 + size * 0.02, size * 0.07, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (b.kind === "accumulator" || b.kind === "batteryBank" || b.kind === "batteryBank2") {
+    // storage with charge bars (battery = green unit, accumulator = gold)
+    const cap = storageCapacity(b.kind);
+    const fill = Math.max(0, Math.min(1, b.charge / cap));
     ctx.fillStyle = "#2e3238";
     ctx.fillRect(cx - size * 0.24, cy - size * 0.34, size * 0.48, size * 0.68);
     ctx.strokeStyle = st.trim;
     ctx.lineWidth = Math.max(2, size * 0.05);
     ctx.strokeRect(cx - size * 0.24, cy - size * 0.34, size * 0.48, size * 0.68);
     ctx.fillStyle = "#d8dee6";
-    ctx.fillRect(cx - size * 0.1, cy - size * 0.44, size * 0.2, size * 0.1);
-    const bars = Math.round(Math.max(0, Math.min(1, b.charge / 1000)) * 4);
+    if (b.kind === "batteryBank") {
+      ctx.fillRect(cx - size * 0.1, cy - size * 0.44, size * 0.2, size * 0.1);
+    } else {
+      // N2/N3: two terminals on top
+      ctx.fillRect(cx - size * 0.2, cy - size * 0.44, size * 0.13, size * 0.1);
+      ctx.fillRect(cx + size * 0.07, cy - size * 0.44, size * 0.13, size * 0.1);
+    }
+    const bars = Math.round(fill * 4);
     for (let i = 0; i < 4; i++) {
-      ctx.fillStyle = i < bars ? "#8fe388" : "#454a52";
+      ctx.fillStyle = i < bars ? (b.kind === "batteryBank" ? "#7ee08a" : b.kind === "batteryBank2" ? "#4ad6e8" : "#ffd94a") : "#454a52";
       ctx.fillRect(cx - size * 0.16, cy + size * 0.2 - i * size * 0.15, size * 0.32, size * 0.1);
+    }
+    if (fill > 0.02) {
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      ctx.font = `bold ${Math.max(8, size * 0.17)}px Verdana, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`${Math.round(fill * 100)}%`, cx, cy + size * 0.42);
     }
   } else if (b.kind === "storageTerminal") {
     ctx.strokeStyle = st.trim;
@@ -1292,21 +1694,22 @@ function drawBuilding(
     ctx.fillRect(cx - size * 0.035, cy - size * 0.04, size * 0.07, size * 0.1);
   }
 
-  if (b.kind === "miner" || b.kind === "furnace" || b.kind === "constructor" || b.kind === "refinery" || b.kind === "dronePad" || b.kind === "assembler" || b.kind === "advancedAssembler" || b.kind === "nuclearReactor" || b.kind === "silo" || b.kind === "trainStation") {
+  if (b.kind === "miner" || b.kind === "furnace" || b.kind === "constructor" || b.kind === "refinery" || b.kind === "dronePad" || b.kind === "assembler" || b.kind === "advancedAssembler" || b.kind === "particleAccelerator" || b.kind === "nuclearReactor" || b.kind === "silo" || b.kind === "trainStation" || b.kind === "crusher" || b.kind === "arcFurnace") {
     drawArrow(ctx, cx, cy + size * 0.05, b.dir, size, "#ffc93c");
   }
-  if (b.level === 2) {
-    // golden trim + II badge: level 2 reads at a glance
-    ctx.strokeStyle = "#ffd94a";
+  if (b.level >= 2) {
+    // golden trim + II/III badge: upgraded tier reads at a glance
+    // (III gets a cyan-gold trim so extractor N3 stands out)
+    ctx.strokeStyle = b.level === 3 ? "#3ad6e8" : "#ffd94a";
     ctx.lineWidth = Math.max(2.5, size * 0.07);
     ctx.strokeRect(x + inset + 2, y + inset + 2, size - inset * 2 - 4, size - inset * 2 - 4);
-    ctx.fillStyle = "#ffd94a";
+    ctx.fillStyle = b.level === 3 ? "#3ad6e8" : "#ffd94a";
     ctx.fillRect(x + size * 0.68, y + size * 0.7, size * 0.26, size * 0.2);
     ctx.fillStyle = "#5f4a00";
     ctx.font = `bold ${Math.max(8, size * 0.16)}px Verdana, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("II", x + size * 0.81, y + size * 0.81);
+    ctx.fillText(b.level === 3 ? "III" : "II", x + size * 0.81, y + size * 0.81);
   }
 
   if (b.state === "sem ligação") {
@@ -1373,7 +1776,7 @@ function drawNightLights(
     const c = buildingCenter(b);
     const p = worldToScreen(s, w, h, c.x, c.y);
     if (p.x < -cell * 2 || p.y < -cell * 2 || p.x > w + cell * 2 || p.y > h + cell * 2) continue;
-    const hot = b.kind === "furnace" || b.kind === "generator" || b.kind === "fuelGenerator" || b.kind === "refinery" || b.kind === "oilGenerator" || b.kind === "hydroGenerator" || b.kind === "nuclearReactor" || b.kind === "fusionReactor" || b.kind === "voidGenerator";
+    const hot = b.kind === "furnace" || b.kind === "arcFurnace" || b.kind === "generator" || b.kind === "fuelGenerator" || b.kind === "refinery" || b.kind === "oilGenerator" || b.kind === "hydroGenerator" || b.kind === "nuclearReactor" || b.kind === "fusionReactor" || b.kind === "voidGenerator" || b.kind === "particleAccelerator";
     const lit = b.kind === "lamp" ? true
       : b.kind === "powerPole" || b.kind === "bigPowerPole" ? b.state.includes("MW") && !b.state.includes(" 0/")
       : hot ? b.state === "trabalhando" || b.state === "refinando" || b.burnLeft > 0
@@ -1404,10 +1807,12 @@ function floorSetCache(floors: string[]): Set<string> {
 
 let lodTerrain: HTMLCanvasElement | null = null;
 let lodSeed = -1;
+let lodIce = false;
 function lodTerrainCanvas(): HTMLCanvasElement | null {
   // the cached whole-map image belongs to one world seed; rebuild on switch
-  if (lodTerrain && lodSeed === getWorldSeed()) return lodTerrain;
+  if (lodTerrain && lodSeed === getWorldSeed() && lodIce === getIceWorld()) return lodTerrain;
   lodSeed = getWorldSeed();
+  lodIce = getIceWorld();
   if (typeof document === "undefined") return null;
   lodTerrain = document.createElement("canvas");
   lodTerrain.width = GRID_W;
@@ -1422,6 +1827,7 @@ function lodTerrainCanvas(): HTMLCanvasElement | null {
         t === "oil" || t === "oilLake" ? "#17171c"
         : t === "water" ? "#3f7fbf"
         : t === "waterWell" ? "#2e7fd6"
+        : t === "ice" ? "#bfe8f5"
         : t === "energyCrystal" ? "#3ad6e8"
         : t === "exoticMatter" ? "#e85ad0"
         : t === "uraniumOre" ? "#7ee06a"
@@ -1609,7 +2015,7 @@ export function drawWorld(
   h: number,
   opts: DrawOpts,
 ) {
-  setWorldSeed(s.worldSeed);
+  setWorldSeed(s.worldSeed, s.iceWorld);
   const cell = s.camera.cell;
   drawIronBackdrop(ctx, s, w, h);
 
@@ -1931,7 +2337,7 @@ export function drawWorld(
     } else {
       const bp = nets.byBuilding.get(b.id);
       const powered = bp ? bp.factor > 0 : b.burnLeft > 0;
-      drawBuilding(ctx, b, p.x, p.y, cell * footprint, opts.time, powered, b.id === opts.selectedId);
+      drawBuilding(ctx, b, p.x, p.y, cell * footprint, opts.time, powered, b.id === opts.selectedId, solarFactor(s));
     }
     if (lifted) {
       ctx.globalAlpha = 1;

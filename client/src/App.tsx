@@ -4,7 +4,10 @@ import { api } from "./api";
 import {
   ACHIEVEMENTS,
   BIG_TANK_CAPACITY,
+  ACCELERATOR_MW,
+  ACCELERATOR_RECIPES,
   ADVANCED_RECIPES,
+  ARC_FURNACE_RECIPES,
   ASSEMBLER_RECIPES,
   BELT3_UPGRADE_COST,
   BELT4_UPGRADE_COST,
@@ -15,12 +18,16 @@ import {
   BUILDING_LABEL,
   BUILD_COST,
   CONSTRUCTOR_RECIPES,
+  CRUSHER_RECIPES,
   DIR_NAMES,
   DIR_VEC,
   DRONE_UPGRADE_COST,
+  EXTRACTOR_UPGRADE_COST,
   GRID_H,
   GRID_W,
   FLOOR_COST,
+  ITEMS_BY_GROUP,
+  ITEM_GROUP_LABEL,
   ITEM_LABEL,
   ITEM_SHORT,
   LEVELS,
@@ -29,6 +36,7 @@ import {
   PIPE_COST,
   RECIPE_GATE,
   SILO_CAPACITY,
+  SOLAR_PEAK_MW,
   REFINERY_RECIPES,
   RAIL_COST,
   RESEARCH,
@@ -53,6 +61,9 @@ import {
   canPlaceFloor,
   canPlacePipe,
   canPlaceRail,
+  extractorMw,
+  extractorSpeed,
+  extractorTierUnlockLevel,
   canRelocateBuilding,
   cableAtCell,
   cableCost,
@@ -68,6 +79,7 @@ import {
   hasResearch,
   isNight,
   isPowerNode,
+  isExtractorKind,
   isOilAt,
   isWaterWellAt,
   levelDef,
@@ -93,6 +105,9 @@ import {
   rotateBlueprint,
   serialize,
   setWorldSeed,
+  solarFactor,
+  storageCapacity,
+  storageDischargeMw,
   terrainAt,
   tryAdvanceLevel,
   totalOf,
@@ -147,15 +162,17 @@ type Category = "machines" | "energy" | "belts" | "fluids" | "advanced" | "edit"
 const TOOL_META: Record<string, { label: string; short: string; tip: string }> = {
   move: { label: "Mover câmera / selecionar", short: "Câmera", tip: "Arraste para passear. Toque numa máquina para ver o painel. Com D-pad/setas, o cursor anda célula a célula e o botão central confirma." },
   relocate: { label: "Mover construção", short: "Mover", tip: "Toque numa máquina, baú, silo, tanque, gerador ou poste para levantar e posicionar em outro lugar, grátis e sem perder nada do que está dentro. Esteiras, canos e cabos ligados ficam onde estão (o fio do cabo volta pro estoque)." },
-  miner: { label: "Mineradora", short: "Mina", tip: "Toque num nó de minério. Nós puros longe da base mineram 2× mais rápido." },
+  miner: { label: "Mineradora", short: "Mina", tip: "Toque num nó de minério. N1: 1 item/2s (5 MW). Melhore no painel: N2 no nível 3 (2×, 9 MW), N3 no nível 5 (3,5×, 14 MW). Nós puros rendem mais." },
   furnace: { label: "Fornalha", short: "Forn.", tip: "Minério vira lingote. Ligue a mineradora nela com esteira." },
   constructor: { label: "Construtora", short: "Constr.", tip: "Fabrica a receita escolhida no painel dela: placa, fio, parafuso e mais." },
+  crusher: { label: "Triturador (N2)", short: "Tritur.", tip: "2 minérios de ferro viram 3 pós — cada pó vira 1 lingote na fornalha: a mesma mina rende 50% mais. Pesquisa Trituração (nível 2)." },
+  arcFurnace: { label: "Fornalha de arco (N4)", short: "Arco", tip: "Pó de minério + carvão viram aço; no nível 6 também tempera vidro. Pesquisa Aço (nível 4)." },
   generator: { label: "Gerador a carvão", short: "Gerador", tip: "Queima carvão e gera 30 MW para a rede ligada a ele por cabos. Ligue um cabo dele até um poste perto das máquinas." },
   powerPole: { label: "Poste de energia", short: "Poste", tip: "Máquinas dentro do raio do poste funcionam se ele estiver ligado por cabo a um gerador. O círculo mostra o raio ao posicionar." },
-  bigPowerPole: { label: "Poste grande de energia", short: "Poste G", tip: "Raio de cobertura e alcance de cabo bem maiores (14 células). Para ligar áreas distantes com poucos postes." },
+  bigPowerPole: { label: "Poste grande de energia", short: "Poste+", tip: "Raio de cobertura e alcance de cabo bem maiores (14 células). Para ligar áreas distantes com poucos postes." },
   cable: { label: "Cabo de energia", short: "Cabo", tip: "Arraste de um poste/gerador a outro (ou toque nos dois; D-pad: ✓ nos dois). Alcance 8 células no poste comum, 14 no grande." },
   silo: { label: "Silo grande", short: "Silo", tip: "2×2, guarda até 5.000 itens que chegam por esteira e devolve pela seta de saída. O estoque dele paga construções." },
-  bigTank: { label: "Tanque grande", short: "Tanque G", tip: "2×2, guarda até 2.000 de água ou petróleo. Canos enchem e esvaziam por qualquer lado." },
+  bigTank: { label: "Tanque grande", short: "Tanq.+", tip: "2×2, guarda até 2.000 de água ou petróleo. Canos enchem e esvaziam por qualquer lado." },
   chest: { label: "Baú de armazenamento", short: "Baú", tip: "Guarda o que chega por esteira. O estoque também paga construções." },
   belt: { label: "Esteira", short: "Esteira", tip: "Arraste traçando o caminho, com curvas. Solte para construir." },
   belt2: { label: "Esteira nível 2", short: "Esteira N2", tip: "2× mais rápida, com trilhos laranja. Arraste sobre esteiras antigas para melhorar." },
@@ -167,22 +184,26 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   belt3: { label: "Esteira nível 3", short: "Esteira N3", tip: "3× a velocidade da comum, trilhos ciano. Arraste sobre esteiras antigas para melhorar." },
   belt4: { label: "Esteira nível 4", short: "Esteira N4", tip: "A mais rápida (trilhos roxos, usa borracha). Arraste sobre esteiras antigas para melhorar." },
   assembler: { label: "Montadora", short: "Montadora", tip: "Receitas de 3 ingredientes: liga de titânio, célula de urânio, bateria, computador quântico. Escolha no painel." },
-  advancedAssembler: { label: "Montadora avançada", short: "Mont. adv.", tip: "Antimatéria e o Núcleo da Fábrica, o item final do nível 7." },
+  advancedAssembler: { label: "Montadora avançada", short: "Mont. adv.", tip: "Monta o Núcleo da Fábrica (antimatéria + computador quântico + estrutura de aço), o item final do nível 7." },
+  particleAccelerator: { label: "Acelerador de partículas (N7)", short: "Acelerador", tip: "Fabrica antimatéria: 2 matérias exóticas + cristal de energia + lente em 24s, consumindo 180 MW. Alimenta o Gerador do vazio (1.500 MW) e o Núcleo." },
   nuclearReactor: { label: "Reator nuclear (N5)", short: "Nuclear", tip: "250 MW: célula de urânio por esteira + água de resfriamento por cano. Deixa resíduo na saída." },
   fusionReactor: { label: "Reator de fusão (N6)", short: "Fusão", tip: "600 MW queimando cristal de energia, sem resíduo." },
-  voidGenerator: { label: "Gerador do vazio (N7)", short: "Vazio", tip: "1.500 MW queimando antimatéria. Energia para tudo." },
-  accumulator: { label: "Acumulador de energia", short: "Acumulador", tip: "Ligue com cabo na rede: guarda o que sobra e devolve até 120 MW quando aquela rede aperta." },
+  voidGenerator: { label: "Gerador do vazio (N7)", short: "Vazio", tip: "O último reator: 1.500 MW por 60s queimando 1 antimatéria do acelerador de partículas. Energia para tudo." },
+  accumulator: { label: "Bateria N3 (acumulador)", short: "Bat.N3", tip: "A maior: guarda até 1.000 e devolve até 120 MW quando a rede aperta. Ligue com cabo na rede." },
+  solarPanel: { label: "Painel solar (N3)", short: "Solar", tip: "Até 25 MW no pico do meio-dia, zero à noite, sem combustível. Ligue um cabo dele até um poste; combine com baterias para a noite." },
+  batteryBank: { label: "Bateria N1 (nível 4)", short: "Bat.N1", tip: "Guarda até 300 de energia excedente e devolve até 30 MW quando a rede aperta (noite/pico). Ligue com cabo; várias somam." },
+  batteryBank2: { label: "Bateria N2 (nível 5)", short: "Bat.N2", tip: "Guarda até 600 e devolve até 60 MW, com carga mais rápida — o dobro da N1. Ligue com cabo; várias somam." },
   storageTerminal: { label: "Terminal de estoque", short: "Estoque", tip: "Armazém central: guarda tudo e o estoque paga construções, como um baú gigante." },
   wasteStorage: { label: "Depósito de resíduo", short: "Resíduo", tip: "Guarda até 500 resíduos nucleares. Leve o resíduo do reator até ele por esteira." },
   pipe: { label: "Cano", short: "Cano", tip: "Arraste traçando o caminho. Leva água ou petróleo (não mistura). Ligue bomba/extrator, tanque e geradores/refinaria." },
   floor: { label: "Piso de fábrica", short: "Piso", tip: "Arraste para pintar o chão da base. Fica embaixo de máquinas e esteiras." },
   waterPump: { label: "Bomba d'água", short: "Bomba", tip: "Na margem ou dentro de um lago de água (azul). Energia N1 começa aqui." },
-  hydroGenerator: { label: "Gerador a água (N1)", short: "Ger. água", tip: "15 MW recebendo água por cano — pode ficar na margem do lago. Ligue um cabo dele até um poste." },
-  oilGenerator: { label: "Gerador a óleo (N3)", short: "Ger. óleo", tip: "50 MW queimando petróleo cru vindo por cano." },
-  extractor: { label: "Extrator de petróleo", short: "Extrator", tip: "Sobre ou na margem de um lago de petróleo (mancha preta). Bombeia para canos/tanques vizinhos." },
+  hydroGenerator: { label: "Gerador a água (N1)", short: "Água", tip: "15 MW recebendo água por cano — pode ficar na margem do lago. Ligue um cabo dele até um poste." },
+  oilGenerator: { label: "Gerador a óleo (N3)", short: "Óleo", tip: "50 MW queimando petróleo cru vindo por cano." },
+  extractor: { label: "Extrator de petróleo", short: "Extrat.", tip: "Sobre ou na margem de um lago de petróleo (mancha preta). N1 10 MW; melhore no painel: N2 no nível 3 (2×), N3 no nível 5 (3,5×). Bomba d'água acompanha." },
   tank: { label: "Tanque", short: "Tanque", tip: "Guarda 200 de água ou petróleo. Ligue canos nele." },
-  refinery: { label: "Refinaria", short: "Refinaria", tip: "Petróleo vira plástico, borracha ou combustível. Escolha no painel dela." },
-  fuelGenerator: { label: "Gerador a combustível (N4)", short: "Ger. comb.", tip: "90 MW queimando combustível refinado da refinaria." },
+  refinery: { label: "Refinaria", short: "Refin.", tip: "Petróleo vira plástico, borracha ou combustível. Escolha no painel dela." },
+  fuelGenerator: { label: "Gerador a combustível (N4)", short: "Comb.", tip: "90 MW queimando combustível refinado da refinaria." },
   dronePad: { label: "Estação de drone", short: "Drone", tip: "Itens que chegam voam até outra estação (10 por viagem; 20 na N2 rápida) e saem pela seta dela." },
   delivery: { label: "Terminal de entregas", short: "Entrega", tip: "Entregue os pedidos por esteira ou pelo painel. Sem prazo, só recompensa." },
   lamp: { label: "Poste de luz", short: "Poste", tip: "Acende sozinho à noite." },
@@ -193,11 +214,11 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
 };
 
 const CATEGORIES: Array<{ id: Category; label: string; short: string; tools: string[] }> = [
-  { id: "machines", label: "Máquinas", short: "Máq.", tools: ["move", "miner", "furnace", "constructor", "chest", "silo", "storageTerminal", "delivery"] },
-  { id: "energy", label: "Energia", short: "Energia", tools: ["move", "powerPole", "cable", "bigPowerPole", "waterPump", "hydroGenerator", "generator", "oilGenerator", "fuelGenerator", "accumulator"] },
+  { id: "machines", label: "Máquinas", short: "Máq.", tools: ["move", "miner", "furnace", "crusher", "constructor", "arcFurnace", "chest", "silo", "storageTerminal", "delivery"] },
+  { id: "energy", label: "Energia", short: "Energia", tools: ["move", "powerPole", "cable", "bigPowerPole", "hydroGenerator", "generator", "oilGenerator", "solarPanel", "fuelGenerator", "batteryBank", "batteryBank2", "accumulator"] },
   { id: "belts", label: "Transporte", short: "Transp.", tools: ["move", "belt", "belt2", "belt3", "belt4", "splitter", "merger", "dronePad", "rail", "trainStation"] },
-  { id: "fluids", label: "Fluidos", short: "Fluidos", tools: ["move", "pipe", "tank", "bigTank", "extractor", "refinery"] },
-  { id: "advanced", label: "Avançado", short: "Avanç.", tools: ["move", "assembler", "advancedAssembler", "nuclearReactor", "fusionReactor", "voidGenerator", "wasteStorage"] },
+  { id: "fluids", label: "Fluidos", short: "Fluidos", tools: ["move", "waterPump", "pipe", "tank", "bigTank", "extractor", "refinery"] },
+  { id: "advanced", label: "Avançado", short: "Avanç.", tools: ["move", "assembler", "advancedAssembler", "particleAccelerator", "nuclearReactor", "fusionReactor", "voidGenerator", "wasteStorage"] },
   { id: "edit", label: "Editar", short: "Editar", tools: ["move", "relocate", "demolish", "blueprint", "floor", "lamp", "fence", "sign"] },
   { id: "extra", label: "Extra", short: "Extra", tools: ["move", "progress", "report", "orders", "achievements", "robot", "dpad", "sound", "daynight"] },
 ];
@@ -207,8 +228,18 @@ const CATEGORIES: Array<{ id: Category; label: string; short: string; tools: str
 const MIN_CELL = 2.2;
 const MAX_CELL = 72;
 
+/** A typed world seed: an integer 1–999999 (same seed = same world), or
+ *  null when the field holds anything else (empty, letters, 0, too big). */
+function parseSeedDraft(value: string): number | null {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  return n >= 1 && n <= 999_999 ? n : null;
+}
+
 /** Lock reason for a tool ("o nível 3…", "a pesquisa X…"), or null when free. */
 function toolLock(s: GameState, id: string): string | null {
+  if (s.freeMode || s.creative) return null; // free mode / creative: everything unlocked
   const lvl = levelGate(id);
   if (lvl !== null && s.level < lvl) return `o nível ${lvl} na tela Progresso (aba Extra)`;
   const gate = researchGate(id);
@@ -263,6 +294,10 @@ function ToolIcon({ tool }: { tool: string }) {
       return (<svg {...p}><path d="M14 12h7M4 6l7 6M3 12h8M4 18l7-6M18 9l3 3-3 3" /></svg>);
     case "furnace":
       return (<svg {...p}><path d="M12 3c2 4 6 6 6 11a6 6 0 1 1-12 0c0-3 2-5 3-7 1 2 2 3 3 3 0-3 0-5 0-7z" /></svg>);
+    case "crusher":
+      return (<svg {...p}><path d="M4 4h16l-5 7h-6L4 4z" /><circle cx="9" cy="17" r="3" /><circle cx="16" cy="17" r="3" /><path d="M9 14v6M6 17h6M16 14v6M13 17h6" /></svg>);
+    case "arcFurnace":
+      return (<svg {...p}><path d="M5 21V9h14v12M5 21h14M9 9l3 5 3-5M12 14v4" /><path d="M13 2 10 7h4l-3 4" /></svg>);
     case "constructor":
       return (<svg {...p}><circle cx="12" cy="12" r="3.2" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" /></svg>);
     case "generator":
@@ -316,6 +351,8 @@ function ToolIcon({ tool }: { tool: string }) {
     case "assembler":
     case "advancedAssembler":
       return (<svg {...p}><path d="M4 4l6 6M20 4l-6 6M10 10l-2 5M14 10l2 5M4 21h16M8 21v-3h8v3" /></svg>);
+    case "particleAccelerator":
+      return (<svg {...p}><circle cx="12" cy="12" r="8.5" strokeDasharray="4 2.5" /><circle cx="12" cy="12" r="2.4" /><circle cx="19" cy="6" r="1.6" fill="currentColor" stroke="none" /><circle cx="5" cy="18" r="1.6" fill="currentColor" stroke="none" /></svg>);
     case "nuclearReactor":
       return (<svg {...p}><path d="M7 21l2-13h6l2 13M7 21h10M9 8h6" /><circle cx="12" cy="15" r="2" /></svg>);
     case "fusionReactor":
@@ -323,6 +360,12 @@ function ToolIcon({ tool }: { tool: string }) {
       return (<svg {...p}><circle cx="12" cy="12" r="8" strokeDasharray="5 3" /><circle cx="12" cy="12" r="2.6" /></svg>);
     case "accumulator":
       return (<svg {...p}><path d="M7 7h10v13H7zM10 4h4v3h-4zM13 10l-3 5h3l-1 4 4-6h-3l1-3z" /></svg>);
+    case "solarPanel":
+      return (<svg {...p}><path d="M4 15l3-8h13l-3 8H4zM8.5 11.5h10M12 7l-1.5 8M16 7l-1.5 8M12 15v4M8 21h8" /><circle cx="20" cy="4" r="1.6" /></svg>);
+    case "batteryBank":
+      return (<svg {...p}><rect x="3" y="8" width="15" height="9" rx="1.5" /><path d="M21 11v3M6.5 11.5v2M10 11.5v2M13.5 11.5v2" /></svg>);
+    case "batteryBank2":
+      return (<svg {...p}><rect x="2.5" y="7" width="16" height="11" rx="1.5" /><path d="M21.5 10.5v4M11 9.5 8.5 13h3L9.5 16" /></svg>);
     case "storageTerminal":
       return (<svg {...p}><path d="M3 10h18v10H3zM3 10l2-5h14l2 5M9 15h6" /><circle cx="12" cy="7.5" r="0.5" /></svg>);
     case "wasteStorage":
@@ -370,7 +413,7 @@ const TUTORIAL = [
   },
   {
     title: "Receitas em cadeia",
-    body: "Mineradora → Fornalha (lingote) → Construtora. Toque na Construtora para escolher a receita: placa, fio, parafuso, placa reforçada, cabo e estrutura modular. As missões no topo guiam cada passo e pagam recompensa.",
+    body: "Mineradora → Fornalha (lingote) → Construtora. Toque na Construtora para escolher a receita: placa, fio, parafuso, placa reforçada, cabo e estrutura modular. No nível 2, o Triturador faz a mesma mina render 50% mais (pó de minério). As missões no topo guiam cada passo e pagam recompensa.",
   },
   {
     title: "Energia com postes e cabos",
@@ -378,7 +421,7 @@ const TUTORIAL = [
   },
   {
     title: "Grade de evolução 1 → 7",
-    body: "O jogo sobe em 7 níveis (aba Extra → Progresso): 1 Água 15 MW → 2 Carvão 30 → 3 Óleo 50 → 4 Combustível/quartzo/ouro 90 → 5 Nuclear 250 → 6 Fusão 600 → 7 Vazio 1.500 MW, com titânio, urânio, cristais de energia e matéria exótica nos cantos do mundo. Cada nível tem um objetivo de entrega no Terminal que destrava o próximo, e as pesquisas moram na mesma tela, organizadas por nível. No fim, o Núcleo da Fábrica — depois dele, modo livre. Sem pressa: nada tem prazo.",
+    body: "O jogo sobe em 7 níveis (aba Extra → Progresso): 1 Água 15 MW → 2 Carvão 30 → 3 Óleo 50 → 4 Combustível/quartzo/ouro 90 → 5 Nuclear 250 → 6 Fusão 600 → 7 Vazio 1.500 MW, com titânio, urânio, cristais de energia e matéria exótica nos cantos do mundo. Cada nível tem um objetivo de entrega no Terminal que destrava o próximo, e as pesquisas moram na mesma tela, organizadas por nível. No fim, o acelerador de partículas faz antimatéria, o Núcleo da Fábrica fecha o jogo e, depois da tela de agradecimento, abre o modo livre com tudo liberado. Sem pressa: nada tem prazo.",
   },
 ];
 
@@ -400,7 +443,8 @@ interface PointerTrack {
 /** Buildings whose output direction matters (Girar in panel/options). */
 const ROTATABLE_KINDS: BuildingKind[] = [
   "miner", "furnace", "constructor", "refinery", "dronePad", "splitter",
-  "merger", "assembler", "advancedAssembler", "nuclearReactor", "silo", "trainStation",
+  "merger", "assembler", "advancedAssembler", "particleAccelerator", "nuclearReactor", "silo", "trainStation",
+  "crusher", "arcFurnace",
 ];
 const DIR_ARROWS = ["➔", "⬇", "⬅", "⬆"] as const;
 /** Hold time that opens the options tab (finger, mouse, D-pad ✓, Enter). */
@@ -451,6 +495,7 @@ interface UndoRecord {
 interface SlotInfo {
   slot: number;
   worldSeed: number;
+  creative: boolean;
   name: string | null;
   updatedAt: string;
   level: number;
@@ -524,7 +569,7 @@ export function App() {
   const [ready, setReady] = useState(false);
   const [showTitle, setShowTitle] = useState(true);
   /** panel open over the title screen menu */
-  const [titlePanel, setTitlePanel] = useState<null | "saves" | "settings" | "confirmNew">(null);
+  const [titlePanel, setTitlePanel] = useState<null | "saves" | "settings" | "confirmNew" | "newWorld">(null);
   /** whether a saved world exists (null until the first load finishes) */
   const [saveExists, setSaveExists] = useState<boolean | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
@@ -540,18 +585,34 @@ export function App() {
   const [renamingSlot, setRenamingSlot] = useState<number | null>(null);
   const [slotNameDraft, setSlotNameDraft] = useState("");
   const [slotBusy, setSlotBusy] = useState(false);
-  /** seed of the next new world: shown before starting, rerollable with
-   *  "🎲 Outro mundo"; each created world keeps its own seed in its save */
+  /** seed of the next new world: typed by the player (1–999999, same seed
+   *  = same world) or rerolled with "🎲 Outro mundo"; each created world
+   *  keeps its own seed in its save. pendingSeed is the last valid value;
+   *  seedDraft is what is in the field (creation is blocked while invalid) */
   const [pendingSeed, setPendingSeed] = useState(() => randomWorldSeed());
   const pendingSeedRef = useRef(pendingSeed);
+  const [seedDraft, setSeedDraft] = useState(() => String(pendingSeed));
   const rerollSeed = () => {
     const seed = randomWorldSeed();
     pendingSeedRef.current = seed;
     setPendingSeed(seed);
+    setSeedDraft(String(seed));
     return seed;
   };
-  /** after deleting the save on the title screen, autosave stays off until
-      the player actually enters a world again (so the delete sticks) */
+  /** mode chosen for the next new world (null = not chosen yet, creation
+   *  blocked): Normal or Criativo, definitive for that world */
+  const [pendingCreative, setPendingCreative] = useState<boolean | null>(null);
+  /** slot the dedicated new-world panel will create in, and where Cancel
+   *  returns to (the Saves panel, or the title menu) */
+  const [newWorldSlot, setNewWorldSlot] = useState<number | null>(null);
+  const [newWorldReturn, setNewWorldReturn] = useState<null | "saves">(null);
+  /** help opened from the title screen returns there on close (no world
+      exists yet to fall back into) */
+  const [helpFromTitle, setHelpFromTitle] = useState(false);
+  /** no world to autosave yet (first run before creation, or after
+      deleting the last save): autosave stays off until a world is
+      actually created/entered, so no world is born without the player
+      choosing Normal/Criativo and the delete sticks */
   const deletedRef = useRef(false);
   const [category, setCategory] = useState<Category>("machines");
   const [tool, setToolState] = useState<Tool>("move");
@@ -562,7 +623,7 @@ export function App() {
   const [speed, setSpeedState] = useState(1);
   const [overlay, setOverlay] = useState<
     null | "help" | "production" | "menu" | "confirmNew" | "blueprints" | "blueprintName"
-    | "progress" | "orders" | "achievements" | "report"
+    | "progress" | "orders" | "achievements" | "report" | "ending"
   >(null);
   const [tutorialStep, setTutorialStep] = useState<number | null>(null);
   const [toast, setToast] = useState("");
@@ -1043,6 +1104,9 @@ export function App() {
       const fresh = freshState(pendingSeedRef.current);
       fresh.camera.cell = window.innerWidth < 640 ? 28 : 42;
       gameRef.current = fresh;
+      // placeholder only: nothing is saved until the player creates the
+      // world (choosing Normal/Criativo + seed on the title screen)
+      deletedRef.current = true;
     }
     // Opening framing: readable zoom, centred on the player's machines.
     // A saved camera lost far from any building (exploring with the old
@@ -1069,7 +1133,7 @@ export function App() {
     // D-pad stays off by default on every screen (it eats map space on
     // phones); the player turns it on in Settings / the Extra tab, and
     // that explicit choice is what the save remembers (see deserialize).
-    setWorldSeed(gameRef.current.worldSeed);
+    setWorldSeed(gameRef.current.worldSeed, gameRef.current.iceWorld);
     loadedRef.current = true;
     if (slotsLoad.data) {
       setCurrentSlot(slotsLoad.data.currentSlot);
@@ -1512,6 +1576,13 @@ export function App() {
       const scope = currentScope();
       const focused = padFocusRef.current;
       if (scope && focused && focused.isConnected && scope.contains(focused)) {
+        // text field (e.g. the world seed): A focuses it so the TV/PC
+        // virtual keyboard opens and typing edits the value
+        if (focused instanceof HTMLInputElement && focused.type === "text") {
+          focused.focus();
+          focused.select();
+          return;
+        }
         focused.click();
         return;
       }
@@ -1994,7 +2065,7 @@ export function App() {
     const b = makeBuilding(s.nextId++, t, x, y, dirRef.current);
     s.buildings.push(b);
     finishUndo(`colocação: ${BUILDING_LABEL[t]}`, before);
-    if (t === "assembler" || t === "advancedAssembler" || t === "nuclearReactor" || t === "fusionReactor" || t === "voidGenerator") gameAudio.advanced();
+    if (t === "assembler" || t === "advancedAssembler" || t === "particleAccelerator" || t === "nuclearReactor" || t === "fusionReactor" || t === "voidGenerator") gameAudio.advanced();
     else gameAudio.place();
     refreshGhost();
     flashCells([{ x, y }]);
@@ -2339,7 +2410,7 @@ export function App() {
         showToast("Cabo iniciado: toque/arraste até outro poste ou gerador.");
       } else {
         gameAudio.error();
-        showToast("Comece o cabo num poste, gerador ou acumulador (círculos dourados).");
+        showToast("Comece o cabo num poste, gerador, painel solar ou bateria (círculos dourados).");
       }
       return;
     }
@@ -3152,13 +3223,31 @@ export function App() {
 
   const insertFuelItem = (b: Building, item: ItemId, n: number, cap: number) => {
     const have = availableOf(s, item);
-    const amount = s.creative ? Math.min(n, cap - b.fuel) : Math.min(n, have, cap - b.fuel);
+    // combustível sólido prensado vale por 3 carvões no reservatório
+    const per = item === "solidFuel" ? 3 : 1;
+    const room = Math.floor((cap - b.fuel) / per);
+    const amount = s.creative ? Math.min(n, room) : Math.min(n, have, room);
     if (amount <= 0) {
       showToast(have <= 0 ? `Sem ${ITEM_LABEL[item]} no estoque.` : "Reservatório cheio.");
       return;
     }
     payCost(s, { [item]: amount } as Cost);
-    b.fuel += amount;
+    b.fuel += amount * per;
+    gameAudio.place();
+    saveSoon();
+    setUiTick((v) => v + 1);
+  };
+
+  const insertIceItem = (b: Building, n: number) => {
+    const have = availableOf(s, "ice");
+    const room = 10 - (b.input.ice ?? 0);
+    const amount = s.creative ? Math.min(n, room) : Math.min(n, have, room);
+    if (amount <= 0) {
+      showToast(have <= 0 ? "Sem gelo no estoque — minere nos depósitos congelados longe da base." : "Reservatório de gelo cheio.");
+      return;
+    }
+    payCost(s, { ice: amount });
+    b.input.ice = (b.input.ice ?? 0) + amount;
     gameAudio.place();
     saveSoon();
     setUiTick((v) => v + 1);
@@ -3166,7 +3255,7 @@ export function App() {
 
   const deliverFromStock = () => {
     if (s.creative) {
-      showToast("Pedidos pausados no modo criativo — desligue no menu para entregar.");
+      showToast("Pedidos ficam pausados neste mundo criativo — crie um mundo normal em Saves para entregar.");
       return;
     }
     if (!s.buildings.some((b) => b.kind === "delivery")) {
@@ -3271,16 +3360,6 @@ export function App() {
     setUiTick((v) => v + 1);
   };
 
-  const toggleCreative = () => {
-    s.creative = !s.creative;
-    gameAudio.select();
-    showToast(s.creative
-      ? "✦ Modo criativo ligado: construir grátis, estoque intocado, pedidos/conquistas pausados."
-      : "Modo normal: construções do criativo ficam, custos voltam.", 4200);
-    saveSoon();
-    setUiTick((v) => v + 1);
-  };
-
   const toggleHotbar = () => {
     s.hotbarMinimized = !s.hotbarMinimized;
     gameAudio.select();
@@ -3306,9 +3385,10 @@ export function App() {
     }
   };
 
-  /** Fresh world keeping the player's interface preferences. */
-  const freshWorldKeepingPrefs = (seed = pendingSeedRef.current) => {
-    const fresh = freshState(seed);
+  /** Fresh world in the chosen mode (definitive for that world), keeping
+   *  the player's interface preferences. */
+  const freshWorldKeepingPrefs = (seed = pendingSeedRef.current, creative = false) => {
+    const fresh = freshState(seed, creative);
     fresh.tutorialSeen = true;
     fresh.camera.cell = window.innerWidth < 640 ? 28 : 42;
     fresh.soundOn = s.soundOn;
@@ -3321,11 +3401,12 @@ export function App() {
     fresh.mapMaximized = s.mapMaximized;
     fresh.robotEnabled = s.robotEnabled;
     fresh.weatherOn = s.weatherOn;
+    fresh.creativePower = creative && s.creativePower;
     return fresh;
   };
 
   const adoptWorld = (world: GameState) => {
-    setWorldSeed(world.worldSeed);
+    setWorldSeed(world.worldSeed, world.iceWorld);
     gameRef.current = world;
     prodEventsRef.current = [];
     lastSampleRef.current = world.playSeconds;
@@ -3340,14 +3421,16 @@ export function App() {
   };
 
   /** New world in a slot (default: the open slot, replacing it — callers
-   *  confirm first, or pass an empty slot to keep every world). */
-  const newWorld = (enter = false, slot = currentSlotRef.current) => {
+   *  confirm first, or pass an empty slot to keep every world), in the
+   *  mode the player just chose: Normal or Criativo, definitive. */
+  const newWorld = (enter = false, slot = currentSlotRef.current, creative = false) => {
     deletedRef.current = false;
     setCurrentSlot(slot);
     void api.setCurrentSlot({ slot }).catch(() => {});
     resetMutation.mutate(slot);
     const seed = pendingSeedRef.current;
-    adoptWorld(freshWorldKeepingPrefs(seed));
+    adoptWorld(freshWorldKeepingPrefs(seed, creative));
+    showToast(`🌱 Novo mundo ${creative ? "✦ criativo" : "🏭 normal"} criado no slot ${slot} (seed ${seed}).`);
     rerollSeed(); // the next new world gets a fresh seed of its own
     setTitlePanel(null);
     setSaveExists(true);
@@ -3382,9 +3465,10 @@ export function App() {
       setLastSavedAt(res.updatedAt);
       setTitlePanel(null);
       setShowTitle(false);
+      if (restored.freeMode && !restored.endingSeen) setOverlay("ending");
       gameAudio.unlock();
       gameAudio.select();
-      showToast(`💾 ${res.name ?? `Mundo ${slot}`} carregado (nível ${restored.level}).`);
+      showToast(`💾 ${res.name ?? `Mundo ${slot}`} carregado (nível ${restored.level} · ${restored.creative ? "✦ criativo" : "🏭 normal"}).`);
       void refreshSlots();
     } catch {
       showToast("Não consegui carregar esse mundo agora — seu mundo atual está a salvo.");
@@ -3394,7 +3478,7 @@ export function App() {
   };
 
   /** Create a fresh world in an empty slot, keeping the current one saved. */
-  const createInSlot = async (slot: number) => {
+  const createInSlot = async (slot: number, creative: boolean) => {
     if (slotBusy) return;
     setSlotBusy(true);
     try {
@@ -3408,9 +3492,41 @@ export function App() {
       return;
     }
     setSlotBusy(false);
-    const seed = pendingSeedRef.current;
-    newWorld(true, slot);
-    showToast(`🌱 Novo mundo criado no slot ${slot} (seed ${seed}). O anterior continua salvo.`);
+    newWorld(true, slot, creative);
+  };
+
+  /** Open a new-world choice (mode + seed): nothing is created until the
+   *  player picks Normal/Criativo and confirms; the mode is definitive. */
+  const openNewWorldChoice = (slot: number, returnTo: null | "saves") => {
+    setPendingCreative(null);
+    setSeedDraft(String(pendingSeedRef.current));
+    setNewWorldSlot(slot);
+    setNewWorldReturn(returnTo);
+    setTitlePanel("newWorld");
+  };
+  const openConfirmNew = () => {
+    setPendingCreative(null);
+    setSeedDraft(String(pendingSeedRef.current));
+  };
+
+  /** Save the open world, then go back to the title screen (Continuar
+   *  resumes exactly here). */
+  const backToTitle = async () => {
+    gameAudio.select();
+    if (!deletedRef.current && loadedRef.current) {
+      try {
+        const res = await api.saveGame({ state: serialize(gameRef.current), slot: currentSlotRef.current });
+        setSaveExists(true);
+        setLastSavedAt(res.updatedAt);
+        setSaveNote("Mundo salvo ✓");
+      } catch {
+        showToast("Não consegui salvar agora — o autosave continua tentando sozinho.");
+      }
+    }
+    setOverlay(null);
+    setTitlePanel(null);
+    setShowTitle(true);
+    void refreshSlots();
   };
 
   /** Delete one slot (confirmed in the UI); other worlds are untouched. */
@@ -3468,7 +3584,16 @@ export function App() {
     deletedRef.current = false;
     setTitlePanel(null);
     setShowTitle(false);
+    if (gameRef.current.freeMode && !gameRef.current.endingSeen) setOverlay("ending");
     saveSoon();
+  };
+
+  /** Close the thank-you ending: mark seen once, free mode stays on. */
+  const closeEnding = () => {
+    s.endingSeen = true;
+    setOverlay(null);
+    saveSoon();
+    setUiTick((v) => v + 1);
   };
 
   const finishTutorial = () => {
@@ -3537,22 +3662,120 @@ export function App() {
 
   const hasSave = saveExists ?? (load.data?.state != null);
 
-  /** Seed picker for the next new world (title, saves and new-game panels):
-   *  every new world is generated from its seed — reroll before starting. */
+  /** Seed + mode choice for the next new world, shared by every creation
+   *  panel. The player types a seed (1–999999; same seed = same world) or
+   *  rerolls with 🎲, and picks Normal/Criativo — definitive for that
+   *  world. Creation stays blocked until both are valid/chosen. */
+  const seedValue = parseSeedDraft(seedDraft);
+  const seedValid = seedValue !== null;
+  const canCreateWorld = seedValid && pendingCreative !== null;
   const seedRow = (
-    <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/12 bg-black/25 px-3 py-2">
-      <span className="min-w-0 text-[12.5px] font-bold text-white/75">
-        🌍 Mundo novo
-        <span className="block font-mono text-[11.5px] font-normal text-white/55">seed {pendingSeed}</span>
-      </span>
-      <button
-        type="button"
-        aria-label="Gerar outro mundo com outra seed"
-        onClick={() => { gameAudio.unlock(); gameAudio.select(); rerollSeed(); }}
-        className="action-btn shrink-0 !py-2 text-[13px]"
-      >
-        🎲 Outro mundo
-      </button>
+    <div className="w-full rounded-xl border border-white/12 bg-black/25 px-3 py-2.5">
+      <label htmlFor="world-seed" className="text-[12.5px] font-bold text-white/75">
+        🌍 Seed do mundo
+        <span className="ml-1.5 text-[11.5px] font-normal text-white/55">mesma seed = mesmo mundo</span>
+      </label>
+      <div className="mt-1.5 flex items-center gap-2">
+        <input
+          id="world-seed"
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          autoComplete="off"
+          maxLength={9}
+          value={seedDraft}
+          aria-label="Seed do novo mundo, número de 1 a 999999"
+          aria-invalid={!seedValid}
+          aria-describedby={seedValid ? undefined : "world-seed-error"}
+          onChange={(e) => {
+            const value = e.target.value;
+            setSeedDraft(value);
+            const parsed = parseSeedDraft(value);
+            if (parsed !== null) {
+              pendingSeedRef.current = parsed;
+              setPendingSeed(parsed);
+            }
+          }}
+          onBlur={() => {
+            if (seedValue !== null) setSeedDraft(String(seedValue));
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+          className={`min-w-0 flex-1 rounded-lg border-2 bg-[#22262c] px-2 py-2 text-center font-mono text-[15px] font-bold text-white outline-none ${
+            seedValid ? "border-white/20 focus:border-[#ffc93c]" : "border-[#e5484d]"
+          }`}
+        />
+        <button
+          type="button"
+          aria-label="Gerar outro mundo com outra seed"
+          onClick={() => { gameAudio.unlock(); gameAudio.select(); rerollSeed(); }}
+          className="action-btn shrink-0 !py-2 text-[13px]"
+        >
+          🎲 Outro mundo
+        </button>
+      </div>
+      {seedValid ? (
+        <p className="mt-1.5 text-[11.5px] text-white/50">
+          Digite uma seed de 1 a 999999 para recriar um mundo que você já viu, ou sorteie outra no 🎲.
+        </p>
+      ) : (
+        <p id="world-seed-error" role="alert" className="mt-1.5 text-[11.5px] font-bold text-[#ffb3b5]">
+          Seed inválida: use um número de 1 a 999999.
+        </p>
+      )}
+    </div>
+  );
+
+  const modePicker = (
+    <div role="group" aria-label="Modo do novo mundo" className="flex flex-col gap-2">
+      <p className="text-[13px] font-bold text-white/85">Como você quer jogar neste mundo?</p>
+      {([
+        {
+          creative: false,
+          label: "🏭 Normal",
+          aria: "Escolher modo Normal para o novo mundo",
+          desc: "Custos, missões, pedidos e conquistas valem — caminho pelos 7 níveis até o final e o modo livre.",
+        },
+        {
+          creative: true,
+          label: "✦ Criativo",
+          aria: "Escolher modo Criativo para o novo mundo",
+          desc: "Construções e pesquisas liberadas e grátis; missões, pedidos, conquistas e final pausados.",
+        },
+      ] as const).map((mode) => {
+        const selected = pendingCreative === mode.creative;
+        return (
+          <button
+            key={mode.label}
+            type="button"
+            aria-label={mode.aria}
+            aria-pressed={selected}
+            onClick={() => { gameAudio.unlock(); gameAudio.select(); setPendingCreative(mode.creative); }}
+            className={`rounded-xl border-2 px-3 py-2.5 text-left ${
+              selected
+                ? "border-[#ffc93c] bg-[#3a3423]"
+                : "border-white/15 bg-black/25 active:bg-black/40"
+            }`}
+          >
+            <span className="flex items-center justify-between gap-2 text-[15px] font-black">
+              {mode.label}
+              {selected && <span className="rounded-full bg-[#c9a227] px-2 py-0.5 text-[11px] font-bold text-black">escolhido ✓</span>}
+            </span>
+            <span className="mt-0.5 block text-[12.5px] font-normal leading-snug text-white/70">{mode.desc}</span>
+          </button>
+        );
+      })}
+      <p className="text-[12px] font-bold leading-snug text-[#ffd970]">
+        ⚠ A escolha é definitiva para este mundo: depois de criar, não dá para trocar o modo.
+      </p>
+      {!canCreateWorld && (
+        <p className="text-[12px] text-white/60">
+          {!seedValid
+            ? "Corrija a seed para continuar."
+            : "Escolha Normal ou Criativo para continuar."}
+        </p>
+      )}
     </div>
   );
 
@@ -3585,6 +3808,21 @@ export function App() {
   /** All settings in one clean list, shared by the title screen and the menu. */
   const settingsList = (
     <div className="flex flex-col gap-2">
+      {!showTitle && (
+        <button
+          type="button"
+          aria-label="Voltar à tela inicial, salvando o mundo antes"
+          onClick={() => void backToTitle()}
+          className="action-btn !bg-[#c9a227] !py-3 text-left !text-black"
+        >
+          <span className="flex items-center justify-between gap-3">
+            <span>🏠 Voltar à tela inicial</span>
+          </span>
+          <span className="mt-0.5 block text-[12px] font-normal text-black/70">
+            Salva este mundo antes de sair — o Continuar retoma daqui.
+          </span>
+        </button>
+      )}
       {settingRow("🔊 Som", s.soundOn ? "ligado" : "desligado", s.soundOn,
         s.soundOn ? "Desligar som" : "Ligar som", toggleSound)}
       <label className="flex items-center gap-3 rounded-lg border-2 border-black/65 bg-[#3a3f47] px-3 py-2.5 text-[14px] font-bold">
@@ -3639,14 +3877,16 @@ export function App() {
         "Chuva leve e vento ocasionais, só atmosfera — não muda a produção.")}
       {settingRow("🤖 Robôs ajudantes", s.robotEnabled ? "ligados" : "desligados", s.robotEnabled,
         s.robotEnabled ? "Desligar todos os robôs ajudantes" : "Ligar todos os robôs ajudantes", toggleRobot,
-        `Um já vem com a fábrica, o 2º libera no nível 3 e o 3º no nível 6 (${s.robots.length} na fábrica agora). Desligado, o robô volta pra base e estaciona. Dá pra desligar um por um abaixo.`)}
+        s.creative
+          ? `No criativo a equipe vem completa: os 3 robôs (${s.robots.length} na fábrica agora). Desligado, o robô volta pra base e estaciona. Dá pra desligar um por um abaixo.`
+          : `Um já vem com a fábrica, o 2º libera no nível 3 e o 3º no nível 6 (${s.robots.length} na fábrica agora). Desligado, o robô volta pra base e estaciona. Dá pra desligar um por um abaixo.`)}
       {s.robots.map((robot, i) => {
         const on = robot.enabled !== false;
         const unlock = ROBOT_UNLOCK_LEVELS[i];
         return (
           <div key={robot.id} className="pl-4 [&>button]:w-full">
             {settingRow(
-              `🤖 Robô ${i + 1}${unlock && unlock > 1 ? ` (nível ${unlock})` : i === 0 ? " (inicial)" : ""}`,
+              `🤖 Robô ${i + 1}${!s.creative && unlock && unlock > 1 ? ` (nível ${unlock})` : i === 0 ? " (inicial)" : ""}`,
               on ? "ligado" : "desligado",
               on && s.robotEnabled,
               on ? `Desligar robô ajudante ${i + 1}` : `Ligar robô ajudante ${i + 1}`,
@@ -3655,22 +3895,49 @@ export function App() {
           </div>
         );
       })}
-      {settingRow("✦ Modo criativo", s.creative ? "ligado" : "desligado", s.creative,
-        s.creative ? "Desligar modo criativo" : "Ligar modo criativo", toggleCreative,
-        "Construir e pesquisar grátis, estoque intocado. Pedidos, missões e conquistas pausam.")}
+      {/* modo do mundo: escolhido na criação, definitivo — aqui só mostra */}
+      <div
+        role="status"
+        aria-label={
+          showTitle && !hasSave
+            ? "Modo do mundo: a escolher ao criar o mundo, Normal ou Criativo, definitivo"
+            : `Modo deste mundo: ${s.creative ? "Criativo" : "Normal"}, escolhido na criação e definitivo`
+        }
+        className="rounded-lg border-2 border-black/65 bg-[#3a3f47] px-3 py-2.5 text-left text-[14px] font-bold"
+      >
+        <span className="flex items-center justify-between gap-3">
+          <span>{s.creative ? "✦" : "🏭"} Modo do mundo</span>
+          <span className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${s.creative ? "bg-[#c9a227] text-black" : "bg-black/40 text-white/70"}`}>
+            {showTitle && !hasSave ? "a escolher" : s.creative ? "Criativo" : "Normal"}
+          </span>
+        </span>
+        <span className="mt-0.5 block text-[12px] font-normal text-white/60">
+          {showTitle && !hasSave
+            ? "Você escolhe Normal ou Criativo ao criar o mundo — e a escolha é definitiva para ele."
+            : s.creative
+              ? "Escolhido na criação e definitivo: construir e pesquisar grátis e liberado, estoque intocado; pedidos, missões, conquistas e o final pausados. Para jogar no normal, crie outro mundo em Saves."
+              : "Escolhido na criação e definitivo: custos, missões, pedidos e conquistas valem, até o final e o modo livre. Para testar no criativo, crie outro mundo em Saves."}
+        </span>
+      </div>
       {settingRow("⚡ Energia infinita", s.creativePower ? "ligada" : "desligada", s.creativePower,
         s.creativePower ? "Desligar energia infinita do criativo" : "Ligar energia infinita do criativo",
         () => {
           s.creativePower = !s.creativePower;
           gameAudio.select();
           showToast(s.creativePower
-            ? "⚡ Energia infinita ligada: máquinas funcionam sem poste/cabo enquanto o criativo estiver ativo."
+            ? "⚡ Energia infinita ligada: máquinas funcionam sem poste/cabo neste mundo criativo."
             : "Energia infinita desligada: cabos e postes voltam a valer.");
           saveSoon();
           setUiTick((v) => v + 1);
         },
-        "Só no criativo: dispensa postes e cabos enquanto estiver ligada.",
+        s.creative
+          ? "Neste mundo criativo: dispensa postes e cabos enquanto estiver ligada."
+          : "Só em mundos criativos: dispensa postes e cabos enquanto estiver ligada.",
         !s.creative)}
+      {s.freeMode && settingRow("🌟 Modo livre", "liberado", true,
+        "Rever a tela de agradecimento do final do jogo",
+        () => { setShowTitle(false); setTitlePanel(null); setOverlay("ending"); },
+        "Todos os objetivos completos: todas as construções e pesquisas liberadas, pedidos infinitos. Toque para rever a tela de agradecimento.")}
       {/* manual do controle: botões desenhados + função de cada um;
           com controle conectado, o botão apertado acende aqui */}
       <div className="rounded-lg border-2 border-black/65 bg-[#22262c] p-3">
@@ -3880,7 +4147,7 @@ export function App() {
           {s.creative ? <span className="text-[#ffd970]"> · ✦ Criativo</span> : null}
         </div>
 
-        {(tool !== "move" && tool !== "cable" && tool !== "demolish" && tool !== "blueprintSelect" && tool !== "pipe" && tool !== "rail" && tool !== "floor" && tool !== "lamp" && tool !== "fence" && tool !== "sign" && tool !== "tank" && tool !== "bigTank" && tool !== "delivery" && tool !== "hydroGenerator" && tool !== "oilGenerator" && tool !== "fuelGenerator" && tool !== "generator" && tool !== "chest" && tool !== "fusionReactor" && tool !== "voidGenerator" && tool !== "accumulator" && tool !== "storageTerminal" && tool !== "wasteStorage" && tool !== "powerPole" && tool !== "bigPowerPole" &&
+        {(tool !== "move" && tool !== "cable" && tool !== "demolish" && tool !== "blueprintSelect" && tool !== "pipe" && tool !== "rail" && tool !== "floor" && tool !== "lamp" && tool !== "fence" && tool !== "sign" && tool !== "tank" && tool !== "bigTank" && tool !== "delivery" && tool !== "hydroGenerator" && tool !== "oilGenerator" && tool !== "fuelGenerator" && tool !== "generator" && tool !== "chest" && tool !== "fusionReactor" && tool !== "voidGenerator" && tool !== "accumulator" && tool !== "solarPanel" && tool !== "batteryBank" && tool !== "batteryBank2" && tool !== "storageTerminal" && tool !== "wasteStorage" && tool !== "powerPole" && tool !== "bigPowerPole" &&
           (tool !== "relocate" || (relocateInfo !== null && ROTATABLE_KINDS.includes(relocateInfo.kind)))) && !s.mapMaximized && !selected && (
           <button
             type="button"
@@ -3990,7 +4257,7 @@ export function App() {
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-[16px] font-bold leading-tight">
-                  {BUILDING_LABEL[selected.kind]}{selected.level === 2 ? " · Nível 2" : ""}
+                  {BUILDING_LABEL[selected.kind]}{selected.level >= 2 ? ` · Nível ${selected.level}` : ""}
                   {selected.kind === "miner" && selected.resource
                     ? ` · ${ITEM_LABEL[selected.resource]} (${nodeGradeLabel(selected.x, selected.y)})`
                     : ""}
@@ -4042,7 +4309,7 @@ export function App() {
               </p>
             )}
 
-            {(selected.kind === "constructor" || selected.kind === "assembler" || selected.kind === "advancedAssembler") && (
+            {(selected.kind === "constructor" || selected.kind === "assembler" || selected.kind === "advancedAssembler" || selected.kind === "particleAccelerator" || selected.kind === "crusher" || selected.kind === "arcFurnace") && (
               <div className="mt-2">
                 <p className="text-[12.5px] font-bold text-white/85">Receita:</p>
                 <div className="mt-1 flex flex-wrap gap-1.5">
@@ -4057,12 +4324,12 @@ export function App() {
                       Automática
                     </button>
                   )}
-                  {(selected.kind === "constructor" ? CONSTRUCTOR_RECIPES : selected.kind === "assembler" ? ASSEMBLER_RECIPES : ADVANCED_RECIPES)
+                  {(selected.kind === "constructor" ? CONSTRUCTOR_RECIPES : selected.kind === "assembler" ? ASSEMBLER_RECIPES : selected.kind === "crusher" ? CRUSHER_RECIPES : selected.kind === "arcFurnace" ? ARC_FURNACE_RECIPES : selected.kind === "particleAccelerator" ? ACCELERATOR_RECIPES : ADVANCED_RECIPES)
                     .filter((r) => {
                       if (selected.recipe === r.out) return true; // never take a set recipe away
                       const gate = RECIPE_GATE[r.out];
                       if (gate && !hasResearch(s, gate)) return false;
-                      if (LEVEL2_RECIPES.includes(r.out) && s.level < 2) return false;
+                      if (LEVEL2_RECIPES.includes(r.out) && s.level < 2 && !s.creative) return false;
                       return true;
                     })
                     .map((r) => (
@@ -4079,19 +4346,23 @@ export function App() {
                       </button>
                     ))}
                 </div>
-                {selected.kind === "constructor" && s.level < 2 && (
+                {selected.kind === "constructor" && s.level < 2 && !s.creative && (
                   <p className="mt-1.5 text-[12px] text-[#ffd970]">Placa reforçada, cabo e estrutura destravam no nível 2 (objetivo na tela Progresso).</p>
                 )}
               </div>
             )}
             {selected.kind === "furnace" && (
-              <p className="mt-1.5 font-mono text-[12.5px]">Receita: minério de ferro/cobre/ouro/titânio → lingote</p>
+              <p className="mt-1.5 font-mono text-[12.5px]">Receita: minério/pó → lingote · areia → vidro (automática pelo que chega)</p>
             )}
             {selected.kind === "refinery" && (
               <div className="mt-2">
                 <p className="text-[12.5px] font-bold text-white/85">Produto (petróleo no tanque interno: {selected.oil.toFixed(1)}):</p>
                 <div className="mt-1 flex flex-wrap gap-1.5">
-                  {REFINERY_RECIPES.map((r) => (
+                  {REFINERY_RECIPES.filter((r) => {
+                    if ((selected.recipe ?? "plastic") === r.out) return true;
+                    const gate = RECIPE_GATE[r.out];
+                    return !gate || hasResearch(s, gate);
+                  }).map((r) => (
                     <button
                       key={r.out}
                       type="button"
@@ -4112,7 +4383,7 @@ export function App() {
                 {selected.kind === "tank"
                   ? `${selected.fluid === "water" ? "Água" : "Petróleo"} guardado: ${Math.floor(selected.oil)}/200`
                   : selected.kind === "nuclearReactor"
-                    ? `Água de resfriamento: ${selected.oil.toFixed(1)} (usa 5 por célula) · células: ${selected.fuel}/10`
+                    ? `Resfriamento: água ${selected.oil.toFixed(1)} (5 por célula) ou gelo ${selected.input.ice ?? 0}/10 (1 por célula, sem cano) · células: ${selected.fuel}/10`
                     : `${selected.fluid === "water" ? "Água" : "Petróleo"} no reservatório: ${selected.oil.toFixed(1)}`}
                 {selected.burnLeft > 0 ? ` · gerando (${Math.ceil(selected.burnLeft)}s)` : ""}
               </p>
@@ -4161,19 +4432,55 @@ export function App() {
                 </p>
               </div>
             )}
-            {selected.kind === "accumulator" && (
+            {(selected.kind === "accumulator" || selected.kind === "batteryBank" || selected.kind === "batteryBank2") && (
               <div className="mt-2">
-                <div className="h-2.5 overflow-hidden rounded bg-black/50" aria-label="Carga do acumulador">
-                  <div className="h-full bg-[#8fe388] transition-all" style={{ width: `${Math.min(100, (selected.charge / 1000) * 100)}%` }} />
+                <div className="h-2.5 overflow-hidden rounded bg-black/50" aria-label={`Carga da ${BUILDING_LABEL[selected.kind]}`}>
+                  <div className="h-full bg-[#8fe388] transition-all" style={{ width: `${Math.min(100, (selected.charge / storageCapacity(selected.kind)) * 100)}%` }} />
                 </div>
                 <p className="mt-1 font-mono text-[12.5px] text-white/75">
-                  Carga: {Math.floor(selected.charge)}/1.000 · devolve até 120 MW quando a rede dele aperta
+                  Carga: {Math.floor(selected.charge)}/{storageCapacity(selected.kind).toLocaleString("pt-BR")} ({Math.round((selected.charge / storageCapacity(selected.kind)) * 100)}%) · devolve até {storageDischargeMw(selected.kind)} MW quando a rede aperta
                   {(() => {
                     const netId = power.byBuilding.get(selected.id)?.networkId;
                     const net = power.networks.find((n) => n.id === netId);
                     return net && net.discharge > 0 ? ` · rede ${net.id} fornecendo ${Math.round(net.discharge)} MW agora` : "";
                   })()}
                 </p>
+              </div>
+            )}
+            {selected.kind === "solarPanel" && (
+              <div className="mt-2">
+                <div className="h-2.5 overflow-hidden rounded bg-black/50" aria-label="Geração solar atual">
+                  <div className="h-full bg-[#ffd94a] transition-all" style={{ width: `${Math.round(solarFactor(s) * 100)}%` }} />
+                </div>
+                <p className="mt-1 font-mono text-[12.5px] text-white/75">
+                  Gerando agora: {Math.round(SOLAR_PEAK_MW * solarFactor(s))} MW de {SOLAR_PEAK_MW} MW (pico ao meio-dia)
+                  {night ? " · noite: volta ao amanhecer" : s.weatherOn && s.weather.kind === "rain" ? " · chuva reduz um pouco" : ""}
+                  {" "}· baterias guardam o excedente para a noite
+                </p>
+              </div>
+            )}
+            {selected.kind === "particleAccelerator" && (
+              <p className="mt-1.5 font-mono text-[12.5px] text-[#e8b8f0]">
+                Consome {ACCELERATOR_MW} MW · 1 antimatéria a cada 24s · cada célula = Gerador do vazio a 1.500 MW por 60s
+              </p>
+            )}
+            {selected.kind === "voidGenerator" && (
+              <p className="mt-1.5 font-mono text-[12.5px] text-[#e8b8f0]">
+                Gera 1.500 MW por 60s a cada antimatéria do acelerador (que consome 180 MW)
+              </p>
+            )}
+            {(selected.kind === "nuclearReactor" || selected.kind === "fusionReactor") && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="font-mono text-[13px]">
+                  ❄ Gelo: <b>{selected.input.ice ?? 0}</b>/10 · estoque: <b>{availableOf(s, "ice")}</b>
+                  <span className="block text-[12px] text-white/65">
+                    {selected.kind === "nuclearReactor"
+                      ? "1 gelo por ciclo substitui a água de resfriamento."
+                      : "1 gelo por cristal estica a queima de 45s para 60s."}
+                  </span>
+                </span>
+                <button type="button" aria-label="Inserir 1 gelo" onClick={() => insertIceItem(selected, 1)} className="action-btn">+1 gelo</button>
+                <button type="button" aria-label="Inserir 10 gelos" onClick={() => insertIceItem(selected, 10)} className="action-btn">+10 gelo</button>
               </div>
             )}
             {selected.kind === "delivery" && (
@@ -4197,7 +4504,7 @@ export function App() {
                 <div
                   className="h-full bg-[#8fe388]"
                   style={{
-                    width: `${Math.min(100, (selected.progress / ([...CONSTRUCTOR_RECIPES, ...ASSEMBLER_RECIPES, ...ADVANCED_RECIPES].find((r) => r.out === selected.crafting)?.time ?? REFINERY_RECIPES.find((r) => r.out === selected.crafting)?.time ?? 3)) * 100)}%`,
+                    width: `${Math.min(100, (selected.progress / ([...CONSTRUCTOR_RECIPES, ...ASSEMBLER_RECIPES, ...ADVANCED_RECIPES, ...ACCELERATOR_RECIPES, ...CRUSHER_RECIPES, ...ARC_FURNACE_RECIPES].find((r) => r.out === selected.crafting)?.time ?? REFINERY_RECIPES.find((r) => r.out === selected.crafting)?.time ?? 3)) * 100)}%`,
                   }}
                 />
               </div>
@@ -4207,13 +4514,14 @@ export function App() {
             {(selected.kind === "chest" || selected.kind === "storageTerminal" || selected.kind === "wasteStorage" || selected.kind === "silo" || selected.kind === "trainStation") && <BufferLine label="Guardado" rec={selected.storage} />}
             {([
               ["generator", "coal", 20],
+              ["generator", "solidFuel", 20],
               ["fuelGenerator", "fuel", 20],
               ["nuclearReactor", "uraniumCell", 10],
               ["fusionReactor", "energyCrystal", 10],
               ["voidGenerator", "antimatterCell", 10],
             ] as const).map(([kind, item, cap]) =>
               selected.kind === kind ? (
-                <div key={kind} className="mt-2 flex flex-wrap items-center gap-2">
+                <div key={`${kind}-${item}`} className="mt-2 flex flex-wrap items-center gap-2">
                   <span className="font-mono text-[13px]">
                     {ITEM_LABEL[item]}: <b>{selected.fuel}</b>/{cap} · estoque: <b>{availableOf(s, item)}</b>
                     {selected.burnLeft > 0 ? ` · gerando (${Math.ceil(selected.burnLeft)}s)` : ""}
@@ -4223,7 +4531,51 @@ export function App() {
                 </div>
               ) : null,
             )}
-            {(selected.kind === "miner" || selected.kind === "furnace" || selected.kind === "constructor" || selected.kind === "assembler" || selected.kind === "dronePad") && selected.level === 1 && (
+            {isExtractorKind(selected.kind) && (
+              <div className="mt-2.5">
+                <p className="font-mono text-[12.5px] text-white/75">
+                  {BUILDING_LABEL[selected.kind]} N{selected.level}: {extractorSpeed(selected.level).toLocaleString("pt-BR")}× velocidade · {extractorMw(selected.kind, selected.level)} MW
+                  {selected.kind === "miner" ? ` · 1 item a cada ${(2 / extractorSpeed(selected.level)).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}s em nó normal` : ""}
+                </p>
+                {selected.level < 3 && (() => {
+                  const nextTier = (selected.level + 1) as 2 | 3;
+                  const unlockLevel = extractorTierUnlockLevel(nextTier);
+                  const cost = EXTRACTOR_UPGRADE_COST[nextTier];
+                  const unlocked = s.freeMode || s.creative || s.level >= unlockLevel;
+                  return (
+                    <button
+                      type="button"
+                      aria-label={`Melhorar ${BUILDING_LABEL[selected.kind]} para o nível ${nextTier}`}
+                      onClick={() => {
+                        if (!unlocked) {
+                          showToast(`🔒 ${BUILDING_LABEL[selected.kind]} N${nextTier} destrava no nível ${unlockLevel} (tela Progresso).`);
+                          setOverlay("progress");
+                          return;
+                        }
+                        if (!canAfford(s, cost)) {
+                          gameAudio.error();
+                          showToast(`Falta: ${costText(missingCost(s, cost))}`);
+                          return;
+                        }
+                        payCost(s, cost);
+                        selected.level = nextTier;
+                        gameAudio.advanced();
+                        flashCells([{ x: selected.x, y: selected.y }]);
+                        showToast(`⬆ ${BUILDING_LABEL[selected.kind]} N${nextTier}: ${extractorSpeed(nextTier).toLocaleString("pt-BR")}× velocidade, ${extractorMw(selected.kind, nextTier)} MW.`);
+                        saveSoon();
+                        setUiTick((v) => v + 1);
+                      }}
+                      className="action-btn mt-1.5 !bg-[#c9a227] !text-black"
+                    >
+                      {unlocked
+                        ? `Melhorar p/ N${nextTier} — ${extractorSpeed(nextTier).toLocaleString("pt-BR")}× rápido, ${extractorMw(selected.kind, nextTier)} MW (${costText(cost)})`
+                        : `🔒 N${nextTier} destrava no nível ${unlockLevel}`}
+                    </button>
+                  );
+                })()}
+              </div>
+            )}
+            {(selected.kind === "furnace" || selected.kind === "constructor" || selected.kind === "assembler" || selected.kind === "dronePad" || selected.kind === "crusher" || selected.kind === "arcFurnace") && selected.level === 1 && (
               <div className="mt-2.5">
                 {(() => {
                   const isDrone = selected.kind === "dronePad";
@@ -4310,7 +4662,7 @@ export function App() {
                       setOverlay("progress");
                       return;
                     }
-                    if (nextTier === 2 && s.level < 2) {
+                    if (nextTier === 2 && s.level < 2 && !s.creative) {
                       showToast("🔒 Esteira N2 destrava no nível 2 (tela Progresso).");
                       setOverlay("progress");
                       return;
@@ -4580,7 +4932,7 @@ export function App() {
               </button>
             ))}
           </div>
-          <div className={`grid gap-1 ${(CATEGORIES.find((c) => c.id === category)?.tools.length ?? 0) > 7 ? "grid-cols-5" : "grid-cols-7"}`}>
+          <div className={`grid gap-1 ${(() => { const n = CATEGORIES.find((c) => c.id === category)?.tools.length ?? 0; return n > 10 ? "grid-cols-6" : n > 7 ? "grid-cols-5" : "grid-cols-7"; })()}`}>
             {(CATEGORIES.find((c) => c.id === category)?.tools ?? []).map((id) => {
               const isExtraAction = ["blueprint", "sound", "daynight", "help", "progress", "orders", "achievements", "dpad", "report", "robot"].includes(id);
               const lock = isExtraAction ? null : toolLock(s, id);
@@ -4670,11 +5022,11 @@ export function App() {
             <button type="button" aria-label="Rever tutorial" onClick={() => { setOverlay(null); setTutorialStep(0); }} className="action-btn !py-3 text-left">Rever tutorial</button>
             <button type="button" aria-label="Abrir painel de produção" onClick={() => setOverlay("production")} className="action-btn !py-3 text-left">Produção e gráfico</button>
             <button type="button" aria-label="Abrir blueprints" onClick={() => setOverlay("blueprints")} className="action-btn !py-3 text-left">Blueprints ({s.blueprints.length})</button>
-            <button type="button" aria-label="Abrir progresso e pesquisas" onClick={() => setOverlay("progress")} className="action-btn !py-3 text-left">Progresso — nível {s.level}/7 · pesquisas {s.research.length}/{RESEARCH.length}</button>
+            <button type="button" aria-label="Abrir progresso e pesquisas" onClick={() => setOverlay("progress")} className="action-btn !py-3 text-left">Progresso — nível {s.level}/7 · {s.creative ? "✦ criativo, pesquisas liberadas" : `pesquisas ${s.research.length}/${RESEARCH.length}`}{s.freeMode ? " · 🌟 modo livre" : ""}</button>
             <button type="button" aria-label="Abrir pedidos de entrega" onClick={() => setOverlay("orders")} className="action-btn !py-3 text-left">Entregas — pedido: {s.delivery.need} {ITEM_SHORT[s.delivery.item]} ({s.delivery.delivered}/{s.delivery.need})</button>
             <button type="button" aria-label="Abrir conquistas" onClick={() => setOverlay("achievements")} className="action-btn !py-3 text-left">Conquistas ({s.achievements.length}/{ACHIEVEMENTS.length})</button>
             <button type="button" aria-label="Abrir relatório da fábrica" onClick={() => setOverlay("report")} className="action-btn !py-3 text-left">Relatório da fábrica — redes e gargalos</button>
-            <button type="button" aria-label="Abrir ajuda" onClick={() => setOverlay("help")} className="action-btn !py-3 text-left">Ajuda — como jogar</button>
+            <button type="button" aria-label="Abrir ajuda" onClick={() => { setHelpFromTitle(false); setOverlay("help"); }} className="action-btn !py-3 text-left">Ajuda — como jogar</button>
             <h3 className="mt-2 text-[13px] font-bold uppercase tracking-wide text-white/55">⚙ Configurações</h3>
             {settingsList}
             <button type="button" aria-label="Salvar agora" onClick={() => saveNow()} className="action-btn !py-3 text-left">Salvar agora</button>
@@ -4686,7 +5038,7 @@ export function App() {
             >
               💾 Mundos salvos — slot {currentSlot} aberto, {slots.length} mundo(s)
             </button>
-            <button type="button" aria-label="Começar um novo mundo" onClick={() => setOverlay("confirmNew")} className="action-btn !bg-[#5a2b2e] !py-3 text-left text-[#ffb3b5]">Novo mundo…</button>
+            <button type="button" aria-label="Começar um novo mundo" onClick={() => { openConfirmNew(); setOverlay("confirmNew"); }} className="action-btn !bg-[#5a2b2e] !py-3 text-left text-[#ffb3b5]">Novo mundo…</button>
           </div>
           <p className="mt-4 text-center text-[12px] text-white/50">BoxFactory · <a href="https://github.com/RichardLeichter" target="_blank" rel="noreferrer" aria-label="Criado por r_leichter — abrir GitHub do criador em nova aba" className="underline decoration-white/30 underline-offset-2 active:text-white/80">Criado por r_leichter</a></p>
         </Overlay>
@@ -4699,24 +5051,37 @@ export function App() {
             Seu mundo aberto (slot {currentSlot}) pode continuar salvo: crie o novo num slot vazio,
             ou apague o atual e recomece nele. Os outros mundos nunca são tocados.
           </p>
-          <div className="mt-3">{seedRow}</div>
+          <div className="mt-3 flex flex-col gap-3">
+            {modePicker}
+            {seedRow}
+          </div>
           <div className="mt-4 flex flex-col gap-2">
             {slots.length < MAX_SLOTS && (
               <button
                 type="button"
                 aria-label="Novo mundo em slot vazio, mantendo o atual"
+                disabled={!canCreateWorld || slotBusy}
                 onClick={() => {
+                  if (pendingCreative === null || !seedValid) return;
                   const empty = Array.from({ length: MAX_SLOTS }, (_, i) => i + 1).find(
                     (slot) => !slots.some((entry) => entry.slot === slot),
                   );
-                  if (empty) void createInSlot(empty);
+                  if (empty) void createInSlot(empty, pendingCreative);
                 }}
-                className="action-btn !bg-[#c9a227] !py-3 !text-black"
+                className="action-btn !bg-[#c9a227] !py-3 !text-black disabled:opacity-40"
               >
                 🌱 Novo mundo em slot vazio (mantém o atual)
               </button>
             )}
-            <button type="button" aria-label="Apagar o mundo atual e recomeçar nele" onClick={() => newWorld()} className="action-btn !bg-[#e5484d] !py-3 !text-white">Apagar o atual e recomeçar</button>
+            <button
+              type="button"
+              aria-label="Apagar o mundo atual e recomeçar nele"
+              disabled={!canCreateWorld}
+              onClick={() => { if (pendingCreative !== null && seedValid) newWorld(false, currentSlotRef.current, pendingCreative); }}
+              className="action-btn !bg-[#e5484d] !py-3 !text-white disabled:opacity-40"
+            >
+              Apagar o atual e recomeçar
+            </button>
             <button type="button" aria-label="Cancelar novo mundo" onClick={() => setOverlay("menu")} className="action-btn !py-3">Cancelar</button>
           </div>
         </Overlay>
@@ -4839,6 +5204,26 @@ export function App() {
             A grade de evolução: cada nível traz uma energia nova, recursos e máquinas.
             Entregue o objetivo do nível atual no Terminal de entregas para destravar o próximo — sem prazo e sem punição.
           </p>
+          {s.creative && (
+            <div className="mt-2 rounded-lg border-2 border-[#ffc93c]/70 bg-[#3a3423] p-2.5">
+              <p className="text-[14px] font-bold text-[#ffd970]">✦ Mundo criativo — construções e pesquisas liberadas e grátis.</p>
+              <p className="mt-0.5 text-[12.5px] leading-snug text-white/75">
+                Objetivos de nível, pedidos, missões, conquistas e o final ficam pausados neste mundo
+                (o modo foi escolhido na criação e é definitivo). Para subir os níveis, crie um mundo normal em Saves.
+              </p>
+            </div>
+          )}
+          {s.freeMode && (
+            <div className="mt-2 rounded-lg border-2 border-[#ffc93c]/70 bg-[#3a3423] p-2.5">
+              <p className="text-[14px] font-bold text-[#ffd970]">🌟 Modo livre liberado — todos os objetivos completos!</p>
+              <p className="mt-0.5 text-[12.5px] leading-snug text-white/75">
+                Todas as construções e pesquisas estão desbloqueadas e os pedidos continuam infinitos. Sua fábrica é sua, para sempre.
+              </p>
+              <button type="button" aria-label="Rever a tela de agradecimento" onClick={() => setOverlay("ending")} className="action-btn mt-2 !bg-[#c9a227] !text-black">
+                Rever agradecimento
+              </button>
+            </div>
+          )}
           <div className="mt-3 max-h-[62vh] space-y-2 overflow-y-auto pr-1">
             {LEVELS.map((lv) => {
               const isCurrent = lv.level === s.level;
@@ -4874,7 +5259,7 @@ export function App() {
                       <span className="font-mono font-normal text-white/65"> · núcleos entregues: {s.coresDelivered} (modo livre)</span>
                     )}
                   </p>
-                  {isCurrent && (
+                  {isCurrent && !s.creative && (
                     <button
                       type="button"
                       aria-label={lv.level >= 7 ? "Entregar o Núcleo da Fábrica" : `Entregar objetivo e subir para o nível ${lv.level + 1}`}
@@ -4888,9 +5273,10 @@ export function App() {
                           showToast(`🎉 Nível ${s.level} desbloqueado: ${levelDef(s.level).name}!${newRobot ? ` 🤖 Novo robô ajudante liberado (${robotLimit(s)} na equipe)!` : ""}`, newRobot ? 5200 : undefined);
                         } else if (result === "core") {
                           gameAudio.levelUp();
-                          showToast("🌟 Núcleo da Fábrica entregue! Modo livre: pedidos infinitos.");
+                          if (!s.endingSeen) setOverlay("ending");
+                          else showToast("🌟 Núcleo da Fábrica entregue! Modo livre: tudo liberado, pedidos infinitos.");
                         } else if (result === "creative") {
-                          showToast("Objetivos de nível pausados no modo criativo — desligue no menu para entregar.");
+                          showToast("Objetivos de nível ficam pausados neste mundo criativo.");
                         } else if (result === "no-terminal") {
                           showToast("Coloque um Terminal de entregas primeiro (aba Máquinas).");
                         } else {
@@ -4918,7 +5304,7 @@ export function App() {
                       const canPay = canAfford(s, r.cost);
                       return (
                         <div key={r.id} className={`rounded-md border p-2 ${done ? "border-[#8fe388]/40 bg-black/20" : "border-white/10 bg-black/25"}`}>
-                          <p className="text-[13.5px] font-bold">{done ? "✓ " : "🔬 "}{r.name}</p>
+                          <p className="text-[13.5px] font-bold">{done ? "✓ " : "🔬 "}{r.name}{s.creative && !s.research.includes(r.id) ? <span className="ml-1.5 font-mono text-[11px] font-normal text-[#ffd970]">liberada no criativo</span> : null}</p>
                           <p className="text-[12px] leading-snug text-white/70">{r.desc}</p>
                           {!done && (
                             <div className="mt-1.5 flex items-center gap-2">
@@ -4950,11 +5336,62 @@ export function App() {
         </Overlay>
       )}
 
+      {overlay === "ending" && s.freeMode && (() => {
+        const totalProduced = Object.values(s.produced).reduce((n, v) => n + (v ?? 0), 0);
+        const stats: Array<[string, string]> = [
+          ["⏱ Tempo de fábrica", formatPlayTime(s.playSeconds)],
+          ["🏭 Construções", s.buildings.length.toLocaleString("pt-BR")],
+          ["🛤 Esteiras", s.belts.length.toLocaleString("pt-BR")],
+          ["📦 Itens produzidos", totalProduced.toLocaleString("pt-BR")],
+          ["🚚 Pedidos completos", s.deliveriesDone.toLocaleString("pt-BR")],
+          ["🔬 Pesquisas", `${s.research.length}/${RESEARCH.length}`],
+          ["🏆 Conquistas", `${s.achievements.length}/${ACHIEVEMENTS.length}`],
+          ["🌟 Núcleos entregues", s.coresDelivered.toLocaleString("pt-BR")],
+        ];
+        return (
+          <Overlay label="Obrigado por jogar BoxFactory" onClose={closeEnding}>
+            <div className="text-center">
+              <p aria-hidden className="text-[44px] leading-none">🌟</p>
+              <h2 className="mt-2 text-[26px] font-black leading-tight text-[#ffd970]">Obrigado por jogar!</h2>
+              <p className="mx-auto mt-2 max-w-sm text-[14.5px] leading-relaxed text-white/85">
+                Você subiu os 7 níveis — da água ao vazio —, ligou o acelerador de partículas,
+                forjou antimatéria e entregou o <b>Núcleo da Fábrica</b>. Todos os objetivos completos. 🎉
+              </p>
+              <p className="mx-auto mt-2 max-w-sm text-[14px] leading-relaxed text-white/75">
+                Agora é <b className="text-[#ffd970]">modo livre</b>: <b>todas as construções e pesquisas liberadas</b>,
+                pedidos infinitos continuando e a fábrica inteira do seu jeito, sem pressa e sem fim.
+              </p>
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-1.5" role="group" aria-label="Estatísticas da sua fábrica">
+              {stats.map(([label, value]) => (
+                <div key={label} className="rounded-lg border border-white/12 bg-black/25 px-2.5 py-2 text-center">
+                  <p className="text-[11.5px] font-bold text-white/60">{label}</p>
+                  <p className="font-mono text-[16px] font-bold text-[#ffd970]">{value}</p>
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              aria-label="Entrar no modo livre e continuar jogando"
+              onClick={closeEnding}
+              className="action-btn mt-4 w-full !bg-[#c9a227] !py-3.5 !text-[16px] !text-black"
+            >
+              🌟 Entrar no modo livre
+            </button>
+            <p className="mt-3 text-center text-[12.5px] text-white/55">
+              <a href="https://github.com/RichardLeichter" target="_blank" rel="noreferrer" aria-label="Criado por r_leichter — abrir GitHub do criador em nova aba" className="underline decoration-white/30 underline-offset-2 active:text-white/80">Criado por r_leichter</a>
+              {" "}· a tela fica guardada em Progresso e nas Configurações, para rever quando quiser.
+            </p>
+          </Overlay>
+        );
+      })()}
+
       {overlay === "orders" && (
         <Overlay label="Pedidos de entrega" onClose={() => setOverlay(null)}>
           <h2 className="text-xl font-bold">Entregas</h2>
           <p className="mt-1 text-[13.5px] leading-relaxed text-white/75">
             Pedidos calmos, sem prazo e sem falha. Entregue pelo Terminal de entregas (esteira até ele) ou direto do estoque.
+            {s.creative ? " Neste mundo criativo os pedidos ficam pausados." : ""}
           </p>
           <div className="mt-3 rounded-lg bg-black/25 p-3">
             <p className="text-[16px] font-bold">
@@ -5036,7 +5473,8 @@ export function App() {
                       </p>
                       <p className="font-mono text-[12px] text-white/65">
                         {net.machineIds.length} máquina(s) · {net.generatorIds.length} gerador(es) · {net.poleIds.length} poste(s)
-                        {net.accumulatorIds.length ? ` · ${net.accumulatorIds.length} acumulador(es), ${Math.floor(net.accumulatorCharge)} guardado${net.discharge > 0 ? `, fornecendo ${Math.round(net.discharge)} MW` : ""}` : ""}
+                        {net.solarMw > 0.5 ? ` · ☀ solar ${Math.round(net.solarMw)} MW agora` : ""}
+                        {net.storageIds.length ? ` · ${net.storageIds.length} bateria(s), ${Math.floor(net.storageCharge)} guardado${net.discharge > 0 ? `, fornecendo ${Math.round(net.discharge)} MW` : ""}` : ""}
                       </p>
                       <div className="mt-1.5 h-1.5 overflow-hidden rounded bg-black/50">
                         <div
@@ -5116,7 +5554,7 @@ export function App() {
       })()}
 
       {overlay === "help" && (
-        <Overlay label="Ajuda" onClose={() => setOverlay(null)}>
+        <Overlay label="Ajuda" onClose={() => { setOverlay(null); if (helpFromTitle && !hasSave) setShowTitle(true); }}>
           <h2 className="text-xl font-bold">Como jogar</h2>
           <p className="mt-1 text-[13.5px] leading-relaxed text-white/65">
             Um jogo calmo de montar máquinas. Sem prazo, sem derrota — monte no seu ritmo.
@@ -5127,7 +5565,7 @@ export function App() {
               <p className="mt-1.5">
                 Monte uma fábrica que se alimenta sozinha e suba os <b>7 níveis de energia</b>, da Água ao Vazio.
                 As missões no topo guiam o caminho; cada nível pede uma entrega no Terminal.
-                No fim fica o Núcleo da Fábrica — depois dele, modo livre.
+                No fim fica o Núcleo da Fábrica — depois dele, tela de agradecimento e modo livre com tudo liberado.
               </p>
             </section>
 
@@ -5162,14 +5600,34 @@ export function App() {
               </p>
               <ul className="mt-2 space-y-1">
                 <li><b>1 · Água</b> — 15 MW · ferro, cobre, carvão</li>
-                <li><b>2 · Carvão</b> — 30 MW · esteira rápida, divisor, drone</li>
-                <li><b>3 · Óleo</b> — 50 MW · petróleo, plástico, borracha, circuito</li>
-                <li><b>4 · Combustível</b> — 90 MW · quartzo, ouro, ferrovia</li>
-                <li><b>5 · Nuclear</b> — 250 MW · titânio, urânio, montadora</li>
-                <li><b>6 · Fusão</b> — 600 MW · cristais de energia, acumulador</li>
-                <li><b>7 · Vazio</b> — 1.500 MW · matéria exótica e o Núcleo</li>
+                <li><b>2 · Carvão</b> — 30 MW · esteira rápida, divisor, drone · <b>triturador</b>: pó de minério rende 50% mais lingote; combustível sólido vale por 3 carvões</li>
+                <li><b>3 · Óleo</b> — 50 MW · petróleo, plástico, borracha, circuito · <b>areia → vidro</b> (o painel solar pede vidro), polímero, tecido industrial, <b>enxofre → ácido</b> · <b>painel solar</b> (pesquisa): até 25 MW de dia, zero à noite</li>
+                <li><b>4 · Combustível</b> — 90 MW · quartzo, ouro, ferrovia · <b>aço</b> na fornalha de arco, lente de quartzo, ímã · <b>bateria N1</b> (pesquisa): guarda o excedente para a noite</li>
+                <li><b>5 · Nuclear</b> — 250 MW · titânio, urânio, montadora · parafuso de titânio, fibra de carbono · <b>gelo</b> longe na neve resfria reatores</li>
+                <li><b>6 · Fusão</b> — 600 MW · cristais de energia, chip de memória, vidro temperado, estrutura de aço, bateria N3 com ácido</li>
+                <li><b>7 · Vazio</b> — 1.500 MW · o <b>acelerador de partículas</b> consome 180 MW e transforma matéria exótica + cristal + lente em antimatéria (1 a cada 24s); cada célula gera 1.500 MW por 60s no Gerador do vazio, e o Núcleo junta antimatéria, computador quântico e estrutura de aço</li>
               </ul>
-              <p className="mt-1.5">Objetivo do nível e pesquisas ficam em <b>Extra → Progresso</b>.</p>
+              <p className="mt-1.5">
+                Painel solar + bateria é a dupla calma: o painel sobra de dia, a bateria devolve à noite
+                (N1 no nível 4, N2 no 5, N3 no 6 — cada uma guarda o dobro da anterior).
+                O <b>gelo</b> dos depósitos congelados (mundos novos, bem longe) vai por esteira ao reator:
+                no nuclear substitui a água de resfriamento; na fusão, estica cada cristal.
+              </p>
+              <p className="mt-1.5">
+                A cadeia de materiais cresce junto: cada nível traz 2–3 itens novos e todos têm destino —
+                pó vira lingote e aço, vidro vira solar e estrutura, ácido entra nas baterias,
+                e o item final consome um pouco de cada era. Objetivo do nível e pesquisas ficam em <b>Extra → Progresso</b>.
+              </p>
+              <p className="mt-1.5">
+                <b>Mineradora, extrator e bomba têm níveis próprios</b>, melhorando no painel sem sair do lugar:
+                <b> N1</b> 1× (mineradora 1 item/2s, 5 MW) → <b>N2 no nível 3</b> 2× (9 MW) → <b>N3 no nível 5</b> 3,5× (14 MW).
+                Extrator: 10 → 16 → 24 MW. Bomba: 3 → 5 → 8 MW. A velocidade cresce mais que o consumo, então melhorar sempre compensa.
+              </p>
+              <p className="mt-1.5">
+                Entregando o Núcleo com todos os objetivos feitos, vem a <b>tela de agradecimento</b> e o
+                <b> modo livre</b>: todas as construções e pesquisas liberadas e pedidos infinitos.
+                Antes disso, nenhum atalho no modo normal — quem quer só construir escolhe o <b>criativo</b> ao criar o mundo.
+              </p>
             </section>
 
             <section aria-label="Transporte">
@@ -5212,14 +5670,18 @@ export function App() {
               <h3 className="text-[15px] font-bold text-[#ffd970]">💾 Mundos e modo criativo</h3>
               <p className="mt-1.5">
                 O jogo salva sozinho. Na tela inicial, <b>Saves</b> guarda até 6 mundos separados —
-                criar, carregar, renomear e apagar (sempre com confirmação).
-                Cada mundo novo nasce diferente, gerado pela sua <b>seed</b>:
-                no <b>🎲 Outro mundo</b> você sorteia outra antes de começar.
+                criar, carregar, renomear e apagar (sempre com confirmação), cada um com seu modo e sua seed.
+                Cada mundo novo é gerado pela <b>seed</b>: digite um número de 1 a 999999 para recriar
+                um mundo que você já viu (mesma seed = mesmo mundo), ou sorteie outra no <b>🎲 Outro mundo</b>.
                 Recursos de nível maior ficam mais longe de onde você nasce.
               </p>
               <p className="mt-1.5">
-                No menu (☰), o <b>modo criativo</b> constrói e pesquisa de graça para testar ideias;
-                desligando, a fábrica continua de onde estava.
+                Ao criar um mundo você escolhe <b>🏭 Normal</b> ou <b>✦ Criativo</b> — e a escolha é
+                <b> definitiva</b> para aquele mundo, sem trocar depois. No normal valem custos, missões,
+                pedidos e conquistas até o final e o modo livre. No criativo, construções e pesquisas
+                ficam liberadas e grátis, com pedidos, missões, conquistas e o final pausados.
+                As <b>Configurações</b> (menu ☰) mostram o modo do mundo e têm o botão
+                <b> Voltar à tela inicial</b>, que salva antes de sair.
               </p>
             </section>
           </div>
@@ -5235,17 +5697,20 @@ export function App() {
           </p>
           <p className="mt-1 font-mono text-[12.5px] leading-relaxed text-white/65">
             {([
-              ["hydroGenerator", "água", 15], ["generator", "carvão", 30], ["oilGenerator", "óleo", 50],
+              ["hydroGenerator", "água", 15], ["generator", "carvão", 30], ["oilGenerator", "óleo", 50], ["solarPanel", "solar", 0],
               ["fuelGenerator", "combustível", 90], ["nuclearReactor", "nuclear", 250],
               ["fusionReactor", "fusão", 600], ["voidGenerator", "vazio", 1500],
             ] as const)
               .map(([kind, label, mw]) => {
+                if (kind === "solarPanel") {
+                  return power.solarMw > 0.5 ? `solar ${Math.round(power.solarMw)} MW` : null;
+                }
                 const n = s.buildings.filter((b) => b.kind === kind && b.burnLeft > 0).length;
                 return n > 0 ? `${label} ${n * mw} MW` : null;
               })
               .filter(Boolean)
               .join(" · ") || "nenhum gerador ligado"}
-            {power.accumulatorCharge > 0 ? ` · acumulador ${Math.floor(power.accumulatorCharge)} guardado${power.discharge > 0 ? `, fornecendo ${Math.round(power.discharge)} MW` : ""}` : ""}
+            {power.storageCharge > 0 ? ` · baterias ${Math.floor(power.storageCharge)} guardado${power.discharge > 0 ? `, fornecendo ${Math.round(power.discharge)} MW` : ""}` : ""}
             {" "}· objetivo do nível: {levelDef(s.level).objectiveText}
           </p>
           <p className="mt-1 font-mono text-[12.5px] leading-relaxed text-white/65">
@@ -5258,20 +5723,27 @@ export function App() {
             Relatório da fábrica — gargalos e sugestões
           </button>
 
-          <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Item do gráfico">
-            {(Object.keys(ITEM_LABEL) as ItemId[]).map((item) => (
-              <button
-                key={item}
-                type="button"
-                aria-label={`Gráfico de ${ITEM_LABEL[item]}`}
-                aria-pressed={graphItem === item}
-                onClick={() => setGraphItem(item)}
-                className={`rounded-full border-2 px-2.5 py-1 text-[12px] font-bold ${
-                  graphItem === item ? "border-[#ffc93c] bg-[#4a4230] text-[#ffd970]" : "border-white/15 bg-[#33383f] text-white/80"
-                }`}
-              >
-                {ITEM_SHORT[item]}
-              </button>
+          <div className="mt-3 max-h-[22vh] space-y-2 overflow-y-auto pr-1" role="group" aria-label="Item do gráfico">
+            {ITEMS_BY_GROUP.map(({ group, items }) => (
+              <div key={group}>
+                <p className="text-[11px] font-bold uppercase tracking-wide text-white/50">{ITEM_GROUP_LABEL[group]}</p>
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {items.map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      aria-label={`Gráfico de ${ITEM_LABEL[item]}`}
+                      aria-pressed={graphItem === item}
+                      onClick={() => setGraphItem(item)}
+                      className={`rounded-full border-2 px-2.5 py-1 text-[12px] font-bold ${
+                        graphItem === item ? "border-[#ffc93c] bg-[#4a4230] text-[#ffd970]" : "border-white/15 bg-[#33383f] text-white/80"
+                      }`}
+                    >
+                      {ITEM_SHORT[item]}
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
           <ProductionGraph s={s} item={graphItem} currentRate={rateFor(graphItem)} />
@@ -5287,14 +5759,21 @@ export function App() {
                 </tr>
               </thead>
               <tbody className="font-mono">
-                {(Object.keys(ITEM_LABEL) as ItemId[]).map((item) => (
-                  <tr key={item} className="border-t border-white/8">
-                    <td className="px-2.5 py-1.5 font-sans">{ITEM_LABEL[item]}</td>
-                    <td className="px-2.5 py-1.5 text-right">{rateFor(item)}</td>
-                    <td className="px-2.5 py-1.5 text-right">{s.produced[item] ?? 0}</td>
-                    <td className="px-2.5 py-1.5 text-right">{availableOf(s, item)}</td>
-                  </tr>
-                ))}
+                {ITEMS_BY_GROUP.flatMap(({ group, items }) => [
+                  <tr key={`group-${group}`} className="border-t border-white/12 bg-black/25">
+                    <td colSpan={4} className="px-2.5 py-1 font-sans text-[11px] font-bold uppercase tracking-wide text-[#ffd970]">
+                      {ITEM_GROUP_LABEL[group]}
+                    </td>
+                  </tr>,
+                  ...items.map((item) => (
+                    <tr key={item} className="border-t border-white/8">
+                      <td className="px-2.5 py-1.5 font-sans">{ITEM_LABEL[item]}</td>
+                      <td className="px-2.5 py-1.5 text-right">{rateFor(item)}</td>
+                      <td className="px-2.5 py-1.5 text-right">{s.produced[item] ?? 0}</td>
+                      <td className="px-2.5 py-1.5 text-right">{availableOf(s, item)}</td>
+                    </tr>
+                  )),
+                ])}
               </tbody>
             </table>
           </div>
@@ -5571,14 +6050,13 @@ export function App() {
                 aria-label={ready ? "Começar um novo jogo" : "Carregando o BoxFactory"}
                 disabled={!ready}
                 data-pad-primary
-                onClick={() => { gameAudio.unlock(); gameAudio.select(); newWorld(true); }}
+                onClick={() => { gameAudio.unlock(); gameAudio.select(); openNewWorldChoice(currentSlot, null); }}
                 className="w-full rounded-xl border-2 border-black/70 bg-[#c9a227] px-6 py-4 text-[19px] font-black tracking-wide text-black shadow-[0_5px_0_rgba(0,0,0,0.6)] transition-transform active:translate-y-1 active:shadow-[0_1px_0_rgba(0,0,0,0.6)] disabled:opacity-60"
               >
                 {ready ? "▶ NOVO JOGO" : "Carregando…"}
               </button>
             )}
             </div>
-            {!hasSave && seedRow}
             <button
               type="button"
               aria-label="Abrir saves"
@@ -5596,7 +6074,7 @@ export function App() {
                 type="button"
                 aria-label="Começar um novo jogo"
                 disabled={!ready}
-                onClick={() => { gameAudio.unlock(); gameAudio.select(); setTitlePanel("confirmNew"); }}
+                onClick={() => { gameAudio.unlock(); gameAudio.select(); openConfirmNew(); setTitlePanel("confirmNew"); }}
                 className="action-btn flex w-full items-center justify-center gap-2 !py-3 text-[15px] disabled:opacity-60"
               >
                 <span aria-hidden>✦</span> Novo jogo
@@ -5605,7 +6083,7 @@ export function App() {
             <button
               type="button"
               aria-label="Como jogar BoxFactory"
-              onClick={() => { gameAudio.unlock(); setShowTitle(false); setOverlay("help"); }}
+              onClick={() => { gameAudio.unlock(); setHelpFromTitle(true); setShowTitle(false); setOverlay("help"); }}
               className="action-btn flex w-full items-center justify-center gap-2 !py-3 text-[15px]"
             >
               <span aria-hidden>?</span> Como jogar
@@ -5629,9 +6107,9 @@ export function App() {
                   <button type="button" aria-label="Fechar saves" onClick={() => setTitlePanel(null)} className="hud-btn">✕</button>
                 </div>
                 <p className="mt-1 text-[12.5px] leading-snug text-white/65">
-                  Cada slot é um mundo separado, salvo sozinho. Trocar de mundo salva o atual antes — nada se perde.
+                  Cada slot é um mundo separado, salvo sozinho, com seu modo (Normal/Criativo, definitivo) e sua seed.
+                  Trocar de mundo salva o atual antes — nada se perde.
                 </p>
-                <div className="mt-2.5">{seedRow}</div>
                 <div className="mt-3 flex max-h-[58vh] flex-col gap-2 overflow-y-auto pr-1">
                   {Array.from({ length: MAX_SLOTS }, (_, i) => i + 1).map((slot) => {
                     const info = slots.find((entry) => entry.slot === slot);
@@ -5645,7 +6123,7 @@ export function App() {
                             type="button"
                             aria-label={`Criar novo mundo no slot ${slot}`}
                             disabled={slotBusy}
-                            onClick={() => { gameAudio.unlock(); void createInSlot(slot); }}
+                            onClick={() => { gameAudio.unlock(); gameAudio.select(); openNewWorldChoice(slot, "saves"); }}
                             className="action-btn mt-2 w-full !py-2.5 disabled:opacity-50"
                           >
                             🌱 Novo mundo aqui
@@ -5654,6 +6132,7 @@ export function App() {
                       );
                     }
                     const level = isCurrent ? s.level : info?.level ?? 1;
+                    const creative = isCurrent ? s.creative : info?.creative ?? false;
                     const buildings = isCurrent ? s.buildings.length : info?.buildings ?? 0;
                     const playSeconds = isCurrent ? s.playSeconds : info?.playSeconds ?? 0;
                     return (
@@ -5663,8 +6142,11 @@ export function App() {
                       >
                         <p className="flex items-center gap-2 text-[15px] font-bold">
                           <span className="min-w-0 truncate">{name}</span>
+                          <span className={`shrink-0 rounded px-1.5 py-px text-[10.5px] font-bold ${creative ? "bg-[#c9a227] text-black" : "bg-white/15 text-white/75"}`}>
+                            {creative ? "✦ Criativo" : "🏭 Normal"}
+                          </span>
                           {isCurrent && (
-                            <span className="shrink-0 rounded bg-[#c9a227] px-1.5 py-px text-[10.5px] font-bold text-black">aberto</span>
+                            <span className="shrink-0 rounded bg-[#8fe388] px-1.5 py-px text-[10.5px] font-bold text-black">aberto</span>
                           )}
                           <span className="ml-auto shrink-0 font-mono text-[11px] font-normal text-white/55">slot {slot}</span>
                         </p>
@@ -5766,22 +6248,27 @@ export function App() {
               <div className="my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl">
                 <h2 className="text-lg font-bold">Começar um novo jogo?</h2>
                 <p className="mt-2 text-[14px] leading-relaxed text-white/85">
-                  Seu mundo aberto (slot {currentSlot}, nível {s.level}, {s.buildings.length} construções) pode continuar salvo:
+                  Seu mundo aberto (slot {currentSlot}, {s.creative ? "✦ criativo" : "🏭 normal"}, nível {s.level}, {s.buildings.length} construções) pode continuar salvo:
                   crie o novo mundo num slot vazio, ou apague o atual e recomece nele.
                 </p>
-                <div className="mt-3">{seedRow}</div>
+                <div className="mt-3 flex flex-col gap-3">
+                  {modePicker}
+                  {seedRow}
+                </div>
                 <div className="mt-4 flex flex-col gap-2">
                   {slots.length < MAX_SLOTS && (
                     <button
                       type="button"
                       aria-label="Novo mundo em slot vazio, mantendo o atual"
+                      disabled={!canCreateWorld || slotBusy}
                       onClick={() => {
+                        if (pendingCreative === null || !seedValid) return;
                         const empty = Array.from({ length: MAX_SLOTS }, (_, i) => i + 1).find(
                           (slot) => !slots.some((entry) => entry.slot === slot),
                         );
-                        if (empty) void createInSlot(empty);
+                        if (empty) void createInSlot(empty, pendingCreative);
                       }}
-                      className="w-full rounded-xl border-2 border-black/70 bg-[#c9a227] px-4 py-3 text-[15px] font-black text-black active:translate-y-0.5"
+                      className="w-full rounded-xl border-2 border-black/70 bg-[#c9a227] px-4 py-3 text-[15px] font-black text-black active:translate-y-0.5 disabled:opacity-40"
                     >
                       🌱 Novo mundo em slot vazio (mantém o atual)
                     </button>
@@ -5789,12 +6276,80 @@ export function App() {
                   <button
                     type="button"
                     aria-label="Apagar o mundo atual e recomeçar nele"
-                    onClick={() => { gameAudio.unlock(); gameAudio.select(); newWorld(true); }}
-                    className="action-btn w-full !bg-[#e5484d] !py-3 !text-white"
+                    disabled={!canCreateWorld}
+                    onClick={() => {
+                      if (pendingCreative === null || !seedValid) return;
+                      gameAudio.unlock();
+                      gameAudio.select();
+                      newWorld(true, currentSlotRef.current, pendingCreative);
+                    }}
+                    className="action-btn w-full !bg-[#e5484d] !py-3 !text-white disabled:opacity-40"
                   >
                     Apagar o atual e recomeçar
                   </button>
                   <button type="button" aria-label="Cancelar novo jogo" onClick={() => setTitlePanel(null)} className="action-btn w-full !py-3">Cancelar</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* painel: novo mundo — escolha de modo (definitiva) + seed */}
+          {titlePanel === "newWorld" && newWorldSlot !== null && (
+            <div data-pad-scope className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Novo mundo: escolher modo e seed">
+              <div className="my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-lg font-bold">🌱 Novo mundo</h2>
+                  <button
+                    type="button"
+                    aria-label="Cancelar novo mundo"
+                    onClick={() => setTitlePanel(newWorldReturn)}
+                    className="hud-btn"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <p className="mt-1 text-[12.5px] leading-snug text-white/65">
+                  {newWorldReturn === "saves"
+                    ? `O novo mundo nasce no slot ${newWorldSlot}; os outros mundos continuam salvos.`
+                    : "Sua primeira fábrica nasce aqui."}{" "}
+                  Escolha o modo e a seed antes de começar.
+                </p>
+                <div className="mt-3 flex flex-col gap-3">
+                  {modePicker}
+                  {seedRow}
+                </div>
+                <div className="mt-4 flex flex-col gap-2">
+                  <button
+                    type="button"
+                    aria-label={
+                      pendingCreative === null
+                        ? "Criar mundo: escolha Normal ou Criativo primeiro"
+                        : `Criar mundo ${pendingCreative ? "criativo" : "normal"} com a seed ${seedDraft} e começar`
+                    }
+                    disabled={!canCreateWorld || slotBusy}
+                    data-pad-primary
+                    onClick={() => {
+                      if (pendingCreative === null || !seedValid) return;
+                      gameAudio.unlock();
+                      gameAudio.select();
+                      if (newWorldSlot === currentSlotRef.current && !hasSave) {
+                        newWorld(true, newWorldSlot, pendingCreative);
+                      } else {
+                        void createInSlot(newWorldSlot, pendingCreative);
+                      }
+                    }}
+                    className="w-full rounded-xl border-2 border-black/70 bg-[#c9a227] px-4 py-3.5 text-[16px] font-black text-black shadow-[0_4px_0_rgba(0,0,0,0.6)] active:translate-y-0.5 disabled:opacity-40"
+                  >
+                    🌱 Criar mundo e começar
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Cancelar e voltar"
+                    onClick={() => setTitlePanel(newWorldReturn)}
+                    className="action-btn w-full !py-3"
+                  >
+                    Cancelar
+                  </button>
                 </div>
               </div>
             </div>

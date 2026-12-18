@@ -1,16 +1,16 @@
 {
   "game": "BoxFactory",
-  "version": "v8-mundo-procedural-lagos-dpad-mapa",
+  "version": "v9-solar-baterias-gelo-itens-acelerador-final-modo-seed",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
   "originalFiles": 21,
   "binaryAssets": 0,
-  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css verbatim (sha256 do manifesto; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage com 6 slots, slot 1 = chave antiga, bootstrap Vite, safe-area).",
+  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css verbatim (sha256 do manifesto; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage com 6 slots, slot 1 = chave antiga, listSlots com worldSeed e creative, bootstrap Vite, safe-area).",
   "originalSha256": {
-    "client/src/App.tsx": "951635220cb92db23558fae5afcb373a5ae6cc12684db61585d4adf8e64ea7b0",
-    "client/src/game.ts": "51662569c6a3e7bf9e424458cb829f2b73f18b44bce003e8d98aaa15f3d6d441",
-    "client/src/sim.ts": "d7b34fd04fb0b615ce71b77dda5aa8c7347973177c3a5d790af8a7057ca945b5",
-    "client/src/render.ts": "fd361a4f153d20665ebfe22d2867219c4a9e0a679aa72d5bc84ca9fb562403ff",
-    "client/src/audio.ts": "cc9ad02f823afd183920497dc7d418cc633c98680a6fb03eccc08778e5a07e00",
+    "client/src/App.tsx": "f43a376a548a9a8e9250390f7a79506709fa9749dab3cbe07d3527257fc495d5",
+    "client/src/game.ts": "5821a7827d0b0b0f00100e49fa626ea4ef17b5482b44b75b8c8837a97d4416ac",
+    "client/src/sim.ts": "79554f53f63516f54e209204bca894161462f37cd7a2346540bea990d46ebfe2",
+    "client/src/render.ts": "d00d084fcbaf1634a6b9ef76d1e3303226a0aba93102abe4d60ce05d2144f875",
+    "client/src/audio.ts": "1cf7316c52c42e4f60311ee3fabf8e67867bdc35fb56ad83fa1bb97007e5f7cc",
     "client/src/theme.css": "797d9f8510f257433fa7aac27e9b6fd32f90a9fc68d9a2683fdae5800e578705",
     "client/src/gamepad.ts": "457340b7c0784c7a2de14b573cbb7e6cec4319171c434247e563a577379160a2"
   }

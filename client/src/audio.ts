@@ -47,6 +47,9 @@ const MACHINE_VOICE: Record<string, { voice: string; radius: number; base: numbe
   fusionReactor: { voice: "reactor", radius: 11, base: 0.030 },
   voidGenerator: { voice: "reactor", radius: 12, base: 0.032 },
   dronePad: { voice: "assembler", radius: 7, base: 0.014 },
+  crusher: { voice: "miner", radius: 7, base: 0.024 },
+  arcFurnace: { voice: "furnace", radius: 7, base: 0.026 },
+  particleAccelerator: { voice: "reactor", radius: 12, base: 0.030 },
 };
 
 class GameAudio {

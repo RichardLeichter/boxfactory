@@ -2,26 +2,31 @@
 // Per-tick lookup maps keep hundreds of belts/items cheap on a phone.
 
 import {
-  ACCUMULATOR_CAPACITY,
+  SOLAR_PEAK_MW,
   BIG_TANK_CAPACITY,
   ROBOT_HOME,
   SILO_CAPACITY,
   STATION_CAPACITY,
   TRAIN_CAPACITY,
+  ACCELERATOR_RECIPES,
   ADVANCED_RECIPES,
+  ARC_FURNACE_RECIPES,
   ASSEMBLER_RECIPES,
   CONSTRUCTOR_RECIPES,
+  CRUSHER_RECIPES,
   DIR_VEC,
   FURNACE_RECIPES,
   PIPE_CAPACITY,
   REFINERY_RECIPES,
   TANK_CAPACITY,
+  VOID_BURN_SECONDS,
   accepts,
   buildingById,
   buildingCells,
   buildingCenter,
   computePowerNetworks,
   countDelivery,
+  extractorSpeed,
   deliver,
   firstItem,
   fluidSourcePurity,
@@ -30,6 +35,9 @@ import {
   nodePurity,
   robotLimit,
   setWorldSeed,
+  solarFactor,
+  storageCapacity,
+  storageChargeMw,
   terrainAt,
   totalOf,
   type Belt,
@@ -132,7 +140,7 @@ function tryPush(s: GameState, ev: SimEvents, idx: Index, b: Building): void {
 }
 
 function tickGenerator(b: Building, dt: number): void {
-  const burnTime = b.kind === "voidGenerator" ? 60 : b.kind === "fusionReactor" ? 45 : b.kind === "fuelGenerator" ? 20 : BURN_TIME;
+  let burnTime = b.kind === "voidGenerator" ? VOID_BURN_SECONDS : b.kind === "fusionReactor" ? 45 : b.kind === "fuelGenerator" ? 20 : BURN_TIME;
   if (b.burnLeft > 0) {
     b.burnLeft = Math.max(0, b.burnLeft - dt);
     b.state = "gerando energia";
@@ -140,6 +148,11 @@ function tickGenerator(b: Building, dt: number): void {
   if (b.burnLeft <= 0) {
     if (b.fuel > 0) {
       b.fuel -= 1;
+      // gelo na fusão: 1 gelo por cristal estica a queima 45s -> 60s
+      if (b.kind === "fusionReactor" && (b.input.ice ?? 0) > 0) {
+        b.input.ice = (b.input.ice ?? 0) - 1;
+        burnTime = 60;
+      }
       b.burnLeft = burnTime;
       b.state = "gerando energia";
     } else {
@@ -163,7 +176,7 @@ function tickMiner(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: num
     return;
   }
   b.state = factor < 1 ? "sobrecarga: lenta" : "minerando";
-  b.progress += dt * factor * nodePurity(b.x, b.y) * (b.level === 2 ? 2 : 1);
+  b.progress += dt * factor * nodePurity(b.x, b.y) * extractorSpeed(b.level);
   if (b.progress >= MINER_INTERVAL) {
     b.progress -= MINER_INTERVAL;
     b.output[b.resource] = (b.output[b.resource] ?? 0) + 1;
@@ -331,7 +344,7 @@ function tickExtractor(s: GameState, idx: Index, b: Building, dt: number, factor
   if (factor <= 0) { b.state = noPower; return; }
   if (b.oil >= 20) { b.state = fluid === "water" ? "sem saída p/ água" : "sem saída p/ petróleo"; return; }
   b.state = factor < 1 ? "sobrecarga: lenta" : fluid === "water" ? "bombeando água" : "bombeando petróleo";
-  b.progress += dt * factor * fluidSourcePurity(b.x, b.y, fluid);
+  b.progress += dt * factor * fluidSourcePurity(b.x, b.y, fluid) * extractorSpeed(b.level);
   if (b.progress >= 2) {
     b.progress -= 2;
     b.oil = Math.min(20, b.oil + 1);
@@ -466,11 +479,14 @@ function tickNuclear(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: n
   }
   if (totalOf(b.output) >= 20) { b.state = "resíduo aguardando saída"; return; }
   if (b.fuel <= 0) { b.state = "sem célula de urânio"; return; }
-  if (b.oil < 5) { b.state = "sem água de resfriamento"; return; }
+  // gelo substitui a água de resfriamento do ciclo (1 gelo, sem cano)
+  const useIce = (b.input.ice ?? 0) > 0;
+  if (!useIce && b.oil < 5) { b.state = "sem água de resfriamento"; return; }
   b.fuel -= 1;
-  b.oil -= 5;
+  if (useIce) b.input.ice = (b.input.ice ?? 0) - 1;
+  else b.oil -= 5;
   b.burnLeft = 60;
-  b.state = "gerando energia";
+  b.state = useIce ? "gerando energia · resfriado a gelo" : "gerando energia";
 }
 
 // ---------- cargo drones between pads (no collision, gentle flight) ----------
@@ -694,12 +710,24 @@ function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
     case "constructor": tickCrafter(s, ev, idx, b, dt, factor, CONSTRUCTOR_RECIPES, noPower); break;
     case "assembler": tickCrafter(s, ev, idx, b, dt, factor, ASSEMBLER_RECIPES, noPower); break;
     case "advancedAssembler": tickCrafter(s, ev, idx, b, dt, factor, ADVANCED_RECIPES, noPower); break;
+    case "particleAccelerator": tickCrafter(s, ev, idx, b, dt, factor, ACCELERATOR_RECIPES, noPower); break;
+    case "crusher": tickCrafter(s, ev, idx, b, dt, factor, CRUSHER_RECIPES, noPower); break;
+    case "arcFurnace": tickCrafter(s, ev, idx, b, dt, factor, ARC_FURNACE_RECIPES, noPower); break;
     case "silo": tickSilo(s, ev, idx, b, dt); break;
     case "powerPole":
     case "bigPowerPole":
       break; // state (rede X · MW) is set from the network pass in tick()
     case "nuclearReactor": tickNuclear(s, ev, idx, b, dt); break;
-    case "accumulator": b.state = `carga ${Math.floor(b.charge)}/${ACCUMULATOR_CAPACITY}`; break;
+    case "accumulator":
+    case "batteryBank":
+    case "batteryBank2":
+      b.state = `carga ${Math.floor(b.charge)}/${storageCapacity(b.kind)}`;
+      break;
+    case "solarPanel": {
+      const mw = SOLAR_PEAK_MW * solarFactor(s);
+      b.state = mw < 0.5 ? "noite: sem geração" : `gerando ${Math.round(mw)} MW de sol`;
+      break;
+    }
     case "storageTerminal": b.state = "armazenando"; break;
     case "wasteStorage": b.state = `resíduo ${totalOf(b.storage)}/500`; break;
     case "splitter": {
@@ -904,7 +932,7 @@ function robotFindTask(s: GameState, robot: Robot): void {
   // 2) full machine output -> storage
   const full = s.buildings
     .filter((b) => {
-      const kinds: BuildingKind[] = ["miner", "furnace", "constructor", "assembler", "advancedAssembler", "refinery", "nuclearReactor"];
+      const kinds: BuildingKind[] = ["miner", "furnace", "constructor", "assembler", "advancedAssembler", "particleAccelerator", "refinery", "nuclearReactor", "crusher", "arcFurnace"];
       return kinds.includes(b.kind) && !takenSources.has(b.id) &&
         (totalOf(b.output) >= 8 || b.state === "saída cheia") && totalOf(b.output) > 0;
     })
@@ -1254,7 +1282,7 @@ function tickTrains(s: GameState, ev: SimEvents, dt: number): void {
  */
 export function tick(s: GameState, ev: SimEvents, dt: number): void {
   if (dt <= 0) return;
-  setWorldSeed(s.worldSeed);
+  setWorldSeed(s.worldSeed, s.iceWorld);
   s.playSeconds += dt;
   const explore = Math.hypot(s.camera.x - 8.5, s.camera.y - 8.5);
   if (explore > s.maxExplore) s.maxExplore = explore;
@@ -1276,23 +1304,28 @@ export function tick(s: GameState, ev: SimEvents, dt: number): void {
   const powerOf = (b: Building) =>
     nets.byBuilding.get(b.id) ?? { networkId: null, connected: false, factor: 0 };
   for (const net of nets.networks) {
-    // accumulators of this network: charge from surplus, drain on deficit
-    const accs = net.accumulatorIds
+    // storage of this network (batteries + accumulators): charge from
+    // surplus at each unit's own rate, drain on deficit. Soft factors
+    // (0.6 in / 0.85 out) keep it gentle; nothing is ever lost punitively.
+    const storages = net.storageIds
       .map((id) => buildingById(s, id))
       .filter((b): b is Building => Boolean(b));
-    if (accs.length) {
+    if (storages.length) {
       const surplus = net.capacity - net.discharge - net.demand;
       if (surplus > 0) {
-        let budget = Math.min(surplus, 50 * accs.length) * dt * 0.6;
-        for (const acc of accs) {
+        const rateCap = storages.reduce((sum, b) => sum + storageChargeMw(b.kind), 0);
+        let budget = Math.min(surplus, rateCap) * dt * 0.6;
+        for (const acc of storages) {
           if (budget <= 0) break;
-          const add = Math.min(ACCUMULATOR_CAPACITY - acc.charge, budget);
-          acc.charge += add;
-          budget -= add;
+          const add = Math.min(storageCapacity(acc.kind) - acc.charge, budget, storageChargeMw(acc.kind) * dt * 0.6);
+          if (add > 0) {
+            acc.charge += add;
+            budget -= add;
+          }
         }
       } else if (net.discharge > 0) {
         let drain = net.discharge * dt * 0.85;
-        for (const acc of accs) {
+        for (const acc of storages) {
           if (drain <= 0) break;
           const take = Math.min(acc.charge, drain);
           acc.charge -= take;

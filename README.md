@@ -8,7 +8,10 @@ Jogo de fábrica em blocos, visão de cima: extraia minério, ligue esteiras e m
 - **Fornalha** — funde minério em lingote (ferro, cobre, ouro, titânio).
 - **Construtora** — fabrica a receita escolhida no painel: placa, fio, parafuso, placa reforçada, cabo, estrutura modular, circuitos.
 - **Montadora** — receitas de 3 ingredientes: liga de titânio, célula de urânio, bateria, computador quântico.
-- **Montadora avançada** — antimatéria e o Núcleo da Fábrica (nível 7).
+- **Montadora avançada** — o Núcleo da Fábrica (nível 7).
+- **Triturador** — minério vira pó, que rende mais lingotes na fornalha.
+- **Fornalha de arco** — aço e vidro temperado.
+- **Acelerador de partículas** — matéria exótica, cristal e lente viram antimatéria (nível 7).
 - **Refinaria** — petróleo vira plástico, borracha ou combustível.
 - **Bomba d'água** — na margem de um lago, enche os canos.
 - **Extrator de petróleo** — sobre um lago de petróleo, bombeia para canos e tanques.
@@ -19,7 +22,8 @@ Jogo de fábrica em blocos, visão de cima: extraia minério, ligue esteiras e m
 - **Reator nuclear (N5)** — 250 MW com célula de urânio e água de resfriamento; deixa resíduo.
 - **Reator de fusão (N6)** — 600 MW queimando cristal de energia.
 - **Gerador do vazio (N7)** — 1.500 MW queimando antimatéria.
-- **Acumulador de energia** — guarda o excedente da rede e devolve até 120 MW quando ela aperta.
+- **Painel solar (N3)** — até 25 MW ao meio-dia, zero à noite.
+- **Bateria N1/N2/N3** — guarda o excedente da rede e devolve quando ela aperta; a N3 devolve até 120 MW.
 - **Poste de energia** — máquinas dentro do raio funcionam se o poste estiver ligado por cabo a um gerador. O poste grande tem raio e alcance maiores.
 - **Cabo de energia** — liga postes e geradores, formando redes separadas com produção e consumo próprios.
 - **Esteira** — arraste traçando o caminho, com curvas; níveis 2, 3 e 4 são mais rápidos.

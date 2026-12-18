@@ -69,6 +69,7 @@ export const api = {
     slots: Array<{
       slot: number;
       worldSeed: number;
+      creative: boolean;
       name: string | null;
       updatedAt: string;
       level: number;
@@ -82,18 +83,21 @@ export const api = {
       const data = readSlot(slot);
       if (data.state === null) continue;
       let worldSeed = 0;
+      let creative = false;
       let level = 1;
       let buildings = 0;
       let playSeconds = 0;
       try {
         const parsed = JSON.parse(data.state) as {
           worldSeed?: unknown;
+          creative?: unknown;
           level?: unknown;
           buildings?: unknown;
           playSeconds?: unknown;
         };
         if (typeof parsed.worldSeed === "number" && parsed.worldSeed > 0)
           worldSeed = Math.floor(parsed.worldSeed);
+        if (parsed.creative === true) creative = true;
         if (typeof parsed.level === "number") level = parsed.level;
         if (Array.isArray(parsed.buildings)) buildings = parsed.buildings.length;
         if (typeof parsed.playSeconds === "number") playSeconds = parsed.playSeconds;
@@ -103,6 +107,7 @@ export const api = {
       slots.push({
         slot,
         worldSeed,
+        creative,
         name: data.name,
         updatedAt: data.updatedAt ?? new Date(0).toISOString(),
         level,
