@@ -29,6 +29,7 @@ Jogo de fábrica em blocos, visão de cima: extraia minério, ligue esteiras e m
 - **Esteira** — arraste traçando o caminho, com curvas; níveis 2, 3 e 4 são mais rápidos.
 - **Divisor de esteira** — uma entrada repartida para três saídas.
 - **Misturador de esteira** — até três entradas juntadas numa saída.
+- **Elevador de carga** — esteira ou cano elevado que cruza outra linha por cima, sem misturar.
 - **Cano** — leva água ou petróleo (sem misturar) entre bomba/extrator, tanques, refinaria e geradores.
 - **Baú de armazenamento** — guarda itens da esteira; o estoque paga construções.
 - **Silo grande** — 2×2, guarda até 5.000 itens e devolve pela saída.

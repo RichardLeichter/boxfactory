@@ -1,17 +1,18 @@
 {
   "game": "BoxFactory",
-  "version": "v12-zoom-numeros-pares-centrais-toque-exato",
+  "version": "v13-canos-elevador-manual",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
   "originalFiles": 21,
   "binaryAssets": 0,
-  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css verbatim (sha256 do manifesto; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage com 6 slots, slot 1 = chave antiga, listSlots com worldSeed e creative, bootstrap Vite, safe-area).",
+  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css/manual.tsx verbatim (sha256 do manifesto; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage com 6 slots, slot 1 = chave antiga, listSlots com worldSeed e creative, bootstrap Vite, safe-area).",
   "originalSha256": {
-    "client/src/App.tsx": "bc88620b9727d97de3713e76eb5652508ca3d874bf93b9a95163b424331ddbca",
-    "client/src/game.ts": "db73b6e46b8647b5ea703b539fa19f93f63d9386af87d62ec68cee1a8e1c0314",
-    "client/src/sim.ts": "94e5595b747a5b3c7d3c4bf1d932998b1f4f4c318af9be3cb8f510188446975a",
-    "client/src/render.ts": "c8a7029251f78b5fb7a6cfac95dec959f7ead12ced067ad777c0030c52498fa4",
+    "client/src/App.tsx": "c1f89af67835841d7c2744d20b043185eba84fabbf43cbc2920373877e82dfd0",
+    "client/src/game.ts": "301c75d522c7ead1918e3af8d036e0dada1876cae49fca61974128ff6dd7ebca",
+    "client/src/sim.ts": "c256c2bebb9d6e047ac0e3bba51cc32987333de47f8b84dbd23e9661a9a8290a",
+    "client/src/render.ts": "10971fd0b025138bbda88eae2f31c144732c1fafad0620405a39193256bfd1d3",
     "client/src/audio.ts": "1cf7316c52c42e4f60311ee3fabf8e67867bdc35fb56ad83fa1bb97007e5f7cc",
-    "client/src/theme.css": "80280254d34aa39be18b1aa325b50e888b51c736b1388b49b684ac9da81d42c3",
-    "client/src/gamepad.ts": "6b11299ea7411b6cef9da046b5f4d61698f8b8240462c2c8f84579b03a12b1bc"
+    "client/src/theme.css": "d6b40f980b0f60d0247a8582f4a67239500ed47b60f4ee646922a0d10f93e189",
+    "client/src/gamepad.ts": "6b11299ea7411b6cef9da046b5f4d61698f8b8240462c2c8f84579b03a12b1bc",
+    "client/src/manual.tsx": "196ef60a5c8b3570717541530d5571fe0ca58c5b3f8dd1fbb45d03fe6428e026"
   }
 }

@@ -11,6 +11,7 @@ import {
   ASSEMBLER_RECIPES,
   BELT3_UPGRADE_COST,
   BELT4_UPGRADE_COST,
+  BELT_BRIDGE_COST,
   BELT_COST,
   BELT_UPGRADE_COST,
   BIOME_LABEL,
@@ -33,6 +34,7 @@ import {
   LEVELS,
   LEVEL2_RECIPES,
   MISSIONS,
+  PIPE_BRIDGE_COST,
   PIPE_COST,
   RECIPE_GATE,
   SILO_CAPACITY,
@@ -57,9 +59,11 @@ import {
   canPumpWaterAt,
   canPasteBlueprint,
   canPlaceBelt,
+  canPlaceBeltBridge,
   canPlaceBuilding,
   canPlaceFloor,
   canPlacePipe,
+  canPlacePipeBridge,
   canPlaceRail,
   extractorMw,
   extractorSpeed,
@@ -147,6 +151,7 @@ import {
 import { BELT_SPEED, tick } from "./sim";
 import { aimAnchor, drawOverviewStatic, drawWorld, isOverviewZoom, screenToWorld, worldToScreen, type Ghost } from "./render";
 import { gameAudio } from "./audio";
+import { Manual } from "./manual";
 import {
   PAD,
   PAD_MANUAL,
@@ -167,7 +172,9 @@ type Tool =
   | "belt2"
   | "belt3"
   | "belt4"
+  | "beltBridge"
   | "pipe"
+  | "pipeBridge"
   | "rail"
   | "floor"
   | "blueprintSelect"
@@ -213,6 +220,8 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   storageTerminal: { label: "Central de estoque", short: "Central", tip: "Todas as centrais se comunicam: mesmo estoque em qualquer central, mesmo longe. No painel: despejar todos os baús aqui, retirar itens e ligar a saída pela seta." },
   wasteStorage: { label: "Depósito de resíduo", short: "Resíduo", tip: "Guarda até 500 resíduos nucleares. Leve o resíduo do reator até ele por esteira." },
   pipe: { label: "Cano", short: "Cano", tip: "Arraste traçando o caminho. Leva água ou petróleo (não mistura). Ligue bomba/extrator, tanque e geradores/refinaria." },
+  beltBridge: { label: "Elevador de carga (esteira)", short: "Elevador", tip: "Nível 2: arraste traçando por cima de outra esteira, cano ou trilho — os itens sobem, cruzam sem misturar e descem do outro lado. Comece onde a esteira do chão termina (ou direto da máquina) e termine sobre a continuação." },
+  pipeBridge: { label: "Elevador de cano", short: "Elev. cano", tip: "Arraste traçando por cima de outro cano, esteira ou trilho — o fluido cruza elevado sem misturar com o de baixo. Ligue nas pontas em cano do chão, tanque ou máquina, no sentido do traçado." },
   floor: { label: "Piso de fábrica", short: "Piso", tip: "Arraste para pintar o chão da base. Fica embaixo de máquinas e esteiras." },
   waterPump: { label: "Bomba d'água", short: "Bomba", tip: "Na margem ou dentro de um lago de água (azul). Energia N1 começa aqui." },
   hydroGenerator: { label: "Gerador a água (N1)", short: "Água", tip: "15 MW na margem ou dentro do lago azul (ou no poço), gerando direto da água. Longe, recebe por cano. Ligue um cabo dele até um poste." },
@@ -233,8 +242,8 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
 const CATEGORIES: Array<{ id: Category; label: string; short: string; tools: string[] }> = [
   { id: "machines", label: "Máquinas", short: "Máq.", tools: ["move", "miner", "furnace", "crusher", "constructor", "arcFurnace", "chest", "silo", "storageTerminal", "delivery"] },
   { id: "energy", label: "Energia", short: "Energia", tools: ["move", "powerPole", "cable", "bigPowerPole", "hydroGenerator", "generator", "oilGenerator", "solarPanel", "fuelGenerator", "batteryBank", "batteryBank2", "accumulator"] },
-  { id: "belts", label: "Transporte", short: "Transp.", tools: ["move", "belt", "belt2", "belt3", "belt4", "splitter", "merger", "dronePad", "rail", "trainStation"] },
-  { id: "fluids", label: "Fluidos", short: "Fluidos", tools: ["move", "waterPump", "pipe", "tank", "bigTank", "extractor", "refinery"] },
+  { id: "belts", label: "Transporte", short: "Transp.", tools: ["move", "belt", "belt2", "belt3", "belt4", "beltBridge", "splitter", "merger", "dronePad", "rail", "trainStation"] },
+  { id: "fluids", label: "Fluidos", short: "Fluidos", tools: ["move", "waterPump", "pipe", "pipeBridge", "tank", "bigTank", "extractor", "refinery"] },
   { id: "advanced", label: "Avançado", short: "Avanç.", tools: ["move", "assembler", "advancedAssembler", "particleAccelerator", "nuclearReactor", "fusionReactor", "voidGenerator", "wasteStorage"] },
   { id: "edit", label: "Editar", short: "Editar", tools: ["move", "relocate", "demolish", "blueprint", "floor", "lamp", "fence", "sign"] },
   { id: "extra", label: "Extra", short: "Extra", tools: ["move", "progress", "report", "orders", "achievements", "robot", "dpad", "sound", "daynight"] },
@@ -278,6 +287,8 @@ function toolCost(id: string): Cost | null {
   if (id === "belt3") return BELT_COST[3];
   if (id === "belt4") return BELT_COST[4];
   if (id === "pipe") return PIPE_COST;
+  if (id === "beltBridge") return BELT_BRIDGE_COST;
+  if (id === "pipeBridge") return PIPE_BRIDGE_COST;
   if (id === "rail") return RAIL_COST;
   if (id === "floor") return FLOOR_COST;
   if (id === "cable") return { copperWire: 1 };
@@ -335,6 +346,10 @@ function ToolIcon({ tool }: { tool: string }) {
       return (<svg {...p}><path d="M2 17h20M2 21h20M4 6l6 6-6 6M11 6l6 6-6 6M18 6l4 6-4 6" /></svg>);
     case "pipe":
       return (<svg {...p}><path d="M3 9h13a5 5 0 0 1 5 5v7M3 15h7a5 5 0 0 1 5 5M3 9v6M21 15v6" /></svg>);
+    case "beltBridge":
+      return (<svg {...p}><path d="M3 20h18M7 20v-5M17 20v-5M4 15c3-4 13-4 16 0M8 10l4 3 4-3M5 15h14" /></svg>);
+    case "pipeBridge":
+      return (<svg {...p}><path d="M3 20h18M7 20v-6M17 20v-6M3 11h7a4 4 0 0 1 4 4v2M3 6h7a4 4 0 0 1 4 4M14 17h7M14 12h7" /></svg>);
     case "rail":
       return (<svg {...p}><path d="M8 3v18M16 3v18M5 7h14M5 12h14M5 17h14" /></svg>);
     case "trainStation":
@@ -420,7 +435,7 @@ function ToolIcon({ tool }: { tool: string }) {
 const TUTORIAL = [
   {
     title: "Bem-vindo ao BoxFactory!",
-    body: "Um jogo calmo de montar máquinas. Arraste com a ferramenta Mover para passear e use pinça ou os botões +/− para zoom — afastando até o mapa todo (o botão ⤢ faz isso), o jogo entra na visão de números: o mapa vira um fundo leve e só os números continuam (energia, produção, construções e alertas), sem travar nem em tela grande. Aproxime o zoom e o mapa volta. Os nós de minério são pedra com manchas: bege é ferro, preto é carvão, laranja é cobre. Longe da base os nós são puros e bem mais rápidos.",
+    body: "Um jogo calmo de montar máquinas. Arraste com a ferramenta Mover para passear e use pinça para zoom, ou toque no ▼ à esquerda para abrir os botões +/− — afastando até o mapa todo (o botão ⤢ faz isso), o jogo entra na visão de números: o mapa vira um fundo leve e só os números continuam (energia e itens por minuto), sem travar nem em tela grande. Aproxime o zoom e o mapa volta. Os nós de minério são pedra com manchas: bege é ferro, preto é carvão, laranja é cobre. Longe da base os nós são puros e bem mais rápidos.",
   },
   {
     title: "Construindo (com custo suave)",
@@ -428,7 +443,7 @@ const TUTORIAL = [
   },
   {
     title: "Esteiras, divisor e misturador",
-    body: "Arraste a Esteira traçando o caminho, com curvas. A Esteira N2 (trilhos laranja) é 2× mais rápida e melhora trechos antigos arrastando por cima. O Divisor reparte uma linha em até três; o Misturador junta até três numa só — perfeito para receitas com dois ingredientes. Junção em T também funciona: se a máquina da frente encher, o item desvia sozinho pelo ramo do lado (setinha dourada), em vez de travar a linha.",
+    body: "Arraste a Esteira traçando o caminho, com curvas. A Esteira N2 (trilhos laranja) é 2× mais rápida e melhora trechos antigos arrastando por cima. O Divisor reparte uma linha em até três; o Misturador junta até três numa só — perfeito para receitas com dois ingredientes. Junção em T também funciona: se a máquina da frente encher, o item desvia sozinho pelo ramo do lado, em vez de travar a linha.",
   },
   {
     title: "Receitas em cadeia",
@@ -640,11 +655,11 @@ export function App() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   /** two-tap confirmation for "despejar todos os baús na central" */
   const [confirmDumpChests, setConfirmDumpChests] = useState(false);
-  const [selectedBelt, setSelectedBelt] = useState<{ x: number; y: number } | null>(null);
+  const [selectedBelt, setSelectedBelt] = useState<{ x: number; y: number; elev?: boolean } | null>(null);
   const [paused, setPausedState] = useState(false);
   const [speed, setSpeedState] = useState(1);
   const [overlay, setOverlay] = useState<
-    null | "help" | "production" | "menu" | "confirmNew" | "blueprints" | "blueprintName"
+    null | "help" | "manual" | "production" | "menu" | "confirmNew" | "blueprints" | "blueprintName"
     | "progress" | "orders" | "achievements" | "report" | "ending"
   >(null);
   const [tutorialStep, setTutorialStep] = useState<number | null>(null);
@@ -688,6 +703,10 @@ export function App() {
     overviewRef.current = v;
     setOverviewState(v);
   };
+  /** side map menu (zoom / fit / home / maximize column): always starts
+      minimized behind a single ▼ button to save screen, mainly on the
+      phone; session-only state, never saved into the world */
+  const [sideMenuOpen, setSideMenuOpen] = useState(false);
   /** signature of the last static overview snapshot drawn; while it
       matches, the canvas is not touched at all between frames */
   const overviewDrawnRef = useRef("");
@@ -716,7 +735,7 @@ export function App() {
   const overlayRef = useRef<typeof overlay>(null);
   const categoryRef = useRef<Category>("machines");
   const tutorialStepRef = useRef<number | null>(null);
-  const selectedBeltRef = useRef<{ x: number; y: number } | null>(null);
+  const selectedBeltRef = useRef<{ x: number; y: number; elev?: boolean } | null>(null);
   useEffect(() => {
     showTitleRef.current = showTitle;
     titlePanelRef.current = titlePanel;
@@ -800,21 +819,23 @@ export function App() {
         }),
       };
     };
-    const diffByCell = <T extends { x: number; y: number }>(prev: T[], now: T[]) => {
-      const prevMap = new Map(prev.map((o) => [keyOf(o.x, o.y), o]));
-      const nowMap = new Map(now.map((o) => [keyOf(o.x, o.y), o]));
+    const layerKeyOf = (o: { x: number; y: number; elev?: boolean }) => `${o.x},${o.y},${o.elev === true ? 1 : 0}`;
+    const diffByCell = <T extends { x: number; y: number; elev?: boolean }>(prev: T[], now: T[], layered = false) => {
+      const k = layered ? layerKeyOf : (o: T) => keyOf(o.x, o.y);
+      const prevMap = new Map(prev.map((o) => [k(o), o]));
+      const nowMap = new Map(now.map((o) => [k(o), o]));
       return {
-        added: now.filter((o) => !prevMap.has(keyOf(o.x, o.y))).map((o) => keyOf(o.x, o.y)),
-        removed: prev.filter((o) => !nowMap.has(keyOf(o.x, o.y))),
+        added: now.filter((o) => !prevMap.has(k(o))).map((o) => k(o)),
+        removed: prev.filter((o) => !nowMap.has(k(o))),
         modified: prev.filter((o) => {
-          const cur = nowMap.get(keyOf(o.x, o.y));
+          const cur = nowMap.get(k(o));
           return cur && JSON.stringify(cur) !== JSON.stringify(o);
         }),
       };
     };
     const b = diffById(before.buildings, s.buildings);
-    const belts = diffByCell(before.belts, s.belts);
-    const pipes = diffByCell(before.pipes, s.pipes);
+    const belts = diffByCell(before.belts, s.belts, true);
+    const pipes = diffByCell(before.pipes, s.pipes, true);
     const rails = diffByCell(before.rails, s.rails);
     const cables = diffById(before.cables, s.cables);
     const beforeItems = new Map(before.items.map((i) => [i.id, i]));
@@ -886,7 +907,7 @@ export function App() {
       const size = buildingSize(rb.kind);
       for (let dy = 0; dy < size; dy++) {
         for (let dx = 0; dx < size; dx++) {
-          if (buildingAt(s, rb.x + dx, rb.y + dy) || beltAt(s, rb.x + dx, rb.y + dy) || pipeAt(s, rb.x + dx, rb.y + dy)) {
+          if (buildingAt(s, rb.x + dx, rb.y + dy) || beltAt(s, rb.x + dx, rb.y + dy) || beltAt(s, rb.x + dx, rb.y + dy, true) || pipeAt(s, rb.x + dx, rb.y + dy) || pipeAt(s, rb.x + dx, rb.y + dy, true)) {
             gameAudio.error();
             showToast("Não dá para desfazer: o lugar já está ocupado.");
             return;
@@ -906,7 +927,7 @@ export function App() {
       for (let dy = 0; dy < size; dy++) {
         for (let dx = 0; dx < size; dx++) {
           const occupant = buildingAt(s, mb.x + dx, mb.y + dy);
-          if ((occupant && occupant.id !== mb.id) || beltAt(s, mb.x + dx, mb.y + dy) || pipeAt(s, mb.x + dx, mb.y + dy)) {
+          if ((occupant && occupant.id !== mb.id) || beltAt(s, mb.x + dx, mb.y + dy) || beltAt(s, mb.x + dx, mb.y + dy, true) || pipeAt(s, mb.x + dx, mb.y + dy) || pipeAt(s, mb.x + dx, mb.y + dy, true)) {
             gameAudio.error();
             showToast("Não dá para desfazer: o lugar de origem já está ocupado.");
             return;
@@ -950,22 +971,23 @@ export function App() {
       }
     }
     const addedBelts = new Set(record.addedBeltKeys);
-    for (const item of s.items.filter((i) => addedBelts.has(`${i.x},${i.y}`))) {
+    const itemLayerKey = (i: { x: number; y: number; elev?: boolean }) => `${i.x},${i.y},${i.elev === true ? 1 : 0}`;
+    for (const item of s.items.filter((i) => addedBelts.has(itemLayerKey(i)))) {
       grantItems(s, { [item.item]: 1 } as Cost);
     }
-    s.items = s.items.filter((i) => !addedBelts.has(`${i.x},${i.y}`));
-    s.belts = s.belts.filter((belt) => !addedBelts.has(`${belt.x},${belt.y}`));
+    s.items = s.items.filter((i) => !addedBelts.has(itemLayerKey(i)));
+    s.belts = s.belts.filter((belt) => !addedBelts.has(itemLayerKey(belt)));
     for (const mb of record.modifiedBelts) {
-      const cur = beltAt(s, mb.x, mb.y);
+      const cur = beltAt(s, mb.x, mb.y, mb.elev === true);
       if (cur) { cur.tier = mb.tier; cur.dir = mb.dir; }
     }
     for (const rb of record.removedBelts) {
-      if (!beltAt(s, rb.x, rb.y)) s.belts.push(cloneJson(rb));
+      if (!beltAt(s, rb.x, rb.y, rb.elev === true)) s.belts.push(cloneJson(rb));
     }
     const addedPipes = new Set(record.addedPipeKeys);
-    s.pipes = s.pipes.filter((pp) => !addedPipes.has(`${pp.x},${pp.y}`));
+    s.pipes = s.pipes.filter((pp) => !addedPipes.has(itemLayerKey(pp)));
     for (const rp of record.removedPipes) {
-      if (!pipeAt(s, rp.x, rp.y)) s.pipes.push(cloneJson(rp));
+      if (!pipeAt(s, rp.x, rp.y, rp.elev === true)) s.pipes.push(cloneJson(rp));
     }
     const addedRails = new Set(record.addedRailKeys);
     s.rails = s.rails.filter((r) => !addedRails.has(`${r.x},${r.y}`));
@@ -1325,9 +1347,12 @@ export function App() {
       overviewDrawnRef.current = "";
       const tier = (toolRef.current === "belt4" ? 4 : toolRef.current === "belt3" ? 3 : toolRef.current === "belt2" ? 2 : 1) as 1 | 2 | 3 | 4;
       const preview = beltPathRef.current.length
-        ? pathToBelts(beltPathRef.current, dirRef.current, beltEndRef.current, tier)
+        ? pathToBelts(beltPathRef.current, dirRef.current, beltEndRef.current, tier, toolRef.current === "beltBridge")
         : null;
       const pipePreview = pipePathRef.current.length && toolRef.current === "pipe" ? [...pipePathRef.current] : null;
+      const pipeBridgePreview = pipePathRef.current.length && toolRef.current === "pipeBridge"
+        ? pathToPipeBridge(pipePathRef.current, dirRef.current)
+        : null;
       const railPreview = pipePathRef.current.length && toolRef.current === "rail" ? [...pipePathRef.current] : null;
       let bpPreview = null;
       if (toolRef.current === "blueprintPaste" && bpHoverRef.current) {
@@ -1376,6 +1401,7 @@ export function App() {
         ghost: ghostRef.current,
         beltPreview: preview,
         pipePreview,
+        pipeBridgePreview,
         railPreview,
         selectedId: selectedRef.current,
         showGrid: s.showGrid && toolRef.current !== "move",
@@ -1503,6 +1529,7 @@ export function App() {
       else if (key === "v") setTool("relocate");
       else if (key === "b") setTool("belt");
       else if (key === "p") setTool("pipe");
+      else if (key === "e") { setCategory("belts"); setTool("beltBridge"); }
       else if (key === "t") setTool("rail");
       else if (key === "m") setTool("move");
       else if (key === "h") {
@@ -2008,14 +2035,16 @@ export function App() {
       const existing = beltAt(s, x, y);
       const tier = t === "belt4" ? 4 : t === "belt3" ? 3 : t === "belt2" ? 2 : 1;
       valid = canPlaceBelt(s, x, y) && (!existing || existing.tier < tier || t === "belt");
-    } else if (t === "pipe") valid = canPlacePipe(s, x, y) && !pipeAt(s, x, y);
+    } else if (t === "beltBridge") valid = canPlaceBeltBridge(s, x, y) || Boolean(beltAt(s, x, y, true));
+    else if (t === "pipeBridge") valid = canPlacePipeBridge(s, x, y) || Boolean(pipeAt(s, x, y, true));
+    else if (t === "pipe") valid = canPlacePipe(s, x, y) && !pipeAt(s, x, y);
     else if (t === "rail") valid = canPlaceRail(s, x, y) && !railAt(s, x, y);
     else if (t === "floor") valid = canPlaceFloor(s, x, y);
     else if (t === "cable") {
       const node = buildingAt(s, x, y);
       valid = Boolean(node && isPowerNode(node.kind));
     }
-    else if (t === "demolish") valid = Boolean(buildingAt(s, x, y) || beltAt(s, x, y) || pipeAt(s, x, y) || railAt(s, x, y) || cableAtCell(s, x, y) || s.floors.includes(`${x},${y}`));
+    else if (t === "demolish") valid = Boolean(buildingAt(s, x, y) || beltAt(s, x, y) || beltAt(s, x, y, true) || pipeAt(s, x, y) || pipeAt(s, x, y, true) || railAt(s, x, y) || cableAtCell(s, x, y) || s.floors.includes(`${x},${y}`));
     else if (t === "relocate") {
       const carried = relocateRef.current
         ? s.buildings.find((b) => b.id === relocateRef.current?.id)
@@ -2096,7 +2125,7 @@ export function App() {
 
   function isBuildingTool(t: Tool): t is BuildingKind {
     return t !== "move" && t !== "cable" && t !== "belt" && t !== "belt2" && t !== "belt3" &&
-      t !== "belt4" && t !== "pipe" && t !== "rail" && t !== "floor" && t !== "demolish" && t !== "relocate" &&
+      t !== "belt4" && t !== "beltBridge" && t !== "pipe" && t !== "pipeBridge" && t !== "rail" && t !== "floor" && t !== "demolish" && t !== "relocate" &&
       t !== "blueprintSelect" && t !== "blueprintPaste";
   }
 
@@ -2225,7 +2254,7 @@ export function App() {
     applyDemolishPlan(s, plan);
     finishUndo(`demolição de ${plan.total} peça(s)`, before);
     if (selectedRef.current !== null && plan.buildingIds.includes(selectedRef.current)) setSelected(null);
-    setSelectedBelt((cur) => (cur && plan.beltKeys.includes(`${cur.x},${cur.y}`) ? null : cur));
+    setSelectedBelt((cur) => (cur && plan.beltKeys.includes(`${cur.x},${cur.y},${cur.elev === true ? 1 : 0}`) ? null : cur));
     gameAudio.demolish();
     if (plan.protectedBuildingIds.length) {
       showToast("Demolido ✓ · máquina grande protegida ficou de pé (toque direto nela para apagar).");
@@ -2271,7 +2300,7 @@ export function App() {
       else if (carried.kind === "extractor" && !canExtractOilAt(x, y)) showToast("Extrator só vai sobre ou na margem de um lago de petróleo (mancha preta).");
       else if (carried.kind === "waterPump" && !canPumpWaterAt(x, y)) showToast("Bomba só vai na margem ou dentro de um lago de água (azul).");
       else if (occupant && occupant.id !== carried.id) showToast("Lugar ocupado — escolha outro cantinho.");
-      else if (beltAt(s, x, y) || pipeAt(s, x, y)) showToast("Esteira/cano no caminho — eles ficam onde estão; escolha outra célula.");
+      else if (beltAt(s, x, y) || beltAt(s, x, y, true) || pipeAt(s, x, y) || pipeAt(s, x, y, true)) showToast("Esteira/cano/elevador no caminho — eles ficam onde estão; escolha outra célula.");
       else if (terrainAt(x, y) === "tree") showToast("Árvore no caminho.");
       else if (terrainAt(x, y) === "water") showToast("No lago só bomba e gerador a água.");
       else if (terrainAt(x, y) === "oilLake") showToast("Lago de petróleo: só extrator e gerador a óleo.");
@@ -2344,8 +2373,8 @@ export function App() {
       return;
     }
     gameAudio.error();
-    if (beltAt(s, x, y) || pipeAt(s, x, y)) {
-      showToast("Esteira e cano não movem — demola e refaz (reembolso total). Toque numa máquina ou baú.");
+    if (beltAt(s, x, y) || beltAt(s, x, y, true) || pipeAt(s, x, y) || pipeAt(s, x, y, true)) {
+      showToast("Esteira, cano e elevador não movem — demola e refaz (reembolso total). Toque numa máquina ou baú.");
     } else {
       showToast("Toque numa máquina, baú, silo, tanque, gerador ou poste para mover.");
     }
@@ -2521,11 +2550,14 @@ export function App() {
 
   const beltDragTo = (x: number, y: number) => {
     const s = gameRef.current;
+    const bridge = toolRef.current === "beltBridge";
+    const traceable = (cx: number, cy: number) =>
+      bridge ? canPlaceBeltBridge(s, cx, cy) || Boolean(beltAt(s, cx, cy, true)) : canPlaceBelt(s, cx, cy);
     beltEndRef.current = { x, y };
     const path = beltPathRef.current;
     const lastCell = path[path.length - 1];
     if (!lastCell) {
-      if (canPlaceBelt(s, x, y)) { path.push({ x, y }); gameAudio.beltCell(); }
+      if (traceable(x, y)) { path.push({ x, y }); gameAudio.beltCell(); }
       return;
     }
     let cx = lastCell.x;
@@ -2540,15 +2572,16 @@ export function App() {
         continue;
       }
       if (path.some((c) => c.x === cx && c.y === cy)) continue;
-      if (canPlaceBelt(s, cx, cy)) { path.push({ x: cx, y: cy }); gameAudio.beltCell(); }
+      if (traceable(cx, cy)) { path.push({ x: cx, y: cy }); gameAudio.beltCell(); }
       else break;
     }
   };
 
   const commitBelts = () => {
     const s = gameRef.current;
+    const bridge = toolRef.current === "beltBridge";
     const tier = (toolRef.current === "belt4" ? 4 : toolRef.current === "belt3" ? 3 : toolRef.current === "belt2" ? 2 : 1) as 1 | 2 | 3 | 4;
-    const belts = pathToBelts(beltPathRef.current, dirRef.current, beltEndRef.current, tier);
+    const belts = pathToBelts(beltPathRef.current, dirRef.current, beltEndRef.current, tier, bridge);
     const anchor = belts[belts.length - 1];
     beltPathRef.current = [];
     beltEndRef.current = null;
@@ -2560,7 +2593,7 @@ export function App() {
     let skipped = 0;
     const doneCells: Array<{ x: number; y: number }> = [];
     for (const nb of belts) {
-      const existing = beltAt(s, nb.x, nb.y);
+      const existing = beltAt(s, nb.x, nb.y, bridge);
       if (existing) {
         if (tier > existing.tier) {
           const upCost: Cost =
@@ -2582,18 +2615,20 @@ export function App() {
         }
         continue;
       }
-      if (canAfford(s, BELT_COST[tier])) {
-        payCost(s, BELT_COST[tier]);
+      if (bridge && !canPlaceBeltBridge(s, nb.x, nb.y)) continue;
+      const cost = bridge ? BELT_BRIDGE_COST : BELT_COST[tier];
+      if (canAfford(s, cost)) {
+        payCost(s, cost);
         s.belts.push(nb);
         placed += 1;
         doneCells.push({ x: nb.x, y: nb.y });
       } else skipped += 1;
     }
     if (placed || upgraded) { gameAudio.place(); flashCells(doneCells); }
-    finishUndo(`esteiras (${placed + upgraded})`, before);
+    finishUndo(bridge ? `elevador de carga (${placed})` : `esteiras (${placed + upgraded})`, before);
     if (skipped > 0) {
       gameAudio.error();
-      showToast(`Faltaram itens p/ ${skipped} esteira(s).`);
+      showToast(`Faltaram itens p/ ${skipped} ${bridge ? "célula(s) do elevador" : "esteira(s)"}.`);
     }
     saveSoon();
     setUiTick((v) => v + 1);
@@ -2603,8 +2638,9 @@ export function App() {
   const pipeDragTo = (x: number, y: number) => {
     const s = gameRef.current;
     const rail = toolRef.current === "rail";
-    const canPlace = rail ? canPlaceRail : canPlacePipe;
-    const exists = rail ? railAt : pipeAt;
+    const bridge = toolRef.current === "pipeBridge";
+    const canPlace = rail ? canPlaceRail : bridge ? canPlacePipeBridge : canPlacePipe;
+    const exists = rail ? railAt : (st: GameState, ex: number, ey: number) => pipeAt(st, ex, ey, bridge);
     const path = pipePathRef.current;
     const lastCell = path[path.length - 1];
     if (!lastCell) {
@@ -2629,6 +2665,8 @@ export function App() {
   const commitPipes = () => {
     const s = gameRef.current;
     const rail = toolRef.current === "rail";
+    const bridge = toolRef.current === "pipeBridge";
+    const bridgeCells = bridge ? pathToPipeBridge(pipePathRef.current, dirRef.current) : [];
     const cells = [...pipePathRef.current];
     pipePathRef.current = [];
     const anchor = cells[cells.length - 1];
@@ -2638,6 +2676,19 @@ export function App() {
     let skipped = 0;
     const doneCells: Array<{ x: number; y: number }> = [];
     for (const c of cells) {
+      if (bridge) {
+        const dir = bridgeCells.find((b) => b.x === c.x && b.y === c.y)?.dir ?? dirRef.current;
+        const existingDeck = pipeAt(s, c.x, c.y, true);
+        if (existingDeck) { existingDeck.dir = dir; continue; } // re-aim free, fluid kept
+        if (!canPlacePipeBridge(s, c.x, c.y)) continue;
+        if (canAfford(s, PIPE_BRIDGE_COST)) {
+          payCost(s, PIPE_BRIDGE_COST);
+          s.pipes.push({ x: c.x, y: c.y, oil: 0, fluid: null, elev: true, dir });
+          placed += 1;
+          doneCells.push(c);
+        } else skipped += 1;
+        continue;
+      }
       if (rail ? railAt(s, c.x, c.y) : pipeAt(s, c.x, c.y)) continue;
       if (!(rail ? canPlaceRail(s, c.x, c.y) : canPlacePipe(s, c.x, c.y))) continue;
       const cost = rail ? RAIL_COST : PIPE_COST;
@@ -2650,8 +2701,8 @@ export function App() {
       } else skipped += 1;
     }
     if (placed) { gameAudio.place(); flashCells(doneCells); }
-    finishUndo(rail ? `trilhos (${placed})` : `canos (${placed})`, before);
-    if (skipped > 0) { gameAudio.error(); showToast(`Faltaram itens p/ ${skipped} ${rail ? "trilho(s)" : "cano(s)"}.`); }
+    finishUndo(rail ? `trilhos (${placed})` : bridge ? `elevador de cano (${placed})` : `canos (${placed})`, before);
+    if (skipped > 0) { gameAudio.error(); showToast(`Faltaram itens p/ ${skipped} ${rail ? "trilho(s)" : bridge ? "célula(s) do elevador" : "cano(s)"}.`); }
     saveSoon();
     setUiTick((v) => v + 1);
   };
@@ -2701,7 +2752,10 @@ export function App() {
     const s = gameRef.current;
     const b = buildingAt(s, x, y);
     if (b) setSelected(b.id);
-    else if (beltAt(s, x, y)) {
+    else if (beltAt(s, x, y, true)) {
+      setSelected(null);
+      setSelectedBelt({ x, y, elev: true });
+    } else if (beltAt(s, x, y)) {
       setSelected(null);
       setSelectedBelt({ x, y });
     } else {
@@ -2716,10 +2770,11 @@ export function App() {
       else if (isOilAt(x, y)) showToast(`Poço de petróleo · ${nodeGradeLabel(x, y)}`);
       else if (isWaterWellAt(x, y)) showToast(`Poço de água · ${nodeGradeLabel(x, y)}`);
       else {
-        const pp = pipeAt(s, x, y);
-        if (railAt(s, x, y)) showToast("Trilho da ferrovia — o trem passa por aqui entre as estações.");
+        const deckPipe = pipeAt(s, x, y, true);
+        const pp = deckPipe ?? pipeAt(s, x, y);
+        if (!pp && railAt(s, x, y)) showToast("Trilho da ferrovia — o trem passa por aqui entre as estações.");
         const cable = cableAtCell(s, x, y);
-        if (pp) showToast(pp.fluid === "water" ? `Cano com água (${pp.oil.toFixed(1)})` : pp.fluid === "oil" ? `Cano com petróleo (${pp.oil.toFixed(1)})` : "Cano vazio");
+        if (pp) showToast(`${deckPipe ? "Cano elevado" : "Cano"} ${pp.fluid === "water" ? `com água (${pp.oil.toFixed(1)})` : pp.fluid === "oil" ? `com petróleo (${pp.oil.toFixed(1)})` : "vazio"}${deckPipe ? " · cruza por cima sem misturar" : ""}`);
         else if (cable) {
           const nets = computePowerNetworks(s);
           const netId = nets.byBuilding.get(cable.a)?.networkId;
@@ -2751,8 +2806,8 @@ export function App() {
       if (nx === cur.x && ny === cur.y) break;
       cursorRef.current = { x: nx, y: ny };
       if (tracingRef.current) {
-        if (t === "belt" || t === "belt2" || t === "belt3" || t === "belt4") beltDragTo(nx, ny);
-        else if (t === "pipe" || t === "rail") pipeDragTo(nx, ny);
+        if (t === "belt" || t === "belt2" || t === "belt3" || t === "belt4" || t === "beltBridge") beltDragTo(nx, ny);
+        else if (t === "pipe" || t === "pipeBridge" || t === "rail") pipeDragTo(nx, ny);
         else if (t === "floor") paintFloor(nx, ny);
         else if (t === "demolish") {
           addDemolishTrailCell(nx, ny);
@@ -2822,7 +2877,7 @@ export function App() {
       gameAudio.select();
     } else if (t === "cable") {
       cableTapCell(x, y);
-    } else if (t === "belt" || t === "belt2" || t === "belt3" || t === "belt4") {
+    } else if (t === "belt" || t === "belt2" || t === "belt3" || t === "belt4" || t === "beltBridge") {
       if (!tracingRef.current) {
         tracingRef.current = true;
         beltPathRef.current = [];
@@ -2833,13 +2888,13 @@ export function App() {
         tracingRef.current = false;
         commitBelts();
       }
-    } else if (t === "pipe" || t === "rail") {
+    } else if (t === "pipe" || t === "pipeBridge" || t === "rail") {
       if (!tracingRef.current) {
         tracingRef.current = true;
         pipePathRef.current = [];
         pipeDragTo(x, y);
         gameAudio.select();
-        showToast(t === "rail" ? "Traçando trilho: D-pad anda, ✓ constrói." : "Traçando cano: D-pad anda, ✓ constrói.");
+        showToast(t === "rail" ? "Traçando trilho: D-pad anda, ✓ constrói." : t === "pipeBridge" ? "Traçando elevador de cano: D-pad anda, ✓ constrói." : "Traçando cano: D-pad anda, ✓ constrói.");
       } else {
         tracingRef.current = false;
         commitPipes();
@@ -3040,7 +3095,7 @@ export function App() {
         gameAudio.select();
       }
     }
-    else if (t === "belt" || t === "belt2" || t === "belt3" || t === "belt4") {
+    else if (t === "belt" || t === "belt2" || t === "belt3" || t === "belt4" || t === "beltBridge") {
       beltPathRef.current = [];
       const anchor = e.shiftKey ? lastBeltAnchorRef.current : null;
       if (anchor && (anchor.x !== x || anchor.y !== y)) {
@@ -3049,7 +3104,7 @@ export function App() {
         beltDragTo(x, y);
       } else beltDragTo(x, y);
     }
-    else if (t === "pipe" || t === "rail") {
+    else if (t === "pipe" || t === "pipeBridge" || t === "rail") {
       pipePathRef.current = [];
       const anchor = e.shiftKey ? lastPipeAnchorRef.current : null;
       if (anchor && (anchor.x !== x || anchor.y !== y)) {
@@ -3128,11 +3183,11 @@ export function App() {
       const dy = sy - track.y;
       s.camera.x = clamp(s.camera.x - dx / s.camera.cell, 0, GRID_W);
       s.camera.y = clamp(s.camera.y - dy / s.camera.cell, 0, GRID_H);
-    } else if (t === "belt" || t === "belt2" || t === "belt3" || t === "belt4") {
+    } else if (t === "belt" || t === "belt2" || t === "belt3" || t === "belt4" || t === "beltBridge") {
       const cell = cellAt(sx, sy);
       const target = straighten(cell.x, cell.y, beltPathRef.current);
       beltDragTo(target.x, target.y);
-    } else if (t === "pipe" || t === "rail") {
+    } else if (t === "pipe" || t === "pipeBridge" || t === "rail") {
       const cell = cellAt(sx, sy);
       const target = straighten(cell.x, cell.y, pipePathRef.current);
       pipeDragTo(target.x, target.y);
@@ -3239,8 +3294,8 @@ export function App() {
         showToast("Solte o cabo sobre um poste ou gerador dentro do alcance (círculo tracejado).");
       }
     }
-    else if ((t === "belt" || t === "belt2" || t === "belt3" || t === "belt4") && beltPathRef.current.length) commitBelts();
-    else if ((t === "pipe" || t === "rail") && pipePathRef.current.length) commitPipes();
+    else if ((t === "belt" || t === "belt2" || t === "belt3" || t === "belt4" || t === "beltBridge") && beltPathRef.current.length) commitBelts();
+    else if ((t === "pipe" || t === "pipeBridge" || t === "rail") && pipePathRef.current.length) commitPipes();
     else if (t === "floor") endUndoBatch();
     else if (t === "demolish" && demolishTrailRef.current.length) {
       // direct tap may take a large machine; a drag sweep protects it
@@ -3325,7 +3380,7 @@ export function App() {
   const optionsBuilding: Building | undefined = optionsFor
     ? s.buildings.find((b) => b.id === optionsFor.id)
     : undefined;
-  const selBelt = selectedBelt ? beltAt(s, selectedBelt.x, selectedBelt.y) : undefined;
+  const selBelt = selectedBelt ? beltAt(s, selectedBelt.x, selectedBelt.y, selectedBelt.elev === true) : undefined;
   // HUD shows the TOTAL of every network summed (generation / demand /
   // free), updated on the spot — the old display showed only one
   // network (the selected building's, else the busiest), so building
@@ -3340,8 +3395,8 @@ export function App() {
   const overloadedNet = power.networks.find((n) => n.overloaded);
   const overload = Boolean(overloadedNet);
   const powerPct = hudDemand <= 0 ? 0 : Math.min(100, (hudCapacity / Math.max(hudDemand, 1)) * 100);
-  // Numbers overview data: production rates, building counts by type and
-  // alert tallies for the live panel that replaces the rendered scene at
+  // Numbers overview data: production rates and alert tallies for the
+  // compact live card that replaces the rendered scene at
   // whole-map zoom. Only computed while the overview is on.
   const overviewRates = overview
     ? (Object.keys(ITEM_LABEL) as ItemId[])
@@ -3350,10 +3405,6 @@ export function App() {
         .sort((a, b) => b.rate - a.rate)
     : [];
   const overviewTotalRate = Math.round(overviewRates.reduce((n, r) => n + r.rate, 0) * 10) / 10;
-  const overviewKinds = overview
-    ? [...s.buildings.reduce((map, b) => map.set(b.kind, (map.get(b.kind) ?? 0) + 1), new Map<BuildingKind, number>()).entries()]
-        .sort((a, b) => b[1] - a[1])
-    : [];
   const overviewAlerts = overview
     ? {
         unconnected: power.unconnectedMachines,
@@ -3512,6 +3563,16 @@ export function App() {
     setUiTick((v) => v + 1);
   };
 
+  /** Minimise/maximise the mission box (the "what to do next" sequence):
+   *  minimised it is one thin line — step + title — so the map gains the
+   *  hint's space; maximised the full hint returns. Remembered in the save. */
+  const toggleMission = () => {
+    s.missionMinimized = !s.missionMinimized;
+    gameAudio.select();
+    saveSoon();
+    setUiTick((v) => v + 1);
+  };
+
   const toggleDpad = () => {
     s.showDpad = !s.showDpad;
     s.dpadChosen = true;
@@ -3543,6 +3604,7 @@ export function App() {
     fresh.dpadChosen = s.dpadChosen;
     fresh.showGrid = s.showGrid;
     fresh.hotbarMinimized = s.hotbarMinimized;
+    fresh.missionMinimized = s.missionMinimized;
     fresh.mapMaximized = s.mapMaximized;
     fresh.robotEnabled = s.robotEnabled;
     fresh.weatherOn = s.weatherOn;
@@ -3801,10 +3863,6 @@ export function App() {
     return TOOL_META[id]?.short ?? id;
   };
 
-  const avgDemand = s.statsHistory.length
-    ? Math.round((s.statsHistory.reduce((n, p) => n + p.demand, 0) / s.statsHistory.length) * 10) / 10
-    : 0;
-
   const hasSave = saveExists ?? (load.data?.state != null);
 
   /** Seed + mode choice for the next new world, shared by every creation
@@ -3996,6 +4054,9 @@ export function App() {
       {settingRow("▼ Menu de máquinas", s.hotbarMinimized ? "minimizado" : "expandido", !s.hotbarMinimized,
         s.hotbarMinimized ? "Expandir menu de máquinas" : "Minimizar menu de máquinas", toggleHotbar,
         "Minimizado, as abas somem e o mapa ganha esse espaço — o botão ▲ Mostrar menu, no mesmo lugar, traz de volta.")}
+      {settingRow("★ Caixa de missão", s.missionMinimized ? "minimizada" : "expandida", !s.missionMinimized,
+        s.missionMinimized ? "Maximizar caixa de missão: mostrar a dica completa" : "Minimizar caixa de missão: só passo e título", toggleMission,
+        "Minimizada, sobra uma linha fina com o passo e o título da missão e o mapa ganha esse espaço — o botão ▲ Maximizar, na própria caixa, traz a dica completa de volta.")}
       {settingRow("⛶ Mapa maximizado", s.mapMaximized ? "maximizado" : "normal", s.mapMaximized,
         s.mapMaximized ? "Restaurar interface: mostrar o HUD e o menu de máquinas" : "Maximizar mapa: esconder a interface e usar a tela toda", toggleMapMaximized,
         "Esconde HUD, menu e botões para o mapa ocupar a tela toda. O botão Restaurar no canto traz a interface de volta.")}
@@ -4206,22 +4267,39 @@ export function App() {
             <span><b className="text-[12.5px] text-white">{availableOf(s, "coal")}</b> carv.</span>
           </span>
         </div>
+        {/* Mission box: ▼ Minimizar shrinks it to one thin line (step +
+            title) so the map gains the hint's space; ▲ Maximizar brings
+            the full hint back. The choice is remembered in the save, and
+            the thin line still updates when the mission advances. */}
         <div
-          className="mt-1.5 flex items-start gap-2 rounded-md border border-black/60 bg-[#2b2f36]/95 px-2.5 py-1.5"
+          className={`mt-1.5 rounded-md border border-black/60 bg-[#2b2f36]/95 px-2.5 ${s.missionMinimized ? "py-1" : "py-1.5"}`}
           role="status"
           aria-label={mission ? `Missão atual: ${mission.title}. ${mission.hint}` : "Todas as missões cumpridas"}
         >
-          <span className="mt-px shrink-0 rounded bg-[#c9a227] px-1.5 py-0.5 font-mono text-[11px] font-bold text-black">
-            {mission ? `${s.missionIndex + 1}/${MISSIONS.length}` : "★"}
-          </span>
-          <div className="min-w-0">
-            <p className="text-[13px] font-bold leading-snug">
+          <div className="flex items-center gap-2">
+            <span className="shrink-0 rounded bg-[#c9a227] px-1.5 py-0.5 font-mono text-[11px] font-bold text-black">
+              {mission ? `${s.missionIndex + 1}/${MISSIONS.length}` : "★"}
+            </span>
+            <p className={`min-w-0 flex-1 font-bold leading-snug ${s.missionMinimized ? "truncate text-[12px]" : "text-[13px]"}`}>
               {mission ? mission.title : "Fábrica completa — continue expandindo!"}
             </p>
-            <p className="mt-0.5 text-[11.5px] leading-snug text-white/65">
+            <button
+              type="button"
+              aria-label={s.missionMinimized ? "Maximizar caixa de missão: mostrar a dica completa do que fazer" : "Minimizar caixa de missão: deixar só o passo e o título, para o mapa ganhar tela"}
+              aria-expanded={!s.missionMinimized}
+              title={s.missionMinimized ? "Maximizar missão" : "Minimizar missão"}
+              onClick={toggleMission}
+              className={`flex h-9 shrink-0 items-center gap-1 rounded-md border-2 border-black/65 bg-[#3a3f47] font-bold text-white active:bg-[#484e57] ${s.missionMinimized ? "px-1.5 text-[10.5px]" : "px-2 text-[11px]"}`}
+            >
+              <span aria-hidden>{s.missionMinimized ? "▲" : "▼"}</span>
+              {s.missionMinimized ? "Maximizar" : "Minimizar"}
+            </button>
+          </div>
+          {!s.missionMinimized && (
+            <p className="mt-1 text-[11.5px] leading-snug text-white/65">
               {mission ? mission.hint : "Explore os biomas, cole blueprints e veja a fábrica acesa à noite."}
             </p>
-          </div>
+          )}
         </div>
       </header>
 
@@ -4248,6 +4326,17 @@ export function App() {
           </div>
         )}
         <div className={`ui-scale absolute left-2 top-2 flex-col gap-1.5 ${s.mapMaximized ? "hidden" : "flex"}`}>
+          <button
+            type="button"
+            aria-label={sideMenuOpen ? "Minimizar menu lateral do mapa" : "Mostrar menu lateral do mapa: zoom, ver tudo, base e tela cheia"}
+            aria-expanded={sideMenuOpen}
+            title={sideMenuOpen ? "Minimizar" : "Menu do mapa"}
+            onClick={() => { setSideMenuOpen((v) => !v); gameAudio.select(); }}
+            className="zoom-btn !text-[13px]"
+          >
+            {sideMenuOpen ? "▲" : "▼"}
+          </button>
+          {sideMenuOpen && (<>
           <button type="button" aria-label="Aproximar zoom" onClick={() => zoomBy(1.25)} className="zoom-btn">+</button>
           <button type="button" aria-label="Afastar zoom" onClick={() => zoomBy(0.8)} className="zoom-btn">−</button>
           <button
@@ -4278,6 +4367,7 @@ export function App() {
               <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" />
             </svg>
           </button>
+          </>)}
         </div>
 
         {s.mapMaximized && (
@@ -4309,60 +4399,31 @@ export function App() {
         {overview && !selected && (
           <section
             role="status"
-            aria-label={`Visão de números da fábrica inteira. Energia gerando ${Math.round(generationMw)} de ${Math.round(hudDemand)} megawatts de consumo, ${hudFree >= 0 ? `${Math.round(hudFree)} livres` : `faltando ${Math.round(-hudFree)}`}. Produção total ${overviewTotalRate} itens por minuto. ${s.buildings.length} construções, ${s.belts.length} esteiras. Aproxime o zoom para voltar ao mapa e construir.`}
-            className="overview-panel ui-scale pointer-events-none absolute inset-x-2 bottom-2 z-20 rounded-xl border-2 border-black/70 bg-[#22262c]/94 p-3 shadow-xl sm:inset-x-auto sm:bottom-auto sm:right-2 sm:top-12 sm:w-[352px]"
+            aria-label={`Visão de números da fábrica inteira. Energia gerando ${Math.round(generationMw)} de ${Math.round(hudDemand)} megawatts de consumo, ${hudFree >= 0 ? `${Math.round(hudFree)} livres` : `faltando ${Math.round(-hudFree)}`}. Produção total ${overviewTotalRate} itens por minuto. Aproxime o zoom para voltar ao mapa e construir.`}
+            className="overview-panel ui-scale pointer-events-none absolute inset-x-2 bottom-2 z-20 rounded-xl border-2 border-black/70 bg-[#22262c]/92 px-3 py-2 shadow-xl sm:inset-x-auto sm:bottom-auto sm:right-2 sm:top-12 sm:w-[300px]"
           >
             <div className="flex items-baseline justify-between gap-2">
-              <h2 className="text-[14px] font-bold leading-tight">📊 Visão de números</h2>
-              <p className="text-right text-[10.5px] leading-tight text-white/55">aproxime o zoom<br />para voltar ao mapa</p>
+              <h2 className="text-[13px] font-bold leading-tight">📊 Visão de números</h2>
+              <p className="text-[10px] leading-tight text-white/55">aproxime o zoom p/ voltar</p>
             </div>
-            <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2.5 sm:grid-cols-1">
-              <div className="min-w-0">
-                <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#ffd970]">⚡ Energia</h3>
-                <p className="mt-0.5 font-mono text-[13px] leading-snug">
-                  {s.creative && s.creativePower ? "∞" : `${Math.round(generationMw)}/${Math.round(hudDemand)}`} MW
-                  {!(s.creative && s.creativePower) && hudDemand > 0 ? (
-                    <span className={hudFree >= 0 ? "text-white/60" : "font-bold text-[#ff8589]"}>
-                      {" "}· {hudFree >= 0 ? `${Math.round(hudFree)} livre` : `falta ${Math.round(-hudFree)}`}
-                    </span>
-                  ) : null}
-                </p>
-                <p className="font-mono text-[11.5px] leading-snug text-white/60">
-                  {power.networks.length} rede(s){power.discharge > 0.5 ? ` · bateria +${Math.round(power.discharge)} MW` : ""}
-                </p>
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#ffd970]">🏭 Produção</h3>
-                <p className="mt-0.5 font-mono text-[13px] leading-snug">
-                  <b className="text-[#8fe388]">{overviewTotalRate}</b> itens/min
-                </p>
-                {overviewRates.length ? (
-                  <ul className="font-mono text-[11.5px] leading-snug text-white/70">
-                    {overviewRates.slice(0, 4).map((r) => (
-                      <li key={r.item} className="truncate">{ITEM_LABEL[r.item]} · {r.rate}/min</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-[11.5px] leading-snug text-white/55">nada produzindo agora</p>
-                )}
-              </div>
-              <div className="col-span-2 min-w-0 sm:col-span-1">
-                <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#ffd970]">🧱 Fábrica</h3>
-                <p className="mt-0.5 font-mono text-[12px] leading-snug text-white/80">
-                  {s.buildings.length} construções · {s.belts.length} esteiras · {s.pipes.length} canos · {s.cables.length} cabos · {s.items.length} itens viajando
-                </p>
-                {overviewKinds.length ? (
-                  <p className="mt-0.5 text-[11.5px] leading-snug text-white/65">
-                    {overviewKinds.slice(0, 6).map(([kind, n]) => `${BUILDING_LABEL[kind]} ×${n}`).join(" · ")}
-                    {overviewKinds.length > 6 ? ` · +${overviewKinds.length - 6} tipos` : ""}
-                  </p>
-                ) : (
-                  <p className="mt-0.5 text-[11.5px] leading-snug text-white/55">nenhuma construção ainda</p>
-                )}
-              </div>
-            </div>
+            <p className="mt-1 font-mono text-[13px] leading-snug">
+              <span className="font-bold text-[#ffd970]">⚡</span>{" "}
+              {s.creative && s.creativePower ? "∞" : `${Math.round(generationMw)}/${Math.round(hudDemand)}`} MW
+              {!(s.creative && s.creativePower) && hudDemand > 0 ? (
+                <span className={hudFree >= 0 ? "text-white/60" : "font-bold text-[#ff8589]"}>
+                  {" "}· {hudFree >= 0 ? `${Math.round(hudFree)} livre` : `falta ${Math.round(-hudFree)}`}
+                </span>
+              ) : null}
+              {power.discharge > 0.5 ? <span className="text-white/60"> · bateria +{Math.round(power.discharge)}</span> : null}
+            </p>
+            <p className="truncate font-mono text-[12.5px] leading-snug text-white/75">
+              <span aria-hidden>🏭</span> <b className="text-[#8fe388]">{overviewTotalRate}</b> itens/min
+              {overviewRates.length
+                ? ` · ${overviewRates.slice(0, 3).map((r) => `${ITEM_LABEL[r.item]} ${r.rate}`).join(" · ")}${overviewRates.length > 3 ? " · …" : ""}`
+                : " · nada agora"}
+            </p>
             {overviewAlerts && (overviewAlerts.unconnected > 0 || overviewAlerts.overloaded > 0 || overviewAlerts.noPower > 0 || overviewAlerts.noFuel > 0 || overviewAlerts.blocked > 0) ? (
-              <p className="mt-2.5 rounded-lg bg-[#3a2226] px-2.5 py-1.5 text-[12px] font-bold leading-snug text-[#ffb3b5]">
+              <p className="mt-1 truncate text-[11.5px] font-bold leading-snug text-[#ffb3b5]">
                 ⚠ {[
                   overviewAlerts.unconnected > 0 ? `${overviewAlerts.unconnected} sem ligação` : "",
                   overviewAlerts.overloaded > 0 ? `${overviewAlerts.overloaded} rede(s) sobrecarregada(s)` : "",
@@ -4371,15 +4432,11 @@ export function App() {
                   overviewAlerts.blocked > 0 ? `${overviewAlerts.blocked} com saída bloqueada/cheia` : "",
                 ].filter(Boolean).join(" · ")}
               </p>
-            ) : (
-              <p className="mt-2.5 rounded-lg bg-black/25 px-2.5 py-1.5 text-[12px] font-bold leading-snug text-[#8fe388]">
-                ✓ Sem alertas — a fábrica está fluindo.
-              </p>
-            )}
+            ) : null}
           </section>
         )}
 
-        {(!overview && tool !== "move" && tool !== "cable" && tool !== "demolish" && tool !== "blueprintSelect" && tool !== "pipe" && tool !== "rail" && tool !== "floor" && tool !== "lamp" && tool !== "fence" && tool !== "sign" && tool !== "tank" && tool !== "bigTank" && tool !== "delivery" && tool !== "hydroGenerator" && tool !== "oilGenerator" && tool !== "fuelGenerator" && tool !== "generator" && tool !== "chest" && tool !== "fusionReactor" && tool !== "voidGenerator" && tool !== "accumulator" && tool !== "solarPanel" && tool !== "batteryBank" && tool !== "batteryBank2" && tool !== "storageTerminal" && tool !== "wasteStorage" && tool !== "powerPole" && tool !== "bigPowerPole" &&
+        {(!overview && tool !== "move" && tool !== "cable" && tool !== "demolish" && tool !== "blueprintSelect" && tool !== "pipe" && tool !== "pipeBridge" && tool !== "rail" && tool !== "floor" && tool !== "lamp" && tool !== "fence" && tool !== "sign" && tool !== "tank" && tool !== "bigTank" && tool !== "delivery" && tool !== "hydroGenerator" && tool !== "oilGenerator" && tool !== "fuelGenerator" && tool !== "generator" && tool !== "chest" && tool !== "fusionReactor" && tool !== "voidGenerator" && tool !== "accumulator" && tool !== "solarPanel" && tool !== "batteryBank" && tool !== "batteryBank2" && tool !== "storageTerminal" && tool !== "wasteStorage" && tool !== "powerPole" && tool !== "bigPowerPole" &&
           (tool !== "relocate" || (relocateInfo !== null && ROTATABLE_KINDS.includes(relocateInfo.kind)))) && !s.mapMaximized && !selected && (
           <button
             type="button"
@@ -4424,7 +4481,7 @@ export function App() {
                       : tool === "demolish" && tracingRef.current ? "Confirmar: demolir a prévia"
                       : tool === "demolish" ? "Confirmar: começar a prévia de demolição aqui"
                       : tracingRef.current ? "Confirmar: construir o traçado"
-                      : tool.startsWith("belt") || tool === "pipe" || tool === "rail" ? "Confirmar: começar o traçado aqui"
+                      : tool.startsWith("belt") || tool === "pipe" || tool === "pipeBridge" || tool === "rail" ? "Confirmar: começar o traçado aqui"
                       : "Colocar aqui, direto no cursor"
                     }
                     className={`grid h-11 w-11 touch-none place-items-center rounded-full border-2 text-[17px] font-bold shadow-lg ${
@@ -4576,7 +4633,7 @@ export function App() {
                       aria-label="Receita automática: placa ou fio"
                       aria-pressed={selected.recipe === null}
                       onClick={() => { selected.recipe = null; gameAudio.select(); saveSoon(); setUiTick((v) => v + 1); }}
-                      className={`rounded-lg border-2 px-2 py-1.5 text-[12px] font-bold ${selected.recipe === null ? "border-[#ffc93c] bg-[#4a4230] text-[#ffd970]" : "border-white/15 bg-[#33383f]"}`}
+                      className="select-btn px-2.5 py-1.5 text-[12.5px]"
                     >
                       Automática
                     </button>
@@ -4596,10 +4653,10 @@ export function App() {
                         aria-label={`Receita ${ITEM_LABEL[r.out]}: ${recipeText(r)}`}
                         aria-pressed={selected.recipe === r.out}
                         onClick={() => { selected.recipe = r.out; gameAudio.select(); saveSoon(); setUiTick((v) => v + 1); }}
-                        className={`rounded-lg border-2 px-2 py-1.5 text-[12px] font-bold ${selected.recipe === r.out ? "border-[#ffc93c] bg-[#4a4230] text-[#ffd970]" : "border-white/15 bg-[#33383f]"}`}
+                        className="select-btn px-2.5 py-1.5 text-[12.5px]"
                       >
                         {ITEM_LABEL[r.out]}
-                        <span className="block font-mono text-[10.5px] font-normal text-white/60">{recipeText(r)}</span>
+                        <span className="select-sub block font-mono text-[10.5px] font-normal">{recipeText(r)}</span>
                       </button>
                     ))}
                 </div>
@@ -4626,10 +4683,10 @@ export function App() {
                       aria-label={`Refinar ${ITEM_LABEL[r.out]}: ${r.oil} de petróleo viram ${r.n}`}
                       aria-pressed={(selected.recipe ?? "plastic") === r.out}
                       onClick={() => { selected.recipe = r.out; gameAudio.select(); saveSoon(); setUiTick((v) => v + 1); }}
-                      className={`rounded-lg border-2 px-2 py-1.5 text-[12px] font-bold ${(selected.recipe ?? "plastic") === r.out ? "border-[#ffc93c] bg-[#4a4230] text-[#ffd970]" : "border-white/15 bg-[#33383f]"}`}
+                      className="select-btn px-2.5 py-1.5 text-[12.5px]"
                     >
                       {ITEM_LABEL[r.out]}
-                      <span className="block font-mono text-[10.5px] font-normal text-white/60">{r.oil} petróleo → {r.n} {ITEM_SHORT[r.out]} · {r.time}s</span>
+                      <span className="select-sub block font-mono text-[10.5px] font-normal">{r.oil} petróleo → {r.n} {ITEM_SHORT[r.out]} · {r.time}s</span>
                     </button>
                   ))}
                 </div>
@@ -4637,8 +4694,9 @@ export function App() {
             )}
             {(selected.kind === "extractor" || selected.kind === "waterPump") && (() => {
               const fluidLabel = selected.kind === "waterPump" ? "água" : "petróleo";
-              const hasOutlet = DIR_VEC.some(([dx, dy]) =>
+              const hasOutlet = DIR_VEC.some(([dx, dy], d) =>
                 pipeAt(s, selected.x + dx, selected.y + dy) ||
+                pipeAt(s, selected.x + dx, selected.y + dy, true)?.dir === ((d + 2) % 4) ||
                 s.buildings.some((o) => (o.kind === "tank" || o.kind === "bigTank") &&
                   selected.x + dx >= o.x && selected.x + dx < o.x + buildingSize(o.kind) &&
                   selected.y + dy >= o.y && selected.y + dy < o.y + buildingSize(o.kind)));
@@ -4705,7 +4763,7 @@ export function App() {
                         aria-label={`Par ${letter}`}
                         aria-pressed={channel === letter}
                         onClick={() => setChannel(letter)}
-                        className={`rounded-lg border-2 px-2.5 py-1.5 text-[12.5px] font-bold ${channel === letter ? "border-[#ffc93c] bg-[#4a4230] text-[#ffd970]" : "border-white/15 bg-[#33383f]"}`}
+                        className="select-btn px-2.5 py-1.5 text-[12.5px]"
                       >
                         <span aria-hidden className="mr-1 inline-block h-2.5 w-2.5 rounded-full align-[-1px]" style={{ background: droneChannelColor(letter) }} />
                         {letter}
@@ -4718,7 +4776,7 @@ export function App() {
                         aria-label={`Par ${c}`}
                         aria-pressed={channel === c}
                         onClick={() => setChannel(c)}
-                        className={`rounded-lg border-2 px-2.5 py-1.5 text-[12.5px] font-bold ${channel === c ? "border-[#ffc93c] bg-[#4a4230] text-[#ffd970]" : "border-white/15 bg-[#33383f]"}`}
+                        className="select-btn px-2.5 py-1.5 text-[12.5px]"
                       >
                         <span aria-hidden className="mr-1 inline-block h-2.5 w-2.5 rounded-full align-[-1px]" style={{ background: droneChannelColor(c) }} />
                         {c}
@@ -4756,7 +4814,7 @@ export function App() {
                     aria-label="Estação em modo carga: recebe das esteiras e o trem leva"
                     aria-pressed={selected.trainMode !== "unload"}
                     onClick={() => { selected.trainMode = "load"; gameAudio.select(); saveSoon(); setUiTick((v) => v + 1); }}
-                    className={`rounded-lg border-2 px-2.5 py-1.5 text-[12.5px] font-bold ${selected.trainMode !== "unload" ? "border-[#ffc93c] bg-[#4a4230] text-[#ffd970]" : "border-white/15 bg-[#33383f]"}`}
+                    className="select-btn px-2.5 py-1.5 text-[12.5px]"
                   >
                     ⬆ Carga
                   </button>
@@ -4765,7 +4823,7 @@ export function App() {
                     aria-label="Estação em modo descarga: recebe do trem e empurra pela seta"
                     aria-pressed={selected.trainMode === "unload"}
                     onClick={() => { selected.trainMode = "unload"; gameAudio.select(); saveSoon(); setUiTick((v) => v + 1); }}
-                    className={`rounded-lg border-2 px-2.5 py-1.5 text-[12.5px] font-bold ${selected.trainMode === "unload" ? "border-[#2ec4d6] bg-[#23404a] text-[#a8ecf5]" : "border-white/15 bg-[#33383f]"}`}
+                    className="select-btn px-2.5 py-1.5 text-[12.5px]"
                   >
                     ⬇ Descarga
                   </button>
@@ -5134,18 +5192,19 @@ export function App() {
         )}
 
         {!selected && selBelt && selectedBelt && (
-          <section data-pad-scope aria-label="Painel da esteira" className={`ui-scale absolute inset-x-2 z-20 mx-auto max-w-[680px] rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-3 shadow-xl ${s.mapMaximized ? "bottom-safe-offset-2" : "bottom-2"}`}>
+          <section data-pad-scope aria-label={selBelt.elev === true ? "Painel do elevador de carga" : "Painel da esteira"} className={`ui-scale absolute inset-x-2 z-20 mx-auto max-w-[680px] rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-3 shadow-xl ${s.mapMaximized ? "bottom-safe-offset-2" : "bottom-2"}`}>
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-[16px] font-bold leading-tight">
-                  Esteira nível {selBelt.tier}
+                  {selBelt.elev === true ? `Elevador de carga · esteira nível ${selBelt.tier}` : `Esteira nível ${selBelt.tier}`}
                 </h2>
                 <p className="text-[12.5px] text-white/70">
+                  {selBelt.elev === true ? "Cruza por cima da outra linha sem misturar os itens. " : ""}
                   Velocidade: {BELT_SPEED[selBelt.tier]} células/s · sentido {DIR_NAMES[selBelt.dir]}
                   {selBelt.tier === 1 ? " · a N2 anda o dobro; a N3, o triplo; a N4 voa." : selBelt.tier === 2 ? " · trilhos laranja." : selBelt.tier === 3 ? " · trilhos ciano." : " · trilhos roxos, a mais rápida."}
                 </p>
               </div>
-              <button type="button" aria-label="Fechar painel da esteira" onClick={() => setSelectedBelt(null)} className="hud-btn shrink-0">✕</button>
+              <button type="button" aria-label={selBelt.elev === true ? "Fechar painel do elevador de carga" : "Fechar painel da esteira"} onClick={() => setSelectedBelt(null)} className="hud-btn shrink-0">✕</button>
             </div>
             {selBelt.tier < 4 && (
               <div className="mt-2 flex flex-wrap gap-2">
@@ -5397,25 +5456,25 @@ export function App() {
           whole menu so the map gains the screen (state saved in the world) */}
       <nav aria-label="Barra de ferramentas de construção" className={`ui-scale z-10 px-2 pb-safe ${s.mapMaximized ? "hidden" : ""}`}>
         {s.hotbarMinimized ? (
-          <div className="hotbar-anim flex justify-center py-1">
+          <div className="hotbar-anim flex justify-center py-0.5">
             <button
               type="button"
               aria-label="Expandir menu de máquinas"
               aria-expanded={false}
               onClick={toggleHotbar}
-              className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border-2 border-[#c9a227]/80 bg-[#2b2f36]/97 px-4 text-[12.5px] font-bold text-[#ffd970] shadow-lg active:bg-[#3a3f47]"
+              className="flex h-11 items-center gap-1.5 whitespace-nowrap rounded-md border-2 border-[#c9a227]/80 bg-[#2b2f36]/97 px-4 text-[13px] font-bold text-[#ffd970] shadow-lg active:bg-[#3a3f47]"
             >
               <span aria-hidden>▲</span> Mostrar menu
             </button>
           </div>
         ) : (
-        <div className="hotbar-anim relative mx-auto max-w-xl rounded-xl border-2 border-black/70 bg-[#22262c]/97 px-1.5 pb-1.5 pt-[18px] shadow-xl lg:max-w-2xl">
+        <div className="hotbar-anim relative mx-auto max-w-xl rounded-xl border-2 border-black/70 bg-[#22262c]/97 px-1.5 pb-1.5 pt-[26px] shadow-xl lg:max-w-2xl">
           <button
             type="button"
             aria-label="Minimizar menu de máquinas"
             aria-expanded={true}
             onClick={toggleHotbar}
-            className="absolute -top-4 left-1/2 z-20 flex h-8 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border-2 border-[#c9a227]/80 bg-[#2b2f36] px-3.5 text-[12px] font-bold text-[#ffd970] shadow-lg active:bg-[#3a3f47]"
+            className="absolute -top-[18px] left-1/2 z-20 flex h-10 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-md border-2 border-[#c9a227]/80 bg-[#2b2f36] px-4 text-[13px] font-bold text-[#ffd970] shadow-lg active:bg-[#3a3f47]"
           >
             <span aria-hidden>▼</span> Minimizar menu
           </button>
@@ -5531,6 +5590,7 @@ export function App() {
             <button type="button" aria-label="Abrir conquistas" onClick={() => setOverlay("achievements")} className="action-btn !py-3 text-left">Conquistas ({s.achievements.length}/{ACHIEVEMENTS.length})</button>
             <button type="button" aria-label="Abrir relatório da fábrica" onClick={() => setOverlay("report")} className="action-btn !py-3 text-left">Relatório da fábrica — redes e gargalos</button>
             <button type="button" aria-label="Abrir ajuda" onClick={() => { setHelpFromTitle(false); setOverlay("help"); }} className="action-btn !py-3 text-left">Ajuda — como jogar</button>
+            <button type="button" aria-label="Abrir manual de máquinas, itens e minérios" onClick={() => { setHelpFromTitle(false); setOverlay("manual"); }} className="action-btn !py-3 text-left">📖 Manual — máquinas, itens e minérios</button>
             <h3 className="mt-2 text-[13px] font-bold uppercase tracking-wide text-white/55">⚙ Configurações</h3>
             {settingsList}
             <button type="button" aria-label="Salvar agora" onClick={() => saveNow()} className="action-btn !py-3 text-left">Salvar agora</button>
@@ -6077,11 +6137,17 @@ export function App() {
         );
       })()}
 
+      {overlay === "manual" && (
+        <Overlay label="Manual" onClose={() => { setOverlay(null); if (helpFromTitle) setShowTitle(true); }}>
+          <Manual toolIcon={(tool) => (<span className="block scale-150"><ToolIcon tool={tool} /></span>)} />
+        </Overlay>
+      )}
+
       {overlay === "help" && (
-        <Overlay label="Ajuda" onClose={() => { setOverlay(null); if (helpFromTitle && !hasSave) setShowTitle(true); }}>
+        <Overlay label="Ajuda" onClose={() => { setOverlay(null); if (helpFromTitle) setShowTitle(true); }}>
           <h2 className="text-xl font-bold">Como jogar</h2>
           <p className="mt-1 text-[13.5px] leading-relaxed text-white/65">
-            Um jogo calmo de montar máquinas. Sem prazo, sem derrota — monte no seu ritmo.
+            Um jogo calmo de montar máquinas. Sem prazo, sem derrota — monte no seu ritmo. O card de cada minério, item e máquina fica no 📖 Manual, ao lado deste botão na tela inicial e no menu ☰ dentro do jogo.
           </p>
           <div className="mt-4 max-h-[62vh] space-y-5 overflow-y-auto pr-1 text-[14px] leading-relaxed text-white/85">
             <section aria-label="O objetivo">
@@ -6175,6 +6241,7 @@ export function App() {
               <ul className="mt-1.5 list-disc space-y-1 pl-5">
                 <li><b>Esteiras</b> levam itens; versões mais rápidas vêm nos níveis. Se a frente encher, o item desvia pelo ramo do lado.</li>
                 <li><b>Divisor</b> reparte 1→3; <b>Misturador</b> junta 3→1.</li>
+                <li><b>Elevador de carga</b> (nível 2, aba Transporte) e <b>elevador de cano</b> (aba Fluidos, com a pesquisa de fluidos): arraste por cima de outra esteira, cano ou trilho para cruzar <b>sem misturar</b> — sobe numa ponta, desce na outra.</li>
                 <li><b>Canos</b> levam água ou petróleo (nunca misturam) para tanques e refinaria — e podem passar <b>sobre o lago</b>. A <b>bomba</b> fica na margem ou dentro do lago azul e o <b>extrator</b> na margem ou dentro do lago preto de petróleo; encoste um cano neles até um tanque ou máquina.</li>
                 <li><b>Drone</b> voa com itens entre estações do <b>mesmo par</b>: nomeie o par no painel da estação (A com A, B com B, ou um nome seu, tipo “Minério”) e ele só se comunica com a parceira.</li>
                 <li><b>Baú</b> é local. <b>Central de estoque</b> (nível 2): todas as centrais se comunicam e compartilham o mesmo estoque — acesse de qualquer central, mesmo longe. No painel dela dá para <b>despejar todos os baús</b> na rede, retirar itens e ligar a <b>saída pela seta</b> para alimentar esteiras com o estoque compartilhado.</li>
@@ -6198,10 +6265,11 @@ export function App() {
               <h3 className="text-[15px] font-bold text-[#ffd970]">🎮 Controles</h3>
               <ul className="mt-1.5 list-disc space-y-1 pl-5">
                 <li><b>Dedo:</b> arrastar passeia a câmera; pinça dá zoom. Toque curto abre informações. Com ferramenta de construir, a máquina cai exatamente onde o dedo solta.</li>
-                <li><b>Zoom total:</b> afastando até o mapa todo, o jogo para de desenhar a cena e mostra a <b>visão de números</b> (energia, produção, construções por tipo e alertas) sobre o mapa parado — a fábrica continua rodando e os números atualizam. Aproxime o zoom para voltar ao mapa e construir.</li>
+                <li><b>Zoom total:</b> afastando até o mapa todo, o jogo para de desenhar a cena e mostra a <b>visão de números</b> (energia e itens por minuto, num card pequeno) sobre o mapa parado e levemente escurecido — a fábrica continua rodando e os números atualizam. Aproxime o zoom para voltar ao mapa e construir.</li>
                 <li><b>Mouse e teclado:</b> WASD/setas movem, R gira, Enter coloca direto (no Mover, confirma onde soltar), Esc cancela, espaço pausa, F tela cheia.</li>
                 <li><b>D-pad da tela:</b> move o cursor célula a célula; o ✓ central coloca direto (no Mover, confirma onde soltar). Vem desligado para economizar tela — ligue nas <b>Configurações</b> ou na aba Extra.</li>
                 <li><b>Menu de máquinas:</b> o botão <b>▼ Minimizar menu</b> esconde as abas para o mapa ganhar esse espaço; <b>▲ Mostrar menu</b> traz de volta (tecla H, ou View no controle).</li>
+                <li><b>Caixa de missão:</b> o botão <b>▼ Minimizar</b> na caixa do que fazer deixa só uma linha fina com o passo e o título, para o mapa ganhar tela; <b>▲ Maximizar</b> traz a dica completa de volta.</li>
                 <li><b>Mapa maximizado:</b> o botão de expandir na coluna do zoom (tecla I, ou clique do analógico direito) esconde HUD, menu e botões — o mapa toma a tela toda e o botão <b>Restaurar</b> no canto traz a interface de volta.</li>
                 <li><b>Controle (Xbox e outros):</b> analógico/D-pad move, A coloca direto (no Mover, confirma onde soltar), B volta, X gira, LT/RT zoom.
                   O manual completo, com o desenho de cada botão, fica nas <b>Configurações</b>.</li>
@@ -6234,32 +6302,7 @@ export function App() {
       {overlay === "production" && (
         <Overlay label="Painel de produção" onClose={() => setOverlay(null)}>
           <h2 className="text-xl font-bold">Produção</h2>
-          <p className="mt-1 font-mono text-[13px] text-white/70">
-            Nível {s.level}/7 ({levelDef(s.level).name}) · Energia {Math.round(power.capacity)}/{Math.round(power.demand)} MW (média {avgDemand} MW) · {s.buildings.length} máquinas · {s.belts.length} esteiras · {s.items.length} itens viajando
-          </p>
-          <p className="mt-1 font-mono text-[12.5px] leading-relaxed text-white/65">
-            {([
-              ["hydroGenerator", "água"], ["generator", "carvão"], ["oilGenerator", "óleo"], ["solarPanel", "solar"],
-              ["fuelGenerator", "combustível"], ["nuclearReactor", "nuclear"],
-              ["fusionReactor", "fusão"], ["voidGenerator", "vazio"],
-            ] as const)
-              .map(([kind, label]) => {
-                const g = power.generatorCap.find((c) => c.kind === kind);
-                if (!g || g.mw <= 0.05) return null;
-                return `${label} ${Math.round(g.mw * 10) / 10} MW${g.diminishing ? ` (${g.reduced} reduzido${g.reduced > 1 ? "s" : ""})` : ""}`;
-              })
-              .filter(Boolean)
-              .join(" · ") || "nenhum gerador ligado"}
-            {power.storageCharge > 0 ? ` · baterias ${Math.floor(power.storageCharge)} guardado${power.discharge > 0 ? `, fornecendo ${Math.round(power.discharge)} MW` : ""}` : ""}
-            {" "}· objetivo do nível: {levelDef(s.level).objectiveText}
-          </p>
-          <p className="mt-1 font-mono text-[12.5px] leading-relaxed text-white/65">
-            {power.networks.length
-              ? power.networks.map((n) => `rede ${n.id}: ${Math.round(n.capacity)}/${Math.round(n.demand)} MW · ${n.machineIds.length} máq.${n.overloaded ? " (lenta)" : ""}`).join(" · ")
-              : "nenhuma rede: coloque um poste e ligue cabos (aba Energia)"}
-            {power.unconnectedMachines ? ` · ${power.unconnectedMachines} máquina(s) sem ligação` : ""}
-          </p>
-          <button type="button" aria-label="Abrir relatório da fábrica" onClick={() => setOverlay("report")} className="action-btn mt-2 w-full !bg-[#c9a227] !text-black">
+          <button type="button" aria-label="Abrir relatório da fábrica" onClick={() => setOverlay("report")} className="action-btn mt-3 w-full !bg-[#c9a227] !text-black">
             Relatório da fábrica — gargalos e sugestões
           </button>
 
@@ -6275,9 +6318,7 @@ export function App() {
                       aria-label={`Gráfico de ${ITEM_LABEL[item]}`}
                       aria-pressed={graphItem === item}
                       onClick={() => setGraphItem(item)}
-                      className={`rounded-full border-2 px-2.5 py-1 text-[12px] font-bold ${
-                        graphItem === item ? "border-[#ffc93c] bg-[#4a4230] text-[#ffd970]" : "border-white/15 bg-[#33383f] text-white/80"
-                      }`}
+                      className="select-btn px-2.5 py-1.5 text-[12.5px]"
                     >
                       {ITEM_SHORT[item]}
                     </button>
@@ -6620,14 +6661,24 @@ export function App() {
                 <span aria-hidden>✦</span> Novo jogo
               </button>
             )}
-            <button
-              type="button"
-              aria-label="Como jogar BoxFactory"
-              onClick={() => { gameAudio.unlock(); setHelpFromTitle(true); setShowTitle(false); setOverlay("help"); }}
-              className="action-btn flex w-full items-center justify-center gap-2 !py-3 text-[15px]"
-            >
-              <span aria-hidden>?</span> Como jogar
-            </button>
+            <div className="flex w-full gap-2.5">
+              <button
+                type="button"
+                aria-label="Como jogar BoxFactory"
+                onClick={() => { gameAudio.unlock(); gameAudio.select(); setHelpFromTitle(true); setShowTitle(false); setOverlay("help"); }}
+                className="action-btn flex flex-1 items-center justify-center gap-2 !py-3 text-[15px]"
+              >
+                <span aria-hidden>?</span> Como jogar
+              </button>
+              <button
+                type="button"
+                aria-label="Abrir manual de máquinas, itens e minérios"
+                onClick={() => { gameAudio.unlock(); gameAudio.select(); setHelpFromTitle(true); setShowTitle(false); setOverlay("manual"); }}
+                className="action-btn flex flex-1 items-center justify-center gap-2 !py-3 text-[15px]"
+              >
+                <span aria-hidden>📖</span> Manual
+              </button>
+            </div>
           </nav>
           {padName && (
             <p role="status" className="mt-5 flex items-center gap-1.5 text-center text-[12.5px] font-bold text-white/70">
@@ -6996,6 +7047,7 @@ function pathToBelts(
   fallbackDir: Dir,
   endCell: { x: number; y: number } | null,
   tier: 1 | 2 | 3 | 4,
+  elev = false,
 ): Belt[] {
   return path.map((cell, i) => {
     const next = path[i + 1];
@@ -7007,7 +7059,20 @@ function pathToBelts(
         dir = dirBetween(cell, endCell) ?? fallbackDir;
       } else if (prev) dir = dirBetween(prev, cell) ?? fallbackDir;
     }
-    return { x: cell.x, y: cell.y, dir, tier };
+    return { x: cell.x, y: cell.y, dir, tier, elev: elev ? true : undefined };
+  });
+}
+
+/** Turn a dragged path into elevated pipe cells with span directions. */
+function pathToPipeBridge(
+  path: Array<{ x: number; y: number }>,
+  fallbackDir: Dir,
+): Array<{ x: number; y: number; dir: Dir }> {
+  return path.map((cell, i) => {
+    const next = path[i + 1];
+    const prev = path[i - 1];
+    const dir = (next ? dirBetween(cell, next) : prev ? dirBetween(prev, cell) : null) ?? fallbackDir;
+    return { x: cell.x, y: cell.y, dir };
   });
 }
 
