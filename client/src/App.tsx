@@ -1,171 +1,184 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import {
-  ACHIEVEMENTS,
-  BIG_TANK_CAPACITY,
-  ACCELERATOR_MW,
-  ACCELERATOR_RECIPES,
-  ADVANCED_RECIPES,
-  ARC_FURNACE_RECIPES,
-  ASSEMBLER_RECIPES,
-  BELT3_UPGRADE_COST,
-  BELT4_UPGRADE_COST,
-  BELT_BRIDGE_COST,
-  BELT_COST,
-  BELT_UPGRADE_COST,
-  BIOME_LABEL,
-  BUILDING_DESC,
-  BUILDING_LABEL,
-  BUILD_COST,
-  CONSTRUCTOR_RECIPES,
-  CRUSHER_RECIPES,
-  DEFAULT_QUICK_SLOTS,
-  DIR_NAMES,
-  DIR_VEC,
-  DRONE_UPGRADE_COST,
-  EXTRACTOR_UPGRADE_COST,
-  GRID_H,
-  GRID_W,
-  FLOOR_COST,
-  ITEMS_BY_GROUP,
-  ITEM_GROUP_LABEL,
-  ITEM_LABEL,
-  ITEM_SHORT,
-  LEVELS,
-  LEVEL2_RECIPES,
-  MISSIONS,
-  PIPE_BRIDGE_COST,
-  PIPE_COST,
-  RECIPE_GATE,
-  SILO_CAPACITY,
-  SOLAR_PEAK_MW,
-  REFINERY_RECIPES,
-  RAIL_COST,
-  RESEARCH,
-  ROBOT_UNLOCK_LEVELS,
-  TRAIN_CAPACITY,
-  TRAIN_COST,
-  UPGRADE_COST,
-  applyDemolishPlan,
-  availableOf,
-  beltAt,
-  biomeAt,
-  buildingCenter,
-  blueprintCost,
-  buildingAt,
-  buildingSize,
-  canAfford,
-  canExtractOilAt,
-  canPumpWaterAt,
-  canPasteBlueprint,
-  canPlaceBelt,
-  canPlaceBeltBridge,
-  canPlaceBuilding,
-  canPlaceFloor,
-  canPlacePipe,
-  canPlacePipeBridge,
-  canPlaceRail,
-  extractorMw,
-  extractorSpeed,
-  extractorTierUnlockLevel,
-  fluidGeneratorAtSource,
-  generatorMw,
-  generatorOutputMw,
-  generatorYieldMultiplier,
-  isGeneratorKind,
-  yieldPercentText,
-  canRelocateBuilding,
-  cableAtCell,
-  centralStock,
-  centralTotal,
-  centralsOf,
-  chestTotal,
-  depositInventoryToCentral,
-  droneChannelColor,
-  droneChannelOf,
-  dumpChestsToCentral,
-  cableCost,
-  computePowerNetworks,
-  countDelivery,
-  createCable,
-  captureBlueprint,
-  costText,
-  dedupeTrains,
-  deserialize,
-  factoryReport,
-  freshState,
-  grantItems,
-  hasResearch,
-  isNight,
-  isPowerNode,
-  isExtractorKind,
-  isOilAt,
-  isWaterWellAt,
-  levelDef,
-  levelGate,
-  makeBuilding,
-  minerIntervalFor,
-  normalizeQuickSlots,
-  mineGate,
-  missingCost,
-  nodeGradeLabel,
-  nodeSpan,
-  oreAt,
-  pasteBlueprint,
-  pipeAt,
-  planDemolish,
-  poleRadius,
-  railAt,
-  researchGate,
-  robotLimit,
-  payCost,
-  powerInfo,
-  recipeText,
-  randomWorldSeed,
-  relocateBuilding,
-  rotateBlueprint,
-  sendChestToCentral,
-  serialize,
-  setWorldSeed,
-  solarFactor,
-  storageCapacity,
-  storageDischargeMw,
-  storageEfficiencyText,
-  terrainAt,
-  trainOnLine,
-  tryAdvanceLevel,
-  withdrawFromCentrals,
-  totalOf,
-  type Belt,
-  type BeltItem,
-  type Blueprint,
-  type Cable,
-  type DemolishPlan,
-  type Drone,
-  type Building,
-  type BuildingKind,
-  type Cost,
-  type Dir,
-  type GameState,
-  type ItemId,
-  type Pipe,
-  type Rail,
-  type Robot,
+ACHIEVEMENTS,
+BIG_TANK_CAPACITY,
+ACCELERATOR_MW,
+ACCELERATOR_RECIPES,
+ADVANCED_RECIPES,
+ARC_FURNACE_RECIPES,
+ASSEMBLER_RECIPES,
+BELT3_UPGRADE_COST,
+BELT4_UPGRADE_COST,
+BELT_BRIDGE_COST,
+BELT_COST,
+BELT_UPGRADE_COST,
+BIOME_LABEL,
+BUILDING_DESC,
+BUILDING_LABEL,
+BUILD_COST,
+CONSTRUCTOR_RECIPES,
+CRUSHER_RECIPES,
+DEFAULT_QUICK_SLOTS,
+DIR_NAMES,
+DIR_VEC,
+DRONE_UPGRADE_COST,
+EXTRACTOR_UPGRADE_COST,
+GRID_H,
+GRID_W,
+FLOOR_COST,
+ITEMS_BY_GROUP,
+ITEM_GROUP_LABEL,
+ITEM_LABEL,
+ITEM_SHORT,
+LEVELS,
+LEVEL2_RECIPES,
+MISSIONS,
+PIPE_BRIDGE_COST,
+PIPE_COST,
+RECIPE_GATE,
+SILO_CAPACITY,
+SOLAR_PEAK_MW,
+REFINERY_RECIPES,
+RAIL_COST,
+RESEARCH,
+ROBOT_UNLOCK_LEVELS,
+TRAIN_CAPACITY,
+TRAIN_COST,
+UPGRADE_COST,
+applyDemolishPlan,
+applyMachineConfig, bottlenecks,
+copyMachineConfig,
+machineConfigText,
+searchMachines,
+availableOf,
+beltAt,
+biomeAt,
+buildingCenter,
+blueprintCost,
+buildingAt,
+buildingSize,
+canAfford,
+canExtractOilAt,
+canPumpWaterAt,
+canPasteBlueprint,
+canPlaceBelt,
+canPlaceBeltBridge,
+canPlaceBuilding,
+canPlaceFloor,
+canPlacePipe,
+canPlacePipeBridge,
+canPlaceRail,
+extractorMw,
+extractorSpeed,
+extractorTierUnlockLevel,
+fluidGeneratorAtSource,
+generatorMw,
+generatorOutputMw,
+generatorYieldMultiplier,
+isGeneratorKind,
+yieldPercentText,
+canRelocateBuilding,
+cableAtCell,
+centralStock,
+centralTotal,
+centralsOf,
+chestTotal,
+depositInventoryToCentral,
+droneChannelColor,
+droneChannelOf,
+dumpChestsToCentral,
+cableCost,
+computePowerNetworks,
+countDelivery,
+createCable,
+captureBlueprint,
+costText,
+dedupeTrains,
+deserialize,
+factoryReport,
+freshState,
+grantItems,
+hasResearch,
+isNight,
+isPowerNode,
+isExtractorKind,
+isOilAt,
+isWaterWellAt,
+levelDef,
+levelGate,
+makeBuilding,
+minerIntervalFor,
+normalizeQuickSlots,
+mineGate,
+missingCost,
+nodeGradeLabel,
+nodeSpan,
+oreAt,
+pasteBlueprint,
+pipeAt,
+planDemolish,
+poleRadius,
+railAt,
+researchGate,
+robotLimit,
+payCost,
+powerInfo,
+recipeText,
+refineryRecipeText,
+canUseModule,
+MODULE_ITEM,
+setBuildingModule,
+randomWorldSeed,
+relocateBuilding,
+rotateBlueprint,
+sendChestToCentral,
+serialize,
+setWorldSeed,
+solarFactor,
+storageCapacity,
+storageChargeMw,
+storageDischargeMw,
+storageNormalDischargeMw,
+storageEfficiencyText,
+terrainAt,
+trainOnLine,
+tryAdvanceLevel,
+withdrawFromCentrals,
+totalOf,
+type Belt,
+type BeltItem,
+type Blueprint,
+type Cable,
+type DemolishPlan,
+type Drone,
+type Building,
+type BuildingKind,
+type Cost,
+type Dir,
+type GameState,
+type ItemId,
+type MachineConfig,
+type ModuleKind,
+type Pipe,
+type Rail,
+type Robot
 } from "./game";
 import { BELT_SPEED, tick } from "./sim";
 import { aimAnchor, drawOverviewStatic, drawWorld, isOverviewZoom, screenToWorld, worldToScreen, type Ghost } from "./render";
-import { gameAudio } from "./audio";
+import { gameAudio, MUSIC_TRACKS } from "./audio";
 import { Manual } from "./manual";
 import {
-  PAD,
-  PAD_MANUAL,
-  RepeatGate,
-  applyDeadzone,
-  buttonEdges,
-  padDisplayName,
-  stickDirection,
-  type PadGlyph,
+PAD,
+PAD_MANUAL,
+RepeatGate,
+applyDeadzone,
+buttonEdges,
+padDisplayName,
+stickDirection,
+type PadGlyph,
 } from "./gamepad";
 
 type Tool =
@@ -191,11 +204,11 @@ type Category = "machines" | "energy" | "belts" | "fluids" | "advanced" | "edit"
 const TOOL_META: Record<string, { label: string; short: string; tip: string }> = {
   move: { label: "Mover câmera / selecionar", short: "Câmera", tip: "Arraste para passear. Toque numa máquina para ver o painel. Com D-pad/setas, o cursor anda célula a célula e o botão central confirma." },
   relocate: { label: "Mover construção", short: "Mover", tip: "Toque numa máquina, baú, silo, tanque, gerador ou poste para levantar e posicionar em outro lugar, grátis e sem perder nada do que está dentro. Esteiras, canos e cabos ligados ficam onde estão (o fio do cabo volta pro estoque)." },
-  miner: { label: "Mineradora", short: "Mina", tip: "Toque num nó de minério. N1: 1 item/2s nos nós comuns (5 MW); nós de nível alto demoram mais por item. Melhore no painel: N2 no nível 3 (2×, 9 MW), N3 no nível 5 (3,5×, 14 MW). Nós puros rendem mais." },
-  furnace: { label: "Fornalha", short: "Forn.", tip: "Minério vira lingote. Ligue a mineradora nela com esteira." },
-  constructor: { label: "Construtora", short: "Constr.", tip: "Fabrica a receita escolhida no painel dela: placa, fio, parafuso e mais." },
-  crusher: { label: "Triturador (N2)", short: "Tritur.", tip: "2 minérios de ferro viram 3 pós — cada pó vira 1 lingote na fornalha: a mesma mina rende 50% mais. Pesquisa Trituração (nível 2)." },
-  arcFurnace: { label: "Fornalha de arco (N4)", short: "Arco", tip: "Pó de minério + carvão viram aço; no nível 6 também tempera vidro. Pesquisa Aço (nível 4)." },
+  miner: { label: "Mineradora", short: "Mina", tip: "Toque num nó de minério. N1: 1 item/2s nos nós comuns (2 MW); nós de nível alto demoram mais por item. Melhore no painel: N2 no nível 3 (2×, 3 MW), N3 no nível 5 (3,5×, 4 MW). Nós puros rendem mais." },
+  furnace: { label: "Fornalha", short: "Forn.", tip: "Minério vira lingote em 3s; 2 quartzos viram silício, bauxita vira alumínio, pó vira lingote em 2s. Consome 3 MW." },
+  constructor: { label: "Construtora", short: "Constr.", tip: "Fabrica a receita do painel: placa, fio, parafuso, engrenagem, motor, circuito, módulos e mais. Consome 4 MW." },
+  crusher: { label: "Triturador (N2)", short: "Tritur.", tip: "1 minério de ferro vira 2 pós em 2s — cada pó vira 1 lingote na fornalha em 2s. Também moe quartzo em areia. Consome 6 MW." },
+  arcFurnace: { label: "Fornalha de arco (N4)", short: "Arco", tip: "3 lingotes de ferro + carvão viram 2 aços em 6s; no nível 6, silício vira vidro temperado. Consome 22 MW." },
   generator: { label: "Gerador a carvão (N2)", short: "Gerador", tip: "Nível 2: queima carvão entregue a ele (esteira, baú via robô ou painel) e gera 30 MW. Sem carvão, não gera. Ligue um cabo dele até um poste." },
   powerPole: { label: "Poste de energia", short: "Poste", tip: "Máquinas dentro do raio do poste funcionam se ele estiver ligado por cabo a um gerador. O círculo mostra o raio ao posicionar." },
   bigPowerPole: { label: "Poste grande de energia", short: "Poste+", tip: "Raio de cobertura e alcance de cabo bem maiores (14 células). Para ligar áreas distantes com poucos postes." },
@@ -203,37 +216,37 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   silo: { label: "Silo grande", short: "Silo", tip: "2×2, guarda até 5.000 itens que chegam por esteira e devolve pela seta de saída. O estoque dele paga construções." },
   bigTank: { label: "Tanque grande", short: "Tanq.+", tip: "2×2, guarda até 2.000 de água ou petróleo. Canos enchem e esvaziam por qualquer lado." },
   chest: { label: "Baú de armazenamento", short: "Baú", tip: "Baú local: guarda o que chega por esteira, aqui neste lugar. O estoque também paga construções. Para concentrar, despeje os baús numa Central." },
-  belt: { label: "Esteira", short: "Esteira", tip: "Arraste traçando o caminho, com curvas. Solte para construir." },
-  belt2: { label: "Esteira nível 2", short: "Esteira N2", tip: "2× mais rápida, com trilhos laranja. Arraste sobre esteiras antigas para melhorar." },
+  belt: { label: "Esteira", short: "Esteira", tip: "Arraste traçando o caminho, com curvas: 1 item/s. Solte para construir." },
+  belt2: { label: "Esteira nível 2", short: "Esteira N2", tip: "2,5 itens/s, trilhos laranja. Arraste sobre esteiras antigas para melhorar." },
   splitter: { label: "Divisor de esteira", short: "Divisor", tip: "Entra por trás, sai repartido para frente, esquerda e direita. Gire com o botão Girar." },
   merger: { label: "Misturador de esteira", short: "Mistur.", tip: "Junta até 3 entradas (trás e lados) numa saída só, a da seta amarela." },
   demolish: { label: "Demolir", short: "Demolir", tip: "Toque direto apaga na hora (inclusive máquina grande). Arraste pintando a linha/área: a prévia vermelha e o reembolso aparecem, solte para apagar. Silo e tanque grande ficam protegidos no arrasto. Dá para desfazer depois." },
   blueprintSelect: { label: "Selecionar área do blueprint", short: "Blueprint", tip: "Arraste um retângulo sobre máquinas e esteiras para salvar o módulo." },
   blueprintPaste: { label: "Colar blueprint", short: "Colar", tip: "Toque onde quer colar. Girar gira o módulo. O custo é a soma das peças." },
-  belt3: { label: "Esteira nível 3", short: "Esteira N3", tip: "3× a velocidade da comum, trilhos ciano. Arraste sobre esteiras antigas para melhorar." },
-  belt4: { label: "Esteira nível 4", short: "Esteira N4", tip: "A mais rápida (trilhos roxos, usa borracha). Arraste sobre esteiras antigas para melhorar." },
-  assembler: { label: "Montadora", short: "Montadora", tip: "Receitas de 3 ingredientes: liga de titânio, célula de urânio, bateria, computador quântico. Escolha no painel." },
-  advancedAssembler: { label: "Montadora avançada", short: "Mont. adv.", tip: "Monta o Núcleo da Fábrica (antimatéria + computador quântico + estrutura de aço), o item final do nível 7." },
-  particleAccelerator: { label: "Acelerador de partículas (N7)", short: "Acelerador", tip: "Fabrica antimatéria: 2 matérias exóticas + cristal de energia + lente em 45s, consumindo 180 MW. Alimenta o Gerador do vazio (1.500 MW) e o Núcleo." },
+  belt3: { label: "Esteira nível 3", short: "Esteira N3", tip: "5 itens/s com alumínio, trilhos ciano. Arraste sobre esteiras antigas para melhorar." },
+  belt4: { label: "Esteira nível 4", short: "Esteira N4", tip: "10 itens/s, trilhos roxos com alumínio, borracha e tecido. Arraste sobre as antigas para melhorar." },
+  assembler: { label: "Montadora", short: "Montadora", tip: "Microprocessador, célula de urânio, bateria de lítio, blindagem, computador quântico e reprocessamento de resíduo (120 MW). Consome 18 MW." },
+  advancedAssembler: { label: "Montadora avançada", short: "Mont. adv.", tip: "Monta o Núcleo da Fábrica (2 computadores quânticos + 2 estruturas modulares + blindagem + antimatéria) a 250 MW." },
+  particleAccelerator: { label: "Acelerador de partículas (N7)", short: "Acelerador", tip: "Antimatéria em 12s a 350 MW — só com a rede a 100%; sem carga total, pausa sem perder progresso. Também sintetiza matéria exótica de isótopo reprocessado." },
   nuclearReactor: { label: "Reator nuclear (N5)", short: "Nuclear", tip: "250 MW: célula de urânio por esteira + água de resfriamento por cano. Deixa resíduo na saída." },
   fusionReactor: { label: "Reator de fusão (N6)", short: "Fusão", tip: "600 MW queimando cristal de energia, sem resíduo." },
   voidGenerator: { label: "Gerador do vazio (N7)", short: "Vazio", tip: "O último reator: 1.500 MW por 60s queimando 1 antimatéria do acelerador de partículas. Energia para tudo." },
-  accumulator: { label: "Bateria N3 (acumulador)", short: "Bat.N3", tip: "A maior e mais eficiente (97%): guarda até 2.400 e devolve até 120 MW quando a rede aperta, perdendo quase nada. Ligue com cabo na rede." },
+  accumulator: { label: "Bateria N3 (acumulador)", short: "Bat.N3", tip: "A maior e mais eficiente (97%): guarda 12.000 MJ e devolve 300 MW no uso normal ou 450 MW forçada. Ligue com cabo na rede." },
   solarPanel: { label: "Painel solar (N3)", short: "Solar", tip: "Até 25 MW no pico do meio-dia, zero à noite, sem combustível. Ligue um cabo dele até um poste; combine com baterias para a noite." },
-  batteryBank: { label: "Bateria N1 (nível 4)", short: "Bat.N1", tip: "Guarda até 300 de energia excedente e devolve até 30 MW quando a rede aperta (noite/pico), com eficiência de 85%. Ligue com cabo; várias somam." },
-  batteryBank2: { label: "Bateria N2 (nível 5)", short: "Bat.N2", tip: "Guarda até 900 (o triplo da N1) e devolve até 60 MW, com carga mais rápida e eficiência de 92% — perde bem menos que a N1. Ligue com cabo; várias somam." },
+  batteryBank: { label: "Bateria N1 (nível 4)", short: "Bat.N1", tip: "Guarda 500 MJ e devolve 20 MW no uso normal ou 30 MW forçada, com eficiência de 85%. Ligue com cabo; várias somam." },
+  batteryBank2: { label: "Bateria N2 (nível 5)", short: "Bat.N2", tip: "Alumínio e lítio: guarda 2.500 MJ e devolve 80 MW no uso normal ou 120 MW forçada, com eficiência de 92%. Ligue com cabo; várias somam." },
   storageTerminal: { label: "Central de estoque", short: "Central", tip: "Todas as centrais se comunicam: mesmo estoque em qualquer central, mesmo longe. No painel: despejar todos os baús aqui, retirar itens e ligar a saída pela seta." },
   wasteStorage: { label: "Depósito de resíduo", short: "Resíduo", tip: "Guarda até 500 resíduos nucleares. Leve o resíduo do reator até ele por esteira." },
   pipe: { label: "Cano", short: "Cano", tip: "Arraste traçando o caminho. Leva água ou petróleo (não mistura). Ligue bomba/extrator, tanque e geradores/refinaria." },
   beltBridge: { label: "Elevador de carga (esteira)", short: "Elevador", tip: "Nível 2: arraste traçando por cima de outra esteira, cano ou trilho — os itens sobem, cruzam sem misturar e descem do outro lado. Comece onde a esteira do chão termina (ou direto da máquina) e termine sobre a continuação." },
   pipeBridge: { label: "Elevador de cano", short: "Elev. cano", tip: "Arraste traçando por cima de outro cano, esteira ou trilho — o fluido cruza elevado sem misturar com o de baixo. Ligue nas pontas em cano do chão, tanque ou máquina, no sentido do traçado." },
   floor: { label: "Piso de fábrica", short: "Piso", tip: "Arraste para pintar o chão da base. Fica embaixo de máquinas e esteiras." },
-  waterPump: { label: "Bomba d'água", short: "Bomba", tip: "Na margem ou dentro de um lago de água (azul). Energia N1 começa aqui." },
+  waterPump: { label: "Bomba d'água", short: "Bomba", tip: "Na margem ou dentro do lago azul, bombeia água para canos. Consome 8 MW (12/16 MW nas melhorias). Energia N1 começa aqui." },
   hydroGenerator: { label: "Gerador a água (N1)", short: "Água", tip: "15 MW na margem ou dentro do lago azul (ou no poço), gerando direto da água. Longe, recebe por cano. Ligue um cabo dele até um poste." },
   oilGenerator: { label: "Gerador a óleo (N3)", short: "Óleo", tip: "50 MW na margem ou dentro do lago de petróleo (ou no poço), captando direto. Longe, petróleo cru por cano." },
-  extractor: { label: "Extrator de petróleo", short: "Extrat.", tip: "Sobre ou na margem de um lago de petróleo (mancha preta). N1 10 MW; melhore no painel: N2 no nível 3 (2×), N3 no nível 5 (3,5×). Bomba d'água acompanha." },
+  extractor: { label: "Extrator de petróleo", short: "Extrat.", tip: "Sobre ou na margem do lago de petróleo (mancha preta). Consome 8 MW; melhore no painel: N2 no nível 3 (2×, 12 MW), N3 no nível 5 (3,5×, 16 MW). Bomba d'água acompanha." },
   tank: { label: "Tanque", short: "Tanque", tip: "Guarda 200 de água ou petróleo. Ligue canos nele." },
-  refinery: { label: "Refinaria", short: "Refin.", tip: "Petróleo vira plástico, borracha ou combustível. Escolha no painel dela." },
+  refinery: { label: "Refinaria", short: "Refin.", tip: "Petróleo vira plástico (+enxofre), borracha, combustível ou polímero; enxofre + água vira ácido. Consome 12 MW." },
   fuelGenerator: { label: "Gerador a combustível (N4)", short: "Comb.", tip: "90 MW queimando combustível refinado entregue por esteira, baú ou painel. Sem combustível, não gera." },
   dronePad: { label: "Estação de drone", short: "Drone", tip: "Drones em pares: estações com o mesmo nome de par (A com A, B com B) só voam entre si. Nomeie o par no painel. 10 itens por viagem (20 na N2)." },
   delivery: { label: "Terminal de entregas", short: "Entrega", tip: "Entregue os pedidos por esteira ou pelo painel. Sem prazo, só recompensa." },
@@ -263,6 +276,42 @@ const QUICK_SLOT_CHOICES: string[] = [
   ),
 ].filter((id) => id !== "blueprint");
 const QUICK_SLOT_SET = new Set(QUICK_SLOT_CHOICES);
+
+/** Inventário criativo (só no modo Criativo, estilo Minecraft): abas
+ *  com ícone no topo — Tudo + as categorias de sempre — sobre uma
+ *  grade grande de slots quadrados com tudo liberado e grátis e busca
+ *  no topo. A barra rápida NÃO fica fixa embaixo: ela só aparece como
+ *  destino enquanto o jogador arrasta um item (mouse, dedo ou A do
+ *  controle), para soltar no slot que quiser; toque simples pega no
+ *  slot atual e fecha. O modo Normal não usa nada disto. */
+type CreativeTab = "all" | Category;
+const CREATIVE_TABS: Array<{ id: CreativeTab; label: string; short: string; icon: string }> = [
+  { id: "all", label: "Tudo", short: "Tudo", icon: "chest" },
+  { id: "machines", label: "Máquinas", short: "Máq.", icon: "constructor" },
+  { id: "energy", label: "Energia", short: "Energia", icon: "generator" },
+  { id: "belts", label: "Transporte", short: "Transp.", icon: "belt" },
+  { id: "fluids", label: "Fluidos", short: "Fluidos", icon: "pipe" },
+  { id: "advanced", label: "Avançado", short: "Avanç.", icon: "assembler" },
+  { id: "edit", label: "Editar", short: "Editar", icon: "demolish" },
+  { id: "extra", label: "Extra", short: "Extra", icon: "progress" },
+];
+/** Ações da aba Extra (não são colocáveis: abrem telas ou ligam/
+ *  desligam coisas) — no inventário criativo elas ficam na aba Extra
+ *  e também aparecem na busca, mas não vão para a barra. */
+const EXTRA_ACTION_IDS = [
+  "blueprint", "progress", "report", "orders", "achievements",
+  "robot", "dpad", "sound", "daynight",
+];
+const EXTRA_ACTION_SET = new Set(EXTRA_ACTION_IDS);
+
+/** Busca do inventário criativo sem acento nem caixa: "oleo" acha
+ *  "Óleo", "esteira n2" acha a Esteira nível 2. */
+function normalizeSearch(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
 
 /** The world's 9 quick slots, always exactly 9 known tool ids: a slot
  *  holding something unknown (damaged/foreign save) falls back to the
@@ -463,15 +512,15 @@ const TUTORIAL = [
   },
   {
     title: "Construindo (com custo suave)",
-    body: "As ferramentas ficam em abas embaixo (Máquinas, Energia, Transporte, Fluidos, Avançado, Editar, Extra). Construir gasta itens do estoque; demolir (aba Editar) devolve 100%, então monte sem medo. Para colocar máquina: toque/arraste com o dedo (a máquina cai exatamente onde o dedo está), clique com o mouse ou ande com o D-pad/controle (D-pad da tela desligado por padrão para economizar tela; ligue nas Configurações) — ao soltar o dedo, clicar ou apertar A/✓, a máquina cai direto na célula apontada, sem botão de confirmar. Errou? ↩ Desfazer volta a última edição. A ferramenta continua selecionada para colocar várias seguidas. A seta amarela é a saída; gire com o botão Girar. Quer mudar uma já colocada de lugar? Na aba Editar, a ferramenta Mover levanta máquina ou baú e põe em outro lugar, grátis e sem perder o que está dentro — ou segure o dedo/mouse sobre a máquina e escolha Mover, Girar ou Deletar na abinha que abre. Mover é o único caso com confirmação: posicione o fantasma e toque no botão verde ✓ Soltar aqui (o ✕ devolve ao lugar original). O botão ▼ Minimizar menu troca as abas por uma barra rápida de slots quadrados com as máquinas que você escolher — no celular, 7 slots de máquina e o slot 8 vira o botão ✎ de editar os outros; em telas maiores, 9 slots, com o botão ▲ quadrado no canto direito (toque para usar, segure um slot para trocar o que fica nele; teclas 1–9 e LB/RB no controle circulam pelos slots) — e o ▲ traz as abas de volta; o botão de expandir na coluna do zoom maximiza o mapa escondendo toda a interface, e o Restaurar no canto volta. No menu (☰) tem tela cheia, grade liga/desliga e o resto das configurações.",
+    body: "As ferramentas ficam em abas embaixo (Máquinas, Energia, Transporte, Fluidos, Avançado, Editar, Extra). Construir gasta itens do estoque; demolir (aba Editar) devolve 100%, então monte sem medo. Para colocar máquina: toque/arraste com o dedo (a máquina cai exatamente onde o dedo está), clique com o mouse ou ande com o D-pad/controle (D-pad da tela desligado por padrão para economizar tela; ligue nas Configurações) — ao soltar o dedo, clicar ou apertar A/✓, a máquina cai direto na célula apontada, sem botão de confirmar. Errou? ↩ Desfazer volta as últimas edições, uma por toque (até 30). A ferramenta continua selecionada para colocar várias seguidas. A seta amarela é a saída; gire com o botão Girar. Quer mudar uma já colocada de lugar? Na aba Editar, a ferramenta Mover levanta máquina ou baú e põe em outro lugar, grátis e sem perder o que está dentro — ou segure o dedo/mouse sobre a máquina e escolha Mover, Girar ou Deletar na abinha que abre. Mover é o único caso com confirmação: posicione o fantasma e toque no botão verde ✓ Soltar aqui (o ✕ devolve ao lugar original). O botão ▼ Minimizar menu troca as abas por uma barra rápida de slots quadrados com as máquinas que você escolher — no celular, 7 slots de máquina e o slot 8 vira o botão ✎ de editar os outros; em telas maiores, 9 slots, com o botão ▲ quadrado no canto direito (toque para usar, segure um slot para trocar o que fica nele; teclas 1–9 e LB/RB no controle circulam pelos slots) — e o ▲ traz as abas de volta. Num mundo Criativo, expandir abre o inventário criativo — grade de slots quadrados com tudo liberado e grátis, abas com ícone e busca no topo: toque num item e ele vai para o slot atual da sua barra, já na mão para construir — ou arraste o item (no celular, segure e arraste; no controle, A pega e o D-pad escolhe) até a barra que aparece embaixo e solte no slot que quiser, soltando fora para cancelar (no celular o slot 8 ✦ abre o inventário; no teclado, a tecla E); o botão de expandir na coluna do zoom maximiza o mapa escondendo toda a interface, e o Restaurar no canto volta. No menu (☰) tem tela cheia, grade liga/desliga e o resto das configurações.",
   },
   {
     title: "Esteiras, divisor e misturador",
-    body: "Arraste a Esteira traçando o caminho, com curvas. A Esteira N2 (trilhos laranja) é 2× mais rápida e melhora trechos antigos arrastando por cima. O Divisor reparte uma linha em até três; o Misturador junta até três numa só — perfeito para receitas com dois ingredientes. Junção em T também funciona: se a máquina da frente encher, o item desvia sozinho pelo ramo do lado, em vez de travar a linha.",
+    body: "Arraste a Esteira traçando o caminho, com curvas. Vazão por nível: N1 1 item/s, N2 2,5, N3 5 (com alumínio) e N4 10 itens/s — arraste por cima de trechos antigos para melhorar. O Divisor reparte uma linha em até três; o Misturador junta até três numa só — perfeito para receitas com dois ingredientes. Junção em T também funciona: se a máquina da frente encher, o item desvia sozinho pelo ramo do lado, em vez de travar a linha.",
   },
   {
     title: "Receitas em cadeia",
-    body: "Mineradora → Fornalha (lingote) → Construtora. Toque na Construtora para escolher a receita: placa, fio, parafuso, placa reforçada, cabo e estrutura modular. No nível 2, o Triturador faz a mesma mina render 50% mais (pó de minério). As missões no topo guiam cada passo e pagam recompensa.",
+    body: "Mineradora → Fornalha (lingote em 3s) → Construtora: placa, fio, parafuso (1 placa → 4), engrenagem (2 placas) e placa reforçada. Quartzo vira silício para o circuito; bauxita vira alumínio; lítio entra nas baterias. Cabo e motor pedem borracha do petróleo (nível 3). As missões no topo guiam cada passo.",
   },
   {
     title: "Energia com postes e cabos",
@@ -479,7 +528,7 @@ const TUTORIAL = [
   },
   {
     title: "Grade de evolução 1 → 7",
-    body: "O jogo sobe em 7 níveis (aba Extra → Progresso): 1 Água 15 MW → 2 Carvão 30 → 3 Óleo 50 → 4 Combustível/quartzo/ouro 90 → 5 Nuclear 250 → 6 Fusão 600 → 7 Vazio 1.500 MW, com titânio, urânio, cristais de energia e matéria exótica nos cantos do mundo. Cada nível tem um objetivo de entrega no Terminal que destrava o próximo, e as pesquisas moram na mesma tela, organizadas por nível. No fim, o acelerador de partículas faz antimatéria, o Núcleo da Fábrica fecha o jogo e, depois da tela de agradecimento, abre o modo livre com tudo liberado. Sem pressa: nada tem prazo.",
+    body: "O jogo sobe em 7 níveis (aba Extra → Progresso): 1 Água 15 MW → 2 Carvão 30 → 3 Óleo 50 (solar até 25) → 4 Combustível 90 → 5 Nuclear 250 → 6 Fusão 600 → 7 Vazio 1.500 MW. Quartzo/silício, bauxita/alumínio e lítio entram no caminho; módulos overclock e de eficiência equipam nas máquinas (nível 4) e o resíduo nuclear pode ser reprocessado em isótopo. No fim, o acelerador (350 MW, só a 100%) faz antimatéria e o Núcleo fecha o jogo. Sem pressa: nada tem prazo.",
   },
 ];
 
@@ -505,6 +554,13 @@ const ROTATABLE_KINDS: BuildingKind[] = [
   "crusher", "arcFurnace", "storageTerminal",
 ];
 const DIR_ARROWS = ["➔", "⬇", "⬅", "⬆"] as const;
+/** Kinds with a recipe/adjustment worth copying to a sibling machine. */
+const COPYABLE_KINDS: BuildingKind[] = [
+  "furnace", "constructor", "assembler", "advancedAssembler",
+  "particleAccelerator", "crusher", "arcFurnace", "refinery",
+  "miner", "extractor", "waterPump", "trainStation", "dronePad",
+  "storageTerminal", "splitter", "merger",
+];
 /** Hold time that opens the options tab (finger, mouse, D-pad ✓, Enter). */
 const LONG_PRESS_MS = 450;
 
@@ -615,7 +671,7 @@ export function App() {
   const relocateRef = useRef<{ id: number } | null>(null);
   /** press that picked the building up, so a drag-release can drop it */
   const relocatePressRef = useRef<{ pointerId: number; pickedUp: boolean } | null>(null);
-  const undoRef = useRef<UndoRecord | null>(null);
+  const undoRef = useRef<UndoRecord[]>([]);
   const undoBatchRef = useRef<{ label: string; before: UndoSnapshot } | null>(null);
   /** last belt/pipe commit end, for Shift+click straight-line extension */
   const lastBeltAnchorRef = useRef<{ x: number; y: number } | null>(null);
@@ -626,6 +682,11 @@ export function App() {
   };
 
   const [ready, setReady] = useState(false);
+  const [trackName, setTrackName] = useState("");
+  useEffect(() => {
+    gameAudio.onTrackChange = (_id, name) => setTrackName(name);
+    return () => { gameAudio.onTrackChange = null; };
+  }, []);
   const [showTitle, setShowTitle] = useState(true);
   /** panel open over the title screen menu */
   const [titlePanel, setTitlePanel] = useState<null | "saves" | "settings" | "confirmNew" | "newWorld">(null);
@@ -674,6 +735,71 @@ export function App() {
       choosing Normal/Criativo and the delete sticks */
   const deletedRef = useRef(false);
   const [category, setCategory] = useState<Category>("machines");
+  /** inventário criativo (só Criativo): aba aberta e texto da busca;
+   *  o slot de destino do item pego é o slot rápido atual */
+  const [creativeTab, setCreativeTab] = useState<CreativeTab>("all");
+  const [creativeSearch, setCreativeSearch] = useState("");
+  /** arrasto de item do inventário criativo até um slot da barra:
+   *  só enquanto arrasta (mouse/dedo) ou carrega (A do controle) a
+   *  barra aparece embaixo como destino, com o slot sob o dedo/
+   *  cursor/foco em amarelo; soltar fora (ou B/Esc) cancela sem
+   *  mudar nada. A posição do fantasma fica num ref e é aplicada
+   *  direto no DOM, para o arrasto não re-renderizar o jogo todo a
+   *  cada movimento — só a troca de slot destacado re-renderiza. */
+  const [creativeDrag, setCreativeDragState] = useState<{
+    id: string;
+    source: "pointer" | "pad";
+    hoverSlot: number | null;
+  } | null>(null);
+  const creativeDragRef = useRef<typeof creativeDrag>(null);
+  const setCreativeDrag = (v: typeof creativeDrag) => {
+    creativeDragRef.current = v;
+    setCreativeDragState(v);
+  };
+  const creativeGhostRef = useRef<HTMLDivElement | null>(null);
+  const creativeGhostPosRef = useRef({ x: 0, y: 0 });
+  const creativeGridRef = useRef<HTMLDivElement | null>(null);
+  /** gesto em andamento num item da grade: toque (pega), rolagem da
+   *  grade (deslizar rápido no celular) ou arrasto (mouse arrasta
+   *  direto; no dedo, segurar um instante levanta o item e aí
+   *  arrasta — deslizar continua rolando a grade, como sempre) */
+  const creativePointerRef = useRef<{
+    pointerId: number;
+    id: string;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    lastTime: number;
+    velocityY: number;
+    startScrollTop: number;
+    mode: "pending" | "scroll" | "drag";
+    holdTimer: number | null;
+  } | null>(null);
+  /** clique que o navegador dispara depois de arrastar/rolar não pega item */
+  const creativeSuppressClickUntilRef = useRef(0);
+  const creativeScrollMomentumRef = useRef(0);
+  /** pontes para os efeitos de teclado/controle (registrados uma vez)
+   *  chamarem os ajudantes do arrasto definidos mais abaixo */
+  const creativePadRef = useRef<{
+    pressA: (focused: HTMLElement | null) => "picked" | "placed" | "none";
+    releaseA: (heldMs: number, initialSlot: number | null) => boolean;
+    moveCarry: (dirSign: number) => void;
+    cancelCarry: (announce?: boolean, refocus?: boolean) => boolean;
+    closeInventory: () => void;
+    aimSlot: (slot: number) => void;
+  } | null>(null);
+  useEffect(
+    () => () => {
+      if (creativePointerRef.current?.holdTimer) {
+        window.clearTimeout(creativePointerRef.current.holdTimer);
+      }
+      if (creativeScrollMomentumRef.current) {
+        cancelAnimationFrame(creativeScrollMomentumRef.current);
+      }
+    },
+    [],
+  );
   const [tool, setToolState] = useState<Tool>("move");
   /** quick slots (hotbar minimizada): which of the 9 slots is current,
    *  which slot the editor panel is editing (null = closed), and the
@@ -725,7 +851,7 @@ export function App() {
   const [speed, setSpeedState] = useState(1);
   const [overlay, setOverlay] = useState<
     null | "help" | "manual" | "production" | "menu" | "confirmNew" | "blueprints" | "blueprintName"
-    | "progress" | "orders" | "achievements" | "report" | "ending"
+    | "progress" | "orders" | "achievements" | "report" | "ending" | "search"
   >(null);
   const [tutorialStep, setTutorialStep] = useState<number | null>(null);
   const [toast, setToast] = useState("");
@@ -733,6 +859,17 @@ export function App() {
   const [pendingBp, setPendingBp] = useState<Blueprint | null>(null);
   const [bpName, setBpName] = useState("");
   const [selectedBpId, setSelectedBpId] = useState<number | null>(null);
+  /** copied recipe/adjustments waiting for a tap on a sibling machine */
+  const [copiedConfig, setCopiedConfigState] = useState<MachineConfig | null>(null);
+  const copiedConfigRef = useRef<MachineConfig | null>(null);
+  const setCopiedConfig = (v: MachineConfig | null) => {
+    copiedConfigRef.current = v;
+    setCopiedConfigState(v);
+  };
+  /** machine search text + per-kind cycle position (Ir = next one) */
+  const [machineSearch, setMachineSearch] = useState("");
+  const searchCycleRef = useRef(new Map<BuildingKind, number>());
+  const bottleneckCycleRef = useRef(-1);
   const [bpRot, setBpRotState] = useState(0);
   const [graphItem, setGraphItem] = useState<ItemId>("ironPlate");
   /** native fullscreen (synced via fullscreenchange) or expanded fallback */
@@ -740,6 +877,7 @@ export function App() {
   const [expandedFallback, setExpandedFallback] = useState(false);
   const expandedRef = useRef(false);
   const [undoLabel, setUndoLabel] = useState<string | null>(null);
+  const [undoCount, setUndoCount] = useState(0);
   const [demolishInfo, setDemolishInfo] = useState<{
     total: number;
     text: string;
@@ -795,6 +933,20 @@ export function App() {
   const setPadActive = (v: boolean) => { padActiveRef.current = v; setPadActiveState(v); };
   const [padPressed, setPadPressed] = useState<string[]>([]);
   const padFocusRef = useRef<HTMLElement | null>(null);
+  /** foco do controle nos menus/inventário (contorno amarelo): um só
+   *  lugar, usado pelo efeito do controle e pelos ajudantes do
+   *  arrasto criativo (pegar item foca o slot da barra, cancelar
+   *  volta o foco ao item, soltar fecha e limpa) */
+  const focusPadElement = (el: HTMLElement | null) => {
+    if (padFocusRef.current && padFocusRef.current !== el) {
+      padFocusRef.current.classList.remove("pad-focus");
+    }
+    padFocusRef.current = el;
+    if (el) {
+      el.classList.add("pad-focus");
+      el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  };
   const showTitleRef = useRef(true);
   const titlePanelRef = useRef<typeof titlePanel>(null);
   const overlayRef = useRef<typeof overlay>(null);
@@ -819,6 +971,7 @@ export function App() {
   const selectedBpRef = useRef(selectedBpId);
   const bpRotRef = useRef(bpRot);
   const setTool = (t: Tool) => {
+    if (t !== "move") setCopiedConfig(null);
     toolRef.current = t;
     setToolState(t);
     tracingRef.current = false;
@@ -859,7 +1012,15 @@ export function App() {
     window.setTimeout(() => setToast((cur) => (cur === msg ? "" : cur)), ms);
   };
 
-  // ---- undo (last placement / demolition batch) ----
+  // ---- undo history: the last 30 edits, undone one by one in reverse
+  // (build, demolish, move, paste blueprint…), each reversing only its
+  // own diff so production since is never rewound ----
+  const pushUndo = (record: UndoRecord) => {
+    undoRef.current.push(record);
+    if (undoRef.current.length > 30) undoRef.current.splice(0, undoRef.current.length - 30);
+    setUndoLabel(record.label);
+    setUndoCount(undoRef.current.length);
+  };
   const cloneJson = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
   const snapshotUndo = (): UndoSnapshot => {
     const s = gameRef.current;
@@ -937,8 +1098,7 @@ export function App() {
       record.addedCableIds.length + record.removedCables.length +
       record.addedFloors.length + record.removedFloors.length;
     if (!changed) return;
-    undoRef.current = record;
-    setUndoLabel(label);
+    pushUndo(record);
   };
   const beginUndoBatch = (label: string) => {
     if (!undoBatchRef.current) undoBatchRef.current = { label, before: snapshotUndo() };
@@ -949,7 +1109,7 @@ export function App() {
     if (batch) finishUndo(batch.label, batch.before);
   };
   const undoLast = () => {
-    const record = undoRef.current;
+    const record = undoRef.current[undoRef.current.length - 1];
     if (!record) return;
     const s = gameRef.current;
     // undoing while carrying would fight the ghost: put the building down
@@ -1076,10 +1236,12 @@ export function App() {
       s.inventory[id] = Math.max(0, (s.inventory[id] ?? 0) - (delta ?? 0));
     }
     s.inventoryCoal = s.inventory.coal ?? 0;
-    undoRef.current = null;
-    setUndoLabel(null);
+    undoRef.current.pop();
+    const next = undoRef.current[undoRef.current.length - 1];
+    setUndoLabel(next ? next.label : null);
+    setUndoCount(undoRef.current.length);
     gameAudio.place();
-    showToast(`↩ Desfeito: ${record.label}.`);
+    showToast(`↩ Desfeito: ${record.label}.${undoRef.current.length ? ` (${undoRef.current.length} p/ desfazer)` : ""}`);
     refreshGhost();
     saveSoon();
     setUiTick((v) => v + 1);
@@ -1099,6 +1261,11 @@ export function App() {
 
   /** Esc / right-click: close options, cancel the trace, then the tool. */
   const cancelCurrentAction = (): boolean => {
+    if (copiedConfigRef.current) {
+      setCopiedConfig(null);
+      gameAudio.select();
+      return true;
+    }
     if (optionsRef.current) {
       setOptionsFor(null);
       gameAudio.select();
@@ -1202,6 +1369,7 @@ export function App() {
     gameAudio.volume = s.volume;
     gameAudio.setEnabled(s.soundOn);
     gameAudio.setVolume(s.volume);
+    gameAudio.setMusic(s.musicOn, s.musicVolume, s.musicMode);
   };
 
   /** Maximise the map: HUD, hotbar and map buttons hide so the map takes
@@ -1434,6 +1602,7 @@ export function App() {
             buildings: placed.buildings,
             belts: placed.belts,
             pipes: placed.pipes,
+            rails: placed.rails,
             floors: placed.floors,
             cables: placed.cables,
             locked: false,
@@ -1485,6 +1654,7 @@ export function App() {
           : null,
         relocateId: relocateRef.current?.id ?? null,
         optionsId: optionsRef.current?.id ?? null,
+        showBottlenecks: s.showBottlenecks,
       });
     };
     raf = requestAnimationFrame(frame);
@@ -1552,6 +1722,11 @@ export function App() {
         })),
         weather: s.weatherOn ? s.weather : { kind: "clear", intensity: 0 },
       });
+      gameAudio.setMusicContext({
+        night: isNight(s.dayTime),
+        rain: s.weatherOn && s.weather.kind === "rain",
+        level: s.level,
+      });
     }, 400);
     const saveIv = window.setInterval(() => { if (loadedRef.current) saveNow(); }, 10000);
     const onVis = () => { if (document.visibilityState === "hidden") saveNow(); };
@@ -1589,13 +1764,31 @@ export function App() {
       const cursorStep = e.shiftKey ? 5 : 1;
       const building = toolRef.current !== "move";
       const key = e.key.toLowerCase();
+      // arrastando/carregando um item do inventário criativo: só Esc
+      // (cancela), números (miram o slot) e E/H (fecham) valem — o
+      // resto não mexe na ferramenta atrás do inventário
+      if (
+        creativeDragRef.current &&
+        e.key !== "Escape" &&
+        !/^[1-9]$/.test(key) &&
+        key !== "e" &&
+        key !== "h"
+      ) return;
       if ((e.ctrlKey || e.metaKey) && key === "z") { e.preventDefault(); undoLast(); }
       else if (/^[1-9]$/.test(key) && !showTitleRef.current && quickEditRef.current === null) {
         // phone bar: keys 1–7 pick a tool slot and key 8 is the ✎ edit
-        // button (key 9 would pick a slot hidden on the phone)
-        if (phoneScreenRef.current && key === "8") {
+        // button (key 9 would pick a slot hidden on the phone); with
+        // the creative inventory open, the number instead aims the
+        // slot the next tapped item lands in — or, carrying an item
+        // with the controller, moves the carry focus to that slot
+        if (phoneScreenRef.current && key === "8" && !creativeDragRef.current) {
           openQuickSlotEditor(Math.min(activeQuickSlotIndex(), 6));
-        } else if (Number(key) <= (phoneScreenRef.current ? 7 : 9)) selectQuickSlot(Number(key) - 1);
+        } else if (Number(key) <= (phoneScreenRef.current ? 7 : 9)) {
+          if (s.creative && !s.hotbarMinimized) {
+            if (creativePadRef.current) creativePadRef.current.aimSlot(Number(key) - 1);
+            else setQuickSlotIndex(Number(key) - 1);
+          } else selectQuickSlot(Number(key) - 1);
+        }
       }
       else if (key === "r") rotateCurrent();
       else if (key === "f") { e.preventDefault(); void toggleFullscreen(); }
@@ -1603,11 +1796,22 @@ export function App() {
       else if (key === "v") setTool("relocate");
       else if (key === "b") setTool("belt");
       else if (key === "p") setTool("pipe");
-      else if (key === "e") { setCategory("belts"); setTool("beltBridge"); }
+      else if (key === "e") {
+        // no Criativo, E abre/fecha o inventário (como no Minecraft);
+        // no Normal continua sendo o atalho do elevador de carga
+        if (s.creative && !showTitleRef.current) {
+          if (!s.hotbarMinimized) creativePadRef.current?.cancelCarry(false, false);
+          s.hotbarMinimized = !s.hotbarMinimized;
+          gameAudio.select();
+          saveSoon();
+          setUiTick((v) => v + 1);
+        } else { setCategory("belts"); setTool("beltBridge"); }
+      }
       else if (key === "t") setTool("rail");
       else if (key === "m") setTool("move");
       else if (key === "h") {
         const g = gameRef.current;
+        if (g.creative && !g.hotbarMinimized) creativePadRef.current?.cancelCarry(false, false);
         g.hotbarMinimized = !g.hotbarMinimized;
         saveSoon();
         setUiTick((v) => v + 1);
@@ -1642,6 +1846,17 @@ export function App() {
       else if (e.key === " ") { e.preventDefault(); setPaused(!pausedRef.current); }
       else if (e.key === "Escape") {
         if (quickEditRef.current !== null) { setQuickEditSlot(null); return; }
+        // arrastando/carregando item: Esc cancela o arrasto e o
+        // inventário continua aberto, sem mudar a barra
+        if (creativeDragRef.current && creativePadRef.current?.cancelCarry(true)) return;
+        // inventário criativo aberto (sem tela por cima): Esc fecha e
+        // volta ao mapa, sem cancelar a ferramenta da mão
+        if (s.creative && !s.hotbarMinimized && overlayRef.current === null && !showTitleRef.current) {
+          s.hotbarMinimized = true;
+          saveSoon();
+          setUiTick((v) => v + 1);
+          return;
+        }
         // layered: overlay, selection, trace/tool, expanded fullscreen last
         setOverlay((cur) => {
           if (cur) return null;
@@ -1672,6 +1887,10 @@ export function App() {
   // analógico direito câmera, Menu abre o menu, View minimiza as
   // máquinas, clique do analógico esquerdo desfaz. Nos menus/tela
   // inicial/painéis, D-pad/analógico navega entre os botões e A clica.
+  // No inventário criativo aberto, D-pad/analógico navega pela grade
+  // (espacial, como no Minecraft): A pega o item e a barra aparece
+  // embaixo, D-pad escolhe o slot, soltar o A (ou A de novo) coloca
+  // e B cancela; Y/LB/RB circulam pelas abas e B/View fecham.
   // Sem controle conectado, nada muda; dedo/mouse/teclado seguem iguais
   // (e escondem as dicas de botões até o controle ser usado de novo).
   useEffect(() => {
@@ -1680,6 +1899,12 @@ export function App() {
     let last = performance.now();
     let prevButtons: boolean[] = [];
     let aHeldInGame = false;
+    /** A que pegou um item do inventário criativo: quando apertou e
+     *  em qual slot a barra abriu — soltar depois de mover o foco
+     *  (ou segurar um tempo) coloca; toque rápido deixa carregando
+     *  e o próximo A coloca */
+    let padCarryPressAt: number | null = null;
+    let padCarryInitialSlot: number | null = null;
     let prevOptionsOpen = false;
     let pressedKey = "";
     const lsGate = new RepeatGate();
@@ -1700,16 +1925,7 @@ export function App() {
           "button:not([disabled]), input:not([disabled]), select:not([disabled])",
         ),
       ).filter((el) => el.getClientRects().length > 0);
-    const setPadFocus = (el: HTMLElement | null) => {
-      if (padFocusRef.current && padFocusRef.current !== el) {
-        padFocusRef.current.classList.remove("pad-focus");
-      }
-      padFocusRef.current = el;
-      if (el) {
-        el.classList.add("pad-focus");
-        el.scrollIntoView({ block: "nearest", inline: "nearest" });
-      }
-    };
+    const setPadFocus = focusPadElement;
     const clearPadFocus = () => setPadFocus(null);
     const focusFirstInScope = () => {
       const scope = currentScope();
@@ -1735,6 +1951,53 @@ export function App() {
       const next = list[(idx + dirSign + list.length) % list.length];
       if (next) {
         setPadFocus(next);
+        gameAudio.cursor();
+      }
+    };
+    /** navegação espacial do inventário criativo: D-pad/analógico
+     *  anda pela grade na direção apertada (vizinho mais próximo
+     *  naquela direção), entre abas, busca e itens — sem pular de
+     *  uma ponta da grade para a outra. Os slots da barra destino
+     *  ficam de fora: carregando item, quem anda neles é o
+     *  moveCarry, um slot por vez. */
+    const movePadFocusSpatial = (dx: number, dy: number) => {
+      const scope = currentScope();
+      if (!scope) return;
+      const list = focusablesIn(scope).filter(
+        (el) => !el.hasAttribute("data-creative-slot"),
+      );
+      if (!list.length) return;
+      const cur = padFocusRef.current;
+      if (!cur || !scope.contains(cur) || !list.includes(cur)) {
+        focusFirstInScope();
+        return;
+      }
+      const cr = cur.getBoundingClientRect();
+      const cx = cr.left + cr.width / 2;
+      const cy = cr.top + cr.height / 2;
+      let best: HTMLElement | null = null;
+      let bestScore = Infinity;
+      for (const el of list) {
+        if (el === cur) continue;
+        const r = el.getBoundingClientRect();
+        const ddx = r.left + r.width / 2 - cx;
+        const ddy = r.top + r.height / 2 - cy;
+        const primary = dx !== 0 ? ddx * dx : ddy * dy;
+        if (primary < 8) continue;
+        const perp = Math.abs(dx !== 0 ? ddy : ddx);
+        const perpLimit =
+          dx !== 0
+            ? Math.max(cr.height, r.height) * 0.85
+            : Math.max(cr.width, r.width) * 1.15;
+        if (perp > perpLimit) continue;
+        const score = primary + perp * 2.2;
+        if (score < bestScore) {
+          bestScore = score;
+          best = el;
+        }
+      }
+      if (best) {
+        setPadFocus(best);
         gameAudio.cursor();
       }
     };
@@ -1863,6 +2126,9 @@ export function App() {
             holdConfirmRef.current = null;
           }
           aHeldInGame = false;
+          padCarryPressAt = null;
+          padCarryInitialSlot = null;
+          creativePadRef.current?.cancelCarry(false, false);
           showToast("🎮 Controle desconectado.");
         }
         prevButtons = [];
@@ -1918,9 +2184,21 @@ export function App() {
       const optionsOpen = !!optionsRef.current;
       const panelOpen = selectedRef.current !== null || selectedBeltRef.current !== null;
       const tutorialOpen = tutorialStepRef.current !== null;
+      /** inventário criativo aberto (sem tela por cima): o controle
+       *  navega nele como menu — não constrói nem move o cursor do
+       *  mapa atrás dele */
+      const inventoryOpen =
+        gameRef.current.creative &&
+        !gameRef.current.hotbarMinimized &&
+        !inTitle &&
+        !overlayOpen &&
+        !optionsOpen &&
+        !panelOpen &&
+        !tutorialOpen &&
+        quickEditRef.current === null;
       const menuContext =
         inTitle || overlayOpen || optionsOpen || panelOpen || tutorialOpen ||
-        quickEditRef.current !== null;
+        quickEditRef.current !== null || inventoryOpen;
       if (optionsOpen && !prevOptionsOpen) focusFirstSoon();
       prevOptionsOpen = optionsOpen;
 
@@ -1933,11 +2211,21 @@ export function App() {
             } else enterGame();
           } else if (overlayOpen) closeOverlayViaPad();
           else {
+            creativePadRef.current?.cancelCarry(false, false);
             setOverlay("menu");
             focusFirstSoon();
           }
         } else if (btn === PAD.a) {
-          if (menuContext) padConfirmInMenu();
+          if (inventoryOpen) {
+            // A no item pega (barra aparece embaixo); A carregando
+            // coloca no slot focado; aba/busca/Extra clicam normal
+            const result =
+              creativePadRef.current?.pressA(padFocusRef.current) ?? "none";
+            if (result === "picked") {
+              padCarryPressAt = now;
+              padCarryInitialSlot = creativeDragRef.current?.hoverSlot ?? null;
+            } else if (result === "none") padConfirmInMenu();
+          } else if (menuContext) padConfirmInMenu();
           else {
             aHeldInGame = true;
             holdConfirmStart();
@@ -1965,6 +2253,14 @@ export function App() {
               setTitlePanel(null);
               clearPadFocus();
             }
+          } else if (inventoryOpen) {
+            // carregando item: B cancela o arrasto (barra some,
+            // nada muda); sem carregar, B fecha o inventário
+            if (!creativePadRef.current?.cancelCarry(true)) {
+              creativePadRef.current?.closeInventory();
+            }
+            padCarryPressAt = null;
+            padCarryInitialSlot = null;
           } else cancelCurrentAction();
         } else if (btn === PAD.x) {
           const targetId = optionsOpen
@@ -1978,30 +2274,54 @@ export function App() {
               : undefined;
           if (target && ROTATABLE_KINDS.includes(target.kind)) optionsRotate(target);
           else if (!menuContext) rotateCurrent();
-        } else if (!menuContext) {
-          if (btn === PAD.y) {
+        } else if (btn === PAD.y) {
+          if (inventoryOpen) cycleCreativeTab(1);
+          else if (!menuContext) {
             if (gameRef.current.hotbarMinimized) {
               openQuickSlotEditor(activeQuickSlotIndex());
               focusFirstSoon();
-            } else cycleCategory();
+            } else if (gameRef.current.creative) cycleCreativeTab(1);
+            else cycleCategory();
           }
-          else if (btn === PAD.lb) {
+        } else if (btn === PAD.lb) {
+          if (inventoryOpen) cycleCreativeTab(-1);
+          else if (!menuContext) {
             if (gameRef.current.hotbarMinimized) cycleQuickSlot(-1);
+            else if (gameRef.current.creative) cycleCreativeTab(-1);
             else cycleTool(-1);
           }
-          else if (btn === PAD.rb) {
+        } else if (btn === PAD.rb) {
+          if (inventoryOpen) cycleCreativeTab(1);
+          else if (!menuContext) {
             if (gameRef.current.hotbarMinimized) cycleQuickSlot(1);
+            else if (gameRef.current.creative) cycleCreativeTab(1);
             else cycleTool(1);
           }
-          else if (btn === PAD.view) {
+        } else if (btn === PAD.view) {
+          if (inventoryOpen) {
+            creativePadRef.current?.closeInventory();
+            padCarryPressAt = null;
+            padCarryInitialSlot = null;
+          } else if (!menuContext) {
             const g = gameRef.current;
             g.hotbarMinimized = !g.hotbarMinimized;
             gameAudio.select();
             saveSoon();
             setUiTick((v) => v + 1);
-          } else if (btn === PAD.l3) undoLast();
+            // abriu o inventário criativo: foco já no 1º item
+            if (g.creative && !g.hotbarMinimized) focusFirstSoon();
+          }
+        } else if (!menuContext) {
+          if (btn === PAD.l3) undoLast();
           else if (btn === PAD.r3) toggleMapMaximized();
         }
+      }
+      if (released.includes(PAD.a) && padCarryPressAt !== null) {
+        // soltar o A que pegou: coloca se o foco andou de slot ou
+        // se segurou um tempo; toque rápido deixa carregando
+        creativePadRef.current?.releaseA(now - padCarryPressAt, padCarryInitialSlot);
+        padCarryPressAt = null;
+        padCarryInitialSlot = null;
       }
       if (released.includes(PAD.a) && aHeldInGame) {
         aHeldInGame = false;
@@ -2011,30 +2331,59 @@ export function App() {
       // navegação nos menus / cursor no mapa
       const ls = stickDirection(lsx, lsy);
       if (menuContext) {
-        const dpadDir =
-          buttons[PAD.down] || buttons[PAD.right]
-            ? 1
-            : buttons[PAD.up] || buttons[PAD.left]
-              ? -1
-              : 0;
-        const lsDir = ls ? (ls.dy !== 0 ? ls.dy : ls.dx) : 0;
-        const focused = padFocusRef.current;
-        const isRange = focused instanceof HTMLInputElement && focused.type === "range";
-        if (isRange && (buttons[PAD.left] || buttons[PAD.right] || (ls && ls.dx !== 0))) {
-          const dirSign = buttons[PAD.right] || (ls && ls.dx > 0) ? 1 : -1;
-          if (navGate.due(`range${dirSign}`, now, ls?.magnitude ?? 1)) {
-            adjustRange(focused, dirSign * 5);
-          }
-        } else {
-          const dir = dpadDir || lsDir;
-          const gate = dpadDir ? dpadGate : navGate;
-          if (dir && gate.due(`nav${dir}`, now, ls?.magnitude ?? 1)) movePadFocus(dir);
-          if (!dir) {
+        if (inventoryOpen) {
+          // grade do inventário: direção de verdade (espacial);
+          // carregando item, a direção anda slot a slot na barra
+          const dpadVec = buttons[PAD.up]
+            ? { dx: 0, dy: -1 }
+            : buttons[PAD.down]
+              ? { dx: 0, dy: 1 }
+              : buttons[PAD.left]
+                ? { dx: -1, dy: 0 }
+                : buttons[PAD.right]
+                  ? { dx: 1, dy: 0 }
+                  : null;
+          const vec = dpadVec ?? (ls ? { dx: ls.dx, dy: ls.dy } : null);
+          if (vec) {
+            const gate = dpadVec ? dpadGate : navGate;
+            if (gate.due(`inv${vec.dx},${vec.dy}`, now, ls?.magnitude ?? 1)) {
+              if (creativeDragRef.current?.source === "pad") {
+                creativePadRef.current?.moveCarry(vec.dx !== 0 ? vec.dx : vec.dy);
+              } else {
+                movePadFocusSpatial(vec.dx, vec.dy);
+              }
+            }
+          } else {
             dpadGate.reset();
             navGate.reset();
           }
+          lsGate.reset();
+        } else {
+          const dpadDir =
+            buttons[PAD.down] || buttons[PAD.right]
+              ? 1
+              : buttons[PAD.up] || buttons[PAD.left]
+                ? -1
+                : 0;
+          const lsDir = ls ? (ls.dy !== 0 ? ls.dy : ls.dx) : 0;
+          const focused = padFocusRef.current;
+          const isRange = focused instanceof HTMLInputElement && focused.type === "range";
+          if (isRange && (buttons[PAD.left] || buttons[PAD.right] || (ls && ls.dx !== 0))) {
+            const dirSign = buttons[PAD.right] || (ls && ls.dx > 0) ? 1 : -1;
+            if (navGate.due(`range${dirSign}`, now, ls?.magnitude ?? 1)) {
+              adjustRange(focused, dirSign * 5);
+            }
+          } else {
+            const dir = dpadDir || lsDir;
+            const gate = dpadDir ? dpadGate : navGate;
+            if (dir && gate.due(`nav${dir}`, now, ls?.magnitude ?? 1)) movePadFocus(dir);
+            if (!dir) {
+              dpadGate.reset();
+              navGate.reset();
+            }
+          }
+          lsGate.reset();
         }
-        lsGate.reset();
       } else {
         const dpadVec = buttons[PAD.up]
           ? { dx: 0, dy: -1 }
@@ -2064,8 +2413,9 @@ export function App() {
         } else lsGate.reset();
       }
 
-      // analógico direito: câmera livre; LT/RT: zoom suave
-      if (!inTitle && !overlayOpen) {
+      // analógico direito: câmera livre; LT/RT: zoom suave (não com
+      // o inventário criativo aberto: nada mexe atrás dele)
+      if (!inTitle && !overlayOpen && !inventoryOpen) {
         if (rsMag > 0) {
           panCamera(applyDeadzone(rsx), applyDeadzone(rsy), 640, dt);
           if (toolRef.current === "move" && !panelOpen && !optionsOpen) {
@@ -2087,6 +2437,8 @@ export function App() {
     const onDisconnect = () => {
       prevButtons = [];
       aHeldInGame = false;
+      padCarryPressAt = null;
+      padCarryInitialSlot = null;
     };
     const onPointerOrKey = () => {
       if (padActiveRef.current) setPadActive(false);
@@ -2417,7 +2769,7 @@ export function App() {
       return false;
     }
     if (!sameSpot) {
-      undoRef.current = {
+      pushUndo({
         label: `mover: ${BUILDING_LABEL[carried.kind]}`,
         addedBuildingIds: [],
         removedBuildings: [],
@@ -2436,8 +2788,7 @@ export function App() {
         removedItems: [],
         inventoryDelta: result.refund,
         movedBuilding: origin,
-      };
-      setUndoLabel(`mover: ${BUILDING_LABEL[carried.kind]}`);
+      });
       if (result.removedCables.length) {
         showToast(s.creative
           ? "Movido ✓ · cabo(s) desligado(s) — ligue de novo no lugar novo."
@@ -2844,10 +3195,61 @@ export function App() {
     return true;
   };
 
+  /** Copy recipe/adjustments from a machine; the next tap on a sibling
+   *  of the same kind applies them (banner stays for more siblings). */
+  const startCopyConfig = (b: Building) => {
+    setTool("move");
+    setSelected(null);
+    setOptionsFor(null);
+    setCopiedConfig(copyMachineConfig(b));
+    gameAudio.select();
+    setUiTick((v) => v + 1);
+  };
+
+  /** Fly the camera to a building, select it and flash its cell. */
+  const goToBuilding = (b: Building) => {
+    const s = gameRef.current;
+    const c = buildingCenter(b);
+    cameraTargetRef.current = { x: c.x, y: c.y };
+    if (s.camera.cell < 18) s.camera.cell = 28;
+    cursorRef.current = { x: b.x, y: b.y };
+    setSelected(b.id);
+    flashCells([{ x: b.x, y: b.y }]);
+    gameAudio.select();
+    setUiTick((v) => v + 1);
+  };
+
+  /** Tap on the bottleneck chip: cycle through stuck machines. */
+  const goToNextBottleneck = () => {
+    const s = gameRef.current;
+    const stuck = bottlenecks(s);
+    if (!stuck.length) return;
+    bottleneckCycleRef.current = (bottleneckCycleRef.current + 1) % stuck.length;
+    const hit = stuck[bottleneckCycleRef.current]!;
+    const b = s.buildings.find((o) => o.id === hit.buildingId);
+    if (!b) return;
+    goToBuilding(b);
+    showToast(`⚠ ${BUILDING_LABEL[b.kind]}: ${hit.state} (${bottleneckCycleRef.current + 1}/${stuck.length})`);
+  };
+
   /** Inspect a cell like a tap in Mover mode (panel or node toast). */
   function inspectCell(x: number, y: number) {
     const s = gameRef.current;
     const b = buildingAt(s, x, y);
+    if (b && copiedConfigRef.current) {
+      const res = applyMachineConfig(s, b, copiedConfigRef.current);
+      if (!res.ok) {
+        gameAudio.error();
+        showToast(res.reason);
+        return;
+      }
+      setSelected(b.id);
+      flashCells([{ x: b.x, y: b.y }]);
+      gameAudio.paste();
+      saveSoon();
+      setUiTick((v) => v + 1);
+      return;
+    }
     if (b) setSelected(b.id);
     else if (beltAt(s, x, y, true)) {
       setSelected(null);
@@ -3492,6 +3894,40 @@ export function App() {
   const overloadedNet = power.networks.find((n) => n.overloaded);
   const overload = Boolean(overloadedNet);
   const powerPct = hudDemand <= 0 ? 0 : Math.min(100, (hudCapacity / Math.max(hudDemand, 1)) * 100);
+  // HUD energy status, in a full and a short form: on a phone the meter
+  // box is narrow (four buttons share the row), so below 600px the short
+  // form shows and the supplementary bits (network count, battery
+  // discharge, a plain "ok", and livre/falta when an alert takes the
+  // space) step aside instead of spilling behind the buttons. The full
+  // wording stays in the aria-label and the production report.
+  const hudCreativePower = s.creative && s.creativePower;
+  const hudStatus = hudCreativePower
+    ? "criativo"
+    : overloadedNet
+      ? overloadedNet.capacity <= 0 ? `rede ${overloadedNet.id} parada!` : `rede ${overloadedNet.id} lenta!`
+      : power.unconnectedMachines
+        ? `${power.unconnectedMachines} sem ligação`
+        : power.discharge > 0.5
+          ? `bateria +${Math.round(power.discharge)} MW`
+          : hudDemand <= 0 ? "livre" : "ok";
+  const hudStatusShort = hudCreativePower
+    ? "criativo"
+    : overloadedNet
+      ? overloadedNet.capacity <= 0 ? `R${overloadedNet.id} parada!` : `R${overloadedNet.id} lenta!`
+      : power.unconnectedMachines
+        ? `${power.unconnectedMachines} sem lig.`
+        : power.discharge > 0.5
+          ? `bat. +${Math.round(power.discharge)}`
+          : hudDemand <= 0 ? "livre" : "ok";
+  // On a phone only one alert fits beside the numbers: a shortage shows
+  // as "falta N" (the actionable figure) and the named status waits for
+  // a wider screen; with energy to spare, the alert status (overloaded
+  // network / unconnected machines) shows instead of the livre suffix.
+  // Supplementary statuses (battery, plain "ok") always yield on phones.
+  const hudAlertStatus = !hudCreativePower && Boolean(overloadedNet || power.unconnectedMachines);
+  const hudSuffixHiddenMobile = hudAlertStatus && hudFree >= 0;
+  const hudStatusHiddenMobile =
+    !hudCreativePower && hudDemand > 0 && (!hudAlertStatus || hudFree < 0);
   // Numbers overview data: production rates and alert tallies for the
   // compact live card that replaces the rendered scene at
   // whole-map zoom. Only computed while the overview is on.
@@ -3510,6 +3946,10 @@ export function App() {
         noFuel: s.buildings.filter((b) => b.state === "sem carvão" || b.state === "sem combustível" || b.state === "sem cristal de energia" || b.state === "sem antimatéria").length,
         blocked: s.buildings.filter((b) => b.state.includes("bloquead") || b.state.includes("cheia")).length,
       }
+    : null;
+  const stuckMachines = s.showBottlenecks ? bottlenecks(s) : [];
+  const pasteBp = tool === "blueprintPaste"
+    ? s.blueprints.find((b) => b.id === selectedBpId) ?? null
     : null;
   const night = isNight(s.dayTime);
   const biome = BIOME_LABEL[biomeAt(clamp(Math.floor(s.camera.x), 0, GRID_W - 1), clamp(Math.floor(s.camera.y), 0, GRID_H - 1))];
@@ -3665,6 +4105,11 @@ export function App() {
   };
 
   const toggleHotbar = () => {
+    // fechar o inventário criativo cancela qualquer arrasto em curso
+    if (s.creative && !s.hotbarMinimized) {
+      setCreativeDrag(null);
+      focusPadElement(null);
+    }
     s.hotbarMinimized = !s.hotbarMinimized;
     gameAudio.select();
     saveSoon();
@@ -3672,9 +4117,13 @@ export function App() {
     if (s.hotbarMinimized && !quickHintShownRef.current) {
       quickHintShownRef.current = true;
       showToast(
-        phoneScreenRef.current
-          ? "Barra rápida: toque num slot para usar; o slot 8 ✎ edita as máquinas da barra."
-          : "Barra rápida: toque num slot para usar; segure para trocar a máquina dele.",
+        s.creative
+          ? phoneScreenRef.current
+            ? "Barra rápida: toque num slot para usar; o slot 8 ✦ abre o inventário — lá, arraste o item até o slot que quiser."
+            : "Barra rápida: toque num slot para usar; segure um slot (ou ▲) para abrir o inventário e arrastar o item até o slot que quiser."
+          : phoneScreenRef.current
+            ? "Barra rápida: toque num slot para usar; o slot 8 ✎ edita as máquinas da barra."
+            : "Barra rápida: toque num slot para usar; segure para trocar a máquina dele.",
         3400,
       );
     }
@@ -3737,9 +4186,379 @@ export function App() {
     }
   };
 
+  /** Inventário criativo: abre expandido mirando um slot da barra —
+   *  toque simples num item cai nesse slot e já fica na mão; para
+   *  outro slot, arraste o item até a barra que aparece embaixo
+   *  durante o arrasto. No Criativo ele substitui o editor de
+   *  slots: segurar um slot, o slot 8 ✦ do celular, o ✦ de telas
+   *  maiores, a tecla 8 no celular e o Y do controle abrem aqui,
+   *  mirando o slot tocado. */
+  const openCreativeInventory = (slot: number) => {
+    const count = phoneScreenRef.current ? 7 : 9;
+    setQuickSlotIndex(Math.min(Math.max(slot, 0), count - 1));
+    setCreativeDrag(null);
+    gameRef.current.hotbarMinimized = false;
+    gameAudio.select();
+    saveSoon();
+    setUiTick((v) => v + 1);
+  };
+
   const openQuickSlotEditor = (slot: number) => {
+    if (gameRef.current.creative) {
+      openCreativeInventory(slot);
+      return;
+    }
     setQuickEditSlot(slot);
     gameAudio.select();
+  };
+
+  /** Pegar um item do inventário criativo (toque no slot mirado ou
+   *  soltar o arrasto num slot): vai para esse slot da barra rápida
+   *  (salvo no mundo, como sempre), fica selecionado na mão e o
+   *  inventário fecha — toque no mapa e construa. Tudo
+   *  grátis/infinito, como já é no Criativo. */
+  const pickCreativeItem = (id: string, slot: number) => {
+    const g = gameRef.current;
+    const slots = quickSlotsOf(g);
+    slots[slot] = id;
+    g.quickSlots = slots;
+    setCreativeDrag(null);
+    focusPadElement(null);
+    g.hotbarMinimized = true;
+    setQuickSlotIndex(slot);
+    setTool(id as Tool);
+    gameAudio.select();
+    saveSoon();
+    setUiTick((v) => v + 1);
+    showToast(`✦ ${TOOL_META[id]?.label ?? id} no slot ${slot + 1} — na mão, é só construir.`, 1800);
+  };
+
+  /** Controle (Y/LB/RB) com o inventário criativo aberto: circula
+   *  pelas abas, como no criativo do Minecraft (limpa a busca, igual
+   *  tocar numa aba, e o foco vai ao 1º item da aba nova).
+   *  Carregando um item, aba não troca: B cancela primeiro. */
+  const cycleCreativeTab = (dirSign: number) => {
+    if (creativeDragRef.current?.source === "pad") return;
+    setCreativeTab((cur) => {
+      const idx = CREATIVE_TABS.findIndex((t) => t.id === cur);
+      const next = CREATIVE_TABS[(idx + dirSign + CREATIVE_TABS.length) % CREATIVE_TABS.length];
+      return next?.id ?? "all";
+    });
+    setCreativeSearch("");
+    gameAudio.select();
+    if (padActiveRef.current) {
+      requestAnimationFrame(() => {
+        const primary = document.querySelector<HTMLElement>(
+          "[data-creative-inventory] [data-pad-primary]",
+        );
+        if (primary) focusPadElement(primary);
+      });
+    }
+  };
+
+  // ---- arrastar item do inventário criativo até a barra ----
+  // A barra não fica fixa no inventário: ela aparece embaixo só
+  // durante o arrasto/carregamento, como destino. Mouse: clicar e
+  // arrastar. Dedo: segurar um instante levanta o item (deslizar
+  // rápido continua rolando a grade; arrastar para o lado também
+  // levanta). Controle: A pega, D-pad escolhe o slot, soltar o A
+  // ou A de novo coloca, B cancela. Soltar fora da barra, Esc ou B
+  // cancela sem mudar nada; toque simples segue pegando no slot
+  // mirado e fechando, como atalho.
+  const creativeVisibleCount = () => (phoneScreenRef.current ? 7 : 9);
+
+  /** slot sob o dedo/cursor: dentro da barra destino (com uma
+   *  folga em volta para o dedo não precisar de mira perfeita),
+   *  vale o slot mais perto na horizontal; fora dela, nenhum */
+  const creativeHoverSlotAt = (x: number, y: number): number | null => {
+    const tray = document.querySelector<HTMLElement>("[data-creative-tray]");
+    if (!tray) return null;
+    const r = tray.getBoundingClientRect();
+    if (x < r.left - 8 || x > r.right + 8 || y < r.top - 24 || y > r.bottom + 12) {
+      return null;
+    }
+    let best: number | null = null;
+    let bestDist = Infinity;
+    tray.querySelectorAll<HTMLElement>("[data-creative-slot]").forEach((el) => {
+      const sr = el.getBoundingClientRect();
+      const dist = Math.abs(x - (sr.left + sr.width / 2));
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = Number(el.dataset.creativeSlot);
+      }
+    });
+    return best;
+  };
+
+  const moveCreativeGhost = (x: number, y: number) => {
+    creativeGhostPosRef.current = { x, y };
+    const ghost = creativeGhostRef.current;
+    if (ghost) {
+      ghost.style.transform = `translate(${x}px, ${y}px) translate(-50%, -140%)`;
+    }
+  };
+
+  const cancelCreativeDrag = (announce = false, refocus = true): boolean => {
+    const drag = creativeDragRef.current;
+    if (!drag) return false;
+    setCreativeDrag(null);
+    if (announce) showToast("Arrasto cancelado — a barra não mudou.", 1300);
+    if (drag.source === "pad" && refocus) {
+      // foco volta ao item de onde ele saiu
+      requestAnimationFrame(() => {
+        const item = document.querySelector<HTMLElement>(
+          `[data-creative-item="${drag.id}"]`,
+        );
+        const primary = document.querySelector<HTMLElement>(
+          "[data-creative-inventory] [data-pad-primary]",
+        );
+        focusPadElement(item ?? primary);
+      });
+    }
+    return true;
+  };
+
+  const placeCreativeDrag = (slot: number) => {
+    const drag = creativeDragRef.current;
+    if (!drag) return;
+    pickCreativeItem(drag.id, slot);
+  };
+
+  const focusCreativeSlot = (slot: number) => {
+    const el = document.querySelector<HTMLElement>(
+      `[data-creative-slot="${slot}"]`,
+    );
+    if (el) focusPadElement(el);
+  };
+
+  const startCreativePointerDrag = (
+    session: NonNullable<typeof creativePointerRef.current>,
+    x: number,
+    y: number,
+  ) => {
+    if (session.holdTimer) {
+      window.clearTimeout(session.holdTimer);
+      session.holdTimer = null;
+    }
+    session.mode = "drag";
+    creativeGhostPosRef.current = { x, y };
+    setCreativeDrag({
+      id: session.id,
+      source: "pointer",
+      hoverSlot: creativeHoverSlotAt(x, y),
+    });
+    gameAudio.cursor();
+  };
+
+  const stopCreativeScrollMomentum = () => {
+    if (creativeScrollMomentumRef.current) {
+      cancelAnimationFrame(creativeScrollMomentumRef.current);
+      creativeScrollMomentumRef.current = 0;
+    }
+  };
+
+  /** rolagem da grade com inércia, igual à rolagem nativa que o
+   *  gesto manual substitui nos itens (touch-action none para o
+   *  arrasto não ser roubado pelo navegador) */
+  const startCreativeScrollMomentum = (velocityY: number) => {
+    stopCreativeScrollMomentum();
+    let velocity = velocityY;
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(50, now - last);
+      last = now;
+      const grid = creativeGridRef.current;
+      if (!grid || Math.abs(velocity) < 0.02) {
+        creativeScrollMomentumRef.current = 0;
+        return;
+      }
+      grid.scrollTop -= velocity * dt;
+      velocity *= Math.pow(0.94, dt / 16.7);
+      creativeScrollMomentumRef.current = requestAnimationFrame(step);
+    };
+    creativeScrollMomentumRef.current = requestAnimationFrame(step);
+  };
+
+  const creativeItemPointerDown = (
+    e: ReactPointerEvent<HTMLButtonElement>,
+    id: string,
+  ) => {
+    if (e.button > 0 || creativeDragRef.current) return;
+    stopCreativeScrollMomentum();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ponteiro já encerrado: o gesto segue sem captura
+    }
+    const session: NonNullable<typeof creativePointerRef.current> = {
+      pointerId: e.pointerId,
+      id,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      lastTime: performance.now(),
+      velocityY: 0,
+      startScrollTop: creativeGridRef.current?.scrollTop ?? 0,
+      mode: "pending",
+      holdTimer: null,
+    };
+    creativePointerRef.current = session;
+    if (e.pointerType === "touch") {
+      // segurar levanta o item; deslizar antes disso rola a grade
+      session.holdTimer = window.setTimeout(() => {
+        if (creativePointerRef.current !== session || session.mode !== "pending") return;
+        startCreativePointerDrag(session, session.lastX, session.lastY);
+        navigator.vibrate?.(15);
+      }, 220);
+    }
+  };
+
+  const creativeItemPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const session = creativePointerRef.current;
+    if (!session || session.pointerId !== e.pointerId) return;
+    const now = performance.now();
+    const dt = Math.max(1, now - session.lastTime);
+    session.velocityY = session.velocityY * 0.7 + ((e.clientY - session.lastY) / dt) * 0.3;
+    session.lastX = e.clientX;
+    session.lastY = e.clientY;
+    session.lastTime = now;
+    const dx = e.clientX - session.startX;
+    const dy = e.clientY - session.startY;
+    if (session.mode === "pending") {
+      if (e.pointerType === "touch") {
+        if (Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          // arrastar para o lado não é rolagem: levanta o item
+          startCreativePointerDrag(session, e.clientX, e.clientY);
+        } else if (Math.abs(dy) > 10) {
+          if (session.holdTimer) {
+            window.clearTimeout(session.holdTimer);
+            session.holdTimer = null;
+          }
+          session.mode = "scroll";
+        } else return;
+      } else if (Math.hypot(dx, dy) > 8) {
+        startCreativePointerDrag(session, e.clientX, e.clientY);
+      } else return;
+    }
+    if (session.mode === "scroll") {
+      const grid = creativeGridRef.current;
+      if (grid) grid.scrollTop = session.startScrollTop - dy;
+      return;
+    }
+    if (session.mode === "drag") {
+      moveCreativeGhost(e.clientX, e.clientY);
+      const hover = creativeHoverSlotAt(e.clientX, e.clientY);
+      const drag = creativeDragRef.current;
+      if (drag && drag.hoverSlot !== hover) {
+        setCreativeDrag({ ...drag, hoverSlot: hover });
+      }
+    }
+  };
+
+  const creativeItemPointerUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const session = creativePointerRef.current;
+    if (!session || session.pointerId !== e.pointerId) return;
+    if (session.holdTimer) window.clearTimeout(session.holdTimer);
+    creativePointerRef.current = null;
+    if (session.mode === "drag") {
+      creativeSuppressClickUntilRef.current = Date.now() + 400;
+      const hover = creativeHoverSlotAt(e.clientX, e.clientY);
+      if (hover !== null) {
+        pickCreativeItem(session.id, hover);
+      } else {
+        cancelCreativeDrag(true, false);
+      }
+    } else if (session.mode === "scroll") {
+      creativeSuppressClickUntilRef.current = Date.now() + 400;
+      if (Math.abs(session.velocityY) > 0.25) {
+        startCreativeScrollMomentum(session.velocityY);
+      }
+    }
+    // toque simples: quem pega é o onClick de sempre (slot mirado)
+  };
+
+  const creativeItemPointerCancel = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const session = creativePointerRef.current;
+    if (!session || session.pointerId !== e.pointerId) return;
+    if (session.holdTimer) window.clearTimeout(session.holdTimer);
+    creativePointerRef.current = null;
+    if (session.mode !== "pending") {
+      creativeSuppressClickUntilRef.current = Date.now() + 400;
+    }
+    if (session.mode === "drag") cancelCreativeDrag(true, false);
+  };
+
+  /** pontes do controle/teclado para o arrasto (efeitos registrados
+   *  uma vez chamam daqui, sempre a versão atual) */
+  creativePadRef.current = {
+    pressA: (focused) => {
+      const drag = creativeDragRef.current;
+      if (drag?.source === "pad") {
+        placeCreativeDrag(
+          drag.hoverSlot ??
+            Math.min(quickSlotIndexRef.current, creativeVisibleCount() - 1),
+        );
+        return "placed";
+      }
+      const itemId = focused?.dataset.creativeItem;
+      if (itemId && focused?.dataset.creativeDraggable === "1") {
+        const slot = Math.min(
+          quickSlotIndexRef.current,
+          creativeVisibleCount() - 1,
+        );
+        setCreativeDrag({ id: itemId, source: "pad", hoverSlot: slot });
+        gameAudio.select();
+        showToast(
+          `✦ ${TOOL_META[itemId]?.label ?? itemId} na mão — D-pad escolhe o slot, A coloca, B cancela.`,
+          2200,
+        );
+        requestAnimationFrame(() => focusCreativeSlot(slot));
+        return "picked";
+      }
+      return "none";
+    },
+    releaseA: (heldMs, initialSlot) => {
+      const drag = creativeDragRef.current;
+      if (drag?.source !== "pad") return false;
+      const moved = drag.hoverSlot !== null && drag.hoverSlot !== initialSlot;
+      if (moved || heldMs >= 650) {
+        placeCreativeDrag(
+          drag.hoverSlot ??
+            Math.min(quickSlotIndexRef.current, creativeVisibleCount() - 1),
+        );
+        return true;
+      }
+      return false; // toque rápido: continua carregando, próximo A coloca
+    },
+    moveCarry: (dirSign) => {
+      const drag = creativeDragRef.current;
+      if (drag?.source !== "pad") return;
+      const count = creativeVisibleCount();
+      const next = ((drag.hoverSlot ?? 0) + dirSign + count) % count;
+      setCreativeDrag({ ...drag, hoverSlot: next });
+      focusCreativeSlot(next);
+      gameAudio.cursor();
+    },
+    cancelCarry: (announce = true, refocus = true) =>
+      cancelCreativeDrag(announce, refocus),
+    closeInventory: () => {
+      cancelCreativeDrag(false, false);
+      focusPadElement(null);
+      gameRef.current.hotbarMinimized = true;
+      gameAudio.select();
+      saveSoon();
+      setUiTick((v) => v + 1);
+    },
+    aimSlot: (slot) => {
+      const drag = creativeDragRef.current;
+      if (drag?.source === "pad") {
+        setCreativeDrag({ ...drag, hoverSlot: slot });
+        focusCreativeSlot(slot);
+      } else {
+        setQuickSlotIndex(slot);
+      }
+    },
   };
 
   /** Put a tool in a slot (editor only offers unlocked ones), remember
@@ -3805,6 +4624,10 @@ export function App() {
     fresh.camera.cell = window.innerWidth < 640 ? 28 : 42;
     fresh.soundOn = s.soundOn;
     fresh.volume = s.volume;
+    fresh.musicOn = s.musicOn;
+    fresh.musicVolume = s.musicVolume;
+    fresh.musicMode = s.musicMode;
+    fresh.showBottlenecks = s.showBottlenecks;
     fresh.fixDay = s.fixDay;
     fresh.showDpad = s.showDpad;
     fresh.dpadChosen = s.dpadChosen;
@@ -3824,11 +4647,13 @@ export function App() {
     gameRef.current = world;
     prodEventsRef.current = [];
     lastSampleRef.current = world.playSeconds;
-    undoRef.current = null;
+    undoRef.current = [];
     setUndoLabel(null);
+    setUndoCount(0);
     setSelected(null);
     setSelectedBelt(null);
     setSelectedBp(null);
+    setCopiedConfig(null);
     setTool("move");
     setQuickSlotIndex(0);
     setQuickEditSlot(null);
@@ -4257,12 +5082,120 @@ export function App() {
         />
         <span className="font-mono text-[13px]">{Math.round(s.volume * 100)}%</span>
       </label>
+      {settingRow("🎵 Trilha ambiente", s.musicOn ? "ligada" : "desligada", s.musicOn,
+        s.musicOn ? "Desligar trilha sonora ambiente" : "Ligar trilha sonora ambiente",
+        () => {
+          s.musicOn = !s.musicOn;
+          if (s.musicOn) { s.soundOn = true; gameAudio.unlock(); }
+          syncAudio();
+          showToast(s.musicOn ? "🎵 Trilha ambiente ligada — música calma de fábrica." : "Trilha ambiente desligada.");
+          saveSoon();
+          setUiTick((v) => v + 1);
+        },
+        "Música calma procedural, bem baixinha sob os sons da fábrica. Começa depois do primeiro toque.")}
+      <label className="flex items-center gap-3 rounded-lg border-2 border-black/65 bg-[#3a3f47] px-3 py-2.5 text-[14px] font-bold">
+        Volume da trilha
+        <input
+          type="range"
+          min={0}
+          max={100}
+          value={Math.round(s.musicVolume * 100)}
+          aria-label="Volume da trilha ambiente"
+          onChange={(e) => {
+            s.musicVolume = Number(e.target.value) / 100;
+            if (s.musicVolume > 0) { s.musicOn = true; s.soundOn = true; }
+            syncAudio();
+            gameAudio.unlock();
+            saveSoon();
+            setUiTick((v) => v + 1);
+          }}
+          className="min-w-0 flex-1 accent-[#c9a227]"
+        />
+        <span className="font-mono text-[13px]">{Math.round(s.musicVolume * 100)}%</span>
+      </label>
+      <div className="rounded-lg border-2 border-black/65 bg-[#3a3f47] px-3 py-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="min-w-[170px] flex-1 text-[14px] font-bold leading-snug" aria-live="polite">
+            🎶 {trackName ? `Tocando agora: ${trackName}` : "Seis trilhas calmas em rotação"}
+          </span>
+          <button
+            type="button"
+            className="action-btn ml-auto shrink-0"
+            aria-label="Próxima faixa da trilha sonora"
+            onClick={() => {
+              s.musicOn = true;
+              s.soundOn = true;
+              gameAudio.unlock();
+              if (s.musicMode !== "auto") {
+                const idx = MUSIC_TRACKS.findIndex((t) => t.id === s.musicMode);
+                const next = MUSIC_TRACKS[(idx + 1) % MUSIC_TRACKS.length]!;
+                s.musicMode = next.id;
+                syncAudio();
+                showToast(`🎶 ${next.name}`);
+              } else {
+                syncAudio();
+                showToast(`🎶 ${gameAudio.skipTrack()}`);
+              }
+              saveSoon();
+              setUiTick((v) => v + 1);
+            }}
+          >
+            ⏭ Próxima faixa
+          </button>
+        </div>
+        <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Escolha da trilha sonora">
+          {[{ id: "auto", name: "Automático" }, ...MUSIC_TRACKS].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className="select-btn px-2.5 py-1.5 text-[13px]"
+              aria-pressed={s.musicMode === t.id}
+              aria-label={t.id === "auto"
+                ? "Trilha automática: roda todas as faixas sem repetir em sequência"
+                : `Ouvir só a faixa ${t.name}`}
+              onClick={() => {
+                s.musicMode = t.id;
+                s.musicOn = true;
+                s.soundOn = true;
+                gameAudio.unlock();
+                syncAudio();
+                showToast(t.id === "auto"
+                  ? "🎶 Automático: as seis trilhas rodam sem repetir em sequência, combinando com dia, noite e chuva."
+                  : `🎶 Só ${t.name} — volte ao Automático para rodar todas.`);
+                saveSoon();
+                setUiTick((v) => v + 1);
+              }}
+            >
+              {t.name}
+            </button>
+          ))}
+        </div>
+        <p className="mt-1.5 text-[12px] leading-snug text-white/65">
+          No Automático a faixa troca sozinha com transição suave — noite e chuva puxam trilhas mais quietas, e o Tema do vazio aparece mais no fim do jogo. Nunca repete a mesma em sequência.
+        </p>
+      </div>
+      {settingRow("⚠ Avisos de gargalo", s.showBottlenecks ? "ligados" : "desligados", s.showBottlenecks,
+        s.showBottlenecks ? "Desligar avisos de gargalo no mapa" : "Ligar avisos de gargalo no mapa",
+        () => {
+          s.showBottlenecks = !s.showBottlenecks;
+          gameAudio.select();
+          showToast(s.showBottlenecks
+            ? "⚠ Avisos ligados: selo na máquina travada e botão que leva a câmera até ela."
+            : "Avisos de gargalo desligados — o Relatório continua apontando tudo.");
+          saveSoon();
+          setUiTick((v) => v + 1);
+        },
+        "Selo discreto onde a linha travou (sem energia, saída cheia, falta ingrediente) e um botão ⚠ que leva a câmera até lá, um por um.")}
       {settingRow("✛ D-pad de posicionar", s.showDpad ? "ligado" : "desligado", s.showDpad,
         s.showDpad ? "Desligar D-pad na tela" : "Ligar D-pad na tela", toggleDpad,
         "Move o cursor de construção célula a célula. Vem desligado para economizar tela — ligue aqui ou na aba Extra se quiser.")}
-      {settingRow("▼ Menu de máquinas", s.hotbarMinimized ? "minimizado" : "expandido", !s.hotbarMinimized,
-        s.hotbarMinimized ? "Expandir menu de máquinas" : "Minimizar menu de máquinas", toggleHotbar,
-        "Minimizado, as abas viram a barra rápida de slots com as máquinas que você escolheu — no celular, 7 slots e o slot 8 ✎ edita os outros; em telas maiores, 9 slots (segure um slot para trocar) — e o mapa ganha espaço; o ▲ quadrado no canto direito traz as abas de volta.")}
+      {settingRow(s.creative ? "✦ Inventário criativo" : "▼ Menu de máquinas", s.hotbarMinimized ? "minimizado" : "expandido", !s.hotbarMinimized,
+        s.creative
+          ? (s.hotbarMinimized ? "Abrir o inventário criativo" : "Fechar o inventário criativo")
+          : (s.hotbarMinimized ? "Expandir menu de máquinas" : "Minimizar menu de máquinas"), toggleHotbar,
+        s.creative
+          ? "No Criativo, expandir abre o inventário: grade de slots com tudo liberado e grátis, abas com ícone e busca — toque num item e ele cai no slot escolhido da sua barra, já na mão. Minimizado fica só a barra rápida (no celular, o slot 8 ✦ abre o inventário; em telas maiores, ▲ ou segurar um slot)."
+          : "Minimizado, as abas viram a barra rápida de slots com as máquinas que você escolheu — no celular, 7 slots e o slot 8 ✎ edita os outros; em telas maiores, 9 slots (segure um slot para trocar) — e o mapa ganha espaço; o ▲ quadrado no canto direito traz as abas de volta.")}
       {settingRow("★ Caixa de missão", s.missionMinimized ? "minimizada" : "expandida", !s.missionMinimized,
         s.missionMinimized ? "Maximizar caixa de missão: mostrar a dica completa" : "Minimizar caixa de missão: só passo e título", toggleMission,
         "Minimizada, sobra uma linha fina com o passo e o título da missão e o mapa ganha esse espaço — o botão ▲ Maximizar, na própria caixa, traz a dica completa de volta.")}
@@ -4388,6 +5321,7 @@ export function App() {
         <p className="mt-2.5 text-[12px] leading-snug text-white/55">
           Na tela inicial e nos menus: D-pad ou analógico esquerdo navega entre os botões, <b>A</b> confirma e <b>B</b> volta.
           Esteira, cano, cabo e trilho: <b>A</b> começa o traçado, analógico/D-pad traça, <b>A</b> constrói.
+          Inventário criativo: <b>A</b> pega o item e a barra aparece embaixo — D-pad escolhe o slot, soltar o <b>A</b> (ou <b>A</b> de novo) coloca, <b>B</b> cancela.
         </p>
       </div>
     </div>
@@ -4409,34 +5343,30 @@ export function App() {
       <header className={`ui-scale z-10 mx-auto w-full max-w-[1060px] px-2 pt-1.5 ${s.mapMaximized ? "hidden" : ""}`}>
         <div className="flex items-center gap-2">
           <div
-            className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-md border px-2 py-1 ${overload ? "border-[#e5484d] bg-[#3a2226]" : "border-black/60 bg-[#2b2f36]"}`}
+            className={`flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden rounded-md border px-2 py-1 ${overload ? "border-[#e5484d] bg-[#3a2226]" : "border-black/60 bg-[#2b2f36]"}`}
             role="status"
             aria-label={`Energia total de todas as redes: ${s.creative && s.creativePower ? "infinita no modo criativo" : `gerando ${Math.round(generationMw)} megawatts${power.discharge > 0.5 ? ` mais ${Math.round(power.discharge)} das baterias` : ""}, consumo ${Math.round(hudDemand)}, ${hudFree >= 0 ? `${Math.round(hudFree)} livres` : `faltando ${Math.round(-hudFree)}`}`}${overloadedNet ? `, rede ${overloadedNet.id} sobrecarregada` : ""}${power.unconnectedMachines ? `, ${power.unconnectedMachines} máquina(s) sem ligação` : ""}. Estoque: ${availableOf(s, "ironPlate")} placas, ${availableOf(s, "copperWire")} fios, ${availableOf(s, "coal")} carvão.`}
           >
             <svg viewBox="0 0 24 24" className={`h-4 w-4 shrink-0 ${overload ? "text-[#e5484d]" : "text-[#ffc93c]"}`} fill="currentColor" aria-hidden>
               <path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z" />
             </svg>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-baseline gap-1.5 whitespace-nowrap font-mono text-[11.5px] leading-none">
-                <span className="font-bold">
-                  {s.creative && s.creativePower ? "∞" : `${Math.round(hudCapacity)}/${Math.round(hudDemand)}`} MW
-                  {!(s.creative && s.creativePower) && hudDemand > 0 ? (
-                    <span className={`font-normal ${hudFree >= 0 ? "text-white/55" : "font-bold text-[#ff8589]"}`}>
+            <div className="min-w-0 flex-1 overflow-hidden">
+              {/* Contained meter line: both halves truncate inside the box
+                  (never behind the buttons), and on a phone the short
+                  status shows while supplementary bits wait for 600px+. */}
+              <div className="flex min-w-0 items-baseline gap-1.5 overflow-hidden whitespace-nowrap font-mono text-[10.5px] leading-none min-[420px]:text-[11.5px]">
+                <span className="min-w-0 truncate font-bold">
+                  {hudCreativePower ? "∞" : `${Math.round(hudCapacity)}/${Math.round(hudDemand)}`} MW
+                  {!hudCreativePower && hudDemand > 0 ? (
+                    <span className={`font-normal ${hudFree >= 0 ? "text-white/55" : "font-bold text-[#ff8589]"} ${hudSuffixHiddenMobile ? "hidden min-[600px]:inline" : ""}`}>
                       {" "}· {hudFree >= 0 ? `${Math.round(hudFree)} livre` : `falta ${Math.round(-hudFree)}`}
                     </span>
                   ) : null}
-                  {power.networks.length > 1 ? <span className="font-normal text-white/55"> · {power.networks.length} redes</span> : null}
+                  {power.networks.length > 1 ? <span className="hidden font-normal text-white/55 min-[600px]:inline"> · {power.networks.length} redes</span> : null}
                 </span>
-                <span className={`text-[10px] ${overload || power.unconnectedMachines ? "font-bold text-[#ff8589]" : "text-white/60"}`}>
-                  {s.creative && s.creativePower
-                    ? "criativo"
-                    : overloadedNet
-                      ? overloadedNet.capacity <= 0 ? `rede ${overloadedNet.id} parada!` : `rede ${overloadedNet.id} lenta!`
-                      : power.unconnectedMachines
-                        ? `${power.unconnectedMachines} sem ligação`
-                        : power.discharge > 0.5
-                          ? `bateria +${Math.round(power.discharge)} MW`
-                          : hudDemand <= 0 ? "livre" : "ok"}
+                <span className={`min-w-0 truncate text-[10px] ${overload || power.unconnectedMachines ? "font-bold text-[#ff8589]" : "text-white/60"} ${hudStatusHiddenMobile ? "hidden min-[600px]:block" : ""}`}>
+                  <span className="min-[600px]:hidden">{hudStatusShort}</span>
+                  <span className="hidden min-[600px]:inline">{hudStatus}</span>
                 </span>
               </div>
               <div className="mt-0.5 h-1.5 overflow-hidden rounded bg-black/50">
@@ -4566,6 +5496,15 @@ export function App() {
           </button>
           <button
             type="button"
+            aria-label="Buscar máquina no mapa"
+            title="Buscar máquina"
+            onClick={() => { setOverlay("search"); gameAudio.select(); }}
+            className="zoom-btn !text-[13px]"
+          >
+            🔎
+          </button>
+          <button
+            type="button"
             aria-label="Maximizar mapa: esconder a interface e usar a tela toda"
             aria-pressed={false}
             title="Maximizar mapa"
@@ -4615,7 +5554,7 @@ export function App() {
               <h2 className="text-[13px] font-bold leading-tight">📊 Visão de números</h2>
               <p className="text-[10px] leading-tight text-white/55">aproxime o zoom p/ voltar</p>
             </div>
-            <p className="mt-1 font-mono text-[13px] leading-snug">
+            <p className="mt-1 truncate font-mono text-[13px] leading-snug">
               <span className="font-bold text-[#ffd970]">⚡</span>{" "}
               {s.creative && s.creativePower ? "∞" : `${Math.round(generationMw)}/${Math.round(hudDemand)}`} MW
               {!(s.creative && s.creativePower) && hudDemand > 0 ? (
@@ -4768,6 +5707,30 @@ export function App() {
               <button type="button" aria-label="Fechar painel" onClick={() => setSelected(null)} className="hud-btn shrink-0">✕</button>
             </div>
             <p className="mt-1 text-[12.5px] leading-snug text-white/75">{BUILDING_DESC[selected.kind]}</p>
+            {(ROTATABLE_KINDS.includes(selected.kind) || COPYABLE_KINDS.includes(selected.kind)) && (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {ROTATABLE_KINDS.includes(selected.kind) && (
+                  <button
+                    type="button"
+                    aria-label="Girar máquina selecionada"
+                    onClick={() => { selected.dir = ((selected.dir + 1) % 4) as Dir; gameAudio.select(); saveSoon(); setUiTick((v) => v + 1); }}
+                    className="action-btn"
+                  >
+                    Girar saída
+                  </button>
+                )}
+                {COPYABLE_KINDS.includes(selected.kind) && (
+                  <button
+                    type="button"
+                    aria-label={`Copiar receita e ajustes de ${BUILDING_LABEL[selected.kind]} para aplicar noutra igual`}
+                    onClick={() => startCopyConfig(selected)}
+                    className="action-btn !bg-[#c9a227] !text-black"
+                  >
+                    📋 Copiar receita
+                  </button>
+                )}
+              </div>
+            )}
             {(() => {
               const bp = power.byBuilding.get(selected.id);
               const net = bp?.networkId !== null && bp?.networkId !== undefined
@@ -4857,7 +5820,7 @@ export function App() {
                     })
                     .map((r) => (
                       <button
-                        key={r.out}
+                        key={r.id ?? r.out}
                         type="button"
                         aria-label={`Receita ${ITEM_LABEL[r.out]}: ${recipeText(r)}`}
                         aria-pressed={selected.recipe === r.out}
@@ -4870,16 +5833,16 @@ export function App() {
                     ))}
                 </div>
                 {selected.kind === "constructor" && s.level < 2 && !s.creative && (
-                  <p className="mt-1.5 text-[12px] text-[#ffd970]">Placa reforçada, cabo e estrutura destravam no nível 2 (objetivo na tela Progresso).</p>
+                  <p className="mt-1.5 text-[12px] text-[#ffd970]">Placa reforçada destrava no nível 2; cabo, motor e estrutura pedem borracha do petróleo (nível 3).</p>
                 )}
               </div>
             )}
             {selected.kind === "furnace" && (
-              <p className="mt-1.5 font-mono text-[12.5px]">Receita: minério/pó → lingote · areia → vidro (automática pelo que chega)</p>
+              <p className="mt-1.5 font-mono text-[12.5px]">Receitas automáticas: minério → lingote (3s) · 2 quartzos → silício (4s) · bauxita → alumínio (3s) · pó → lingote (2s) · areia → vidro · consome 3 MW</p>
             )}
             {selected.kind === "refinery" && (
               <div className="mt-2">
-                <p className="text-[12.5px] font-bold text-white/85">Produto (petróleo no tanque interno: {selected.oil.toFixed(1)}):</p>
+                <p className="text-[12.5px] font-bold text-white/85">Produto (fluido no tanque interno: {selected.oil.toFixed(1)} de {selected.fluid === "water" ? "água" : "petróleo"}) · consome 12 MW:</p>
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   {REFINERY_RECIPES.filter((r) => {
                     if ((selected.recipe ?? "plastic") === r.out) return true;
@@ -4889,13 +5852,13 @@ export function App() {
                     <button
                       key={r.out}
                       type="button"
-                      aria-label={`Refinar ${ITEM_LABEL[r.out]}: ${r.oil} de petróleo viram ${r.n}`}
+                      aria-label={`Refinar ${ITEM_LABEL[r.out]}: ${refineryRecipeText(r)}`}
                       aria-pressed={(selected.recipe ?? "plastic") === r.out}
                       onClick={() => { selected.recipe = r.out; gameAudio.select(); saveSoon(); setUiTick((v) => v + 1); }}
                       className="select-btn px-2.5 py-1.5 text-[12.5px]"
                     >
                       {ITEM_LABEL[r.out]}
-                      <span className="select-sub block font-mono text-[10.5px] font-normal">{r.oil} petróleo → {r.n} {ITEM_SHORT[r.out]} · {r.time}s</span>
+                      <span className="select-sub block font-mono text-[10.5px] font-normal">{refineryRecipeText(r)}</span>
                     </button>
                   ))}
                 </div>
@@ -5210,7 +6173,7 @@ export function App() {
                   <div className="h-full bg-[#8fe388] transition-all" style={{ width: `${Math.min(100, (selected.charge / storageCapacity(selected.kind)) * 100)}%` }} />
                 </div>
                 <p className="mt-1 font-mono text-[12.5px] text-white/75">
-                  Carga: {Math.floor(selected.charge)}/{storageCapacity(selected.kind).toLocaleString("pt-BR")} ({Math.round((selected.charge / storageCapacity(selected.kind)) * 100)}%) · devolve até {storageDischargeMw(selected.kind)} MW quando a rede aperta · eficiência {storageEfficiencyText(selected.kind)} (perde um pouco ao guardar e devolver; forçando no máximo, gasta um pouquinho mais)
+                  Carga: {Math.floor(selected.charge)}/{storageCapacity(selected.kind).toLocaleString("pt-BR")} MJ ({Math.round((selected.charge / storageCapacity(selected.kind)) * 100)}%) · carrega a {storageChargeMw(selected.kind)} MW · devolve {storageNormalDischargeMw(selected.kind)} MW no uso normal ou {storageDischargeMw(selected.kind)} MW forçada · eficiência {storageEfficiencyText(selected.kind)} (acima do normal, cai até −5 pontos percentuais no máximo forçado)
                   {(() => {
                     const netId = power.byBuilding.get(selected.id)?.networkId;
                     const net = power.networks.find((n) => n.id === netId);
@@ -5238,12 +6201,12 @@ export function App() {
             })()}
             {selected.kind === "particleAccelerator" && (
               <p className="mt-1.5 font-mono text-[12.5px] text-[#e8b8f0]">
-                Consome {ACCELERATOR_MW} MW · 1 antimatéria a cada 45s · cada célula = Gerador do vazio a 1.500 MW por 60s
+                Consome {ACCELERATOR_MW} MW e só trabalha com a rede a 100% (sem carga total, pausa sem perder progresso) · antimatéria em 12s · cada célula = Gerador do vazio a 1.500 MW por 60s
               </p>
             )}
             {selected.kind === "voidGenerator" && (
               <p className="mt-1.5 font-mono text-[12.5px] text-[#e8b8f0]">
-                Gera 1.500 MW por 60s a cada antimatéria do acelerador (que consome 180 MW)
+                Gera 1.500 MW por 60s a cada antimatéria do acelerador (que consome {ACCELERATOR_MW} MW a 100% de carga)
               </p>
             )}
             {(selected.kind === "nuclearReactor" || selected.kind === "fusionReactor") && (
@@ -5281,11 +6244,67 @@ export function App() {
                 <div
                   className="h-full bg-[#8fe388]"
                   style={{
-                    width: `${Math.min(100, (selected.progress / ([...CONSTRUCTOR_RECIPES, ...ASSEMBLER_RECIPES, ...ADVANCED_RECIPES, ...ACCELERATOR_RECIPES, ...CRUSHER_RECIPES, ...ARC_FURNACE_RECIPES].find((r) => r.out === selected.crafting)?.time ?? REFINERY_RECIPES.find((r) => r.out === selected.crafting)?.time ?? 3)) * 100)}%`,
+                    width: `${Math.min(100, (selected.progress / ([...CONSTRUCTOR_RECIPES, ...ASSEMBLER_RECIPES, ...ADVANCED_RECIPES, ...ACCELERATOR_RECIPES, ...CRUSHER_RECIPES, ...ARC_FURNACE_RECIPES].find((r) => (r.id ?? r.out) === selected.craftingRecipeId)?.time ?? [...CONSTRUCTOR_RECIPES, ...ASSEMBLER_RECIPES, ...ADVANCED_RECIPES, ...ACCELERATOR_RECIPES, ...CRUSHER_RECIPES, ...ARC_FURNACE_RECIPES].find((r) => r.out === selected.crafting)?.time ?? REFINERY_RECIPES.find((r) => r.out === selected.crafting)?.time ?? 3)) * 100)}%`,
                   }}
                 />
               </div>
             )}
+            {canUseModule(selected.kind) && (() => {
+              const equip = (next: ModuleKind | null) => {
+                const res = setBuildingModule(s, selected, next);
+                if (res.ok) {
+                  gameAudio.place();
+                  showToast(next === "overclock"
+                    ? "» Módulo overclock equipado: +50% de velocidade, +40% de energia. A produção em andamento continua."
+                    : next === "efficiency"
+                      ? "− Módulo de eficiência equipado: −30% de energia. A produção em andamento continua."
+                      : "Módulo removido e devolvido ao estoque. A produção em andamento continua.");
+                  saveSoon();
+                } else {
+                  showToast(`🔒 ${res.reason}`);
+                }
+                setUiTick((v) => v + 1);
+              };
+              const locked = !s.creative && !s.freeMode && !hasResearch(s, "modules");
+              return (
+                <div className="mt-2">
+                  <p className="text-[12.5px] font-bold text-white/85">
+                    Slot de módulo: {selected.module === "overclock" ? "» overclock (+50% velocidade, +40% energia)" : selected.module === "efficiency" ? "− eficiência (−30% energia)" : "vazio"}
+                    {locked ? " · pesquisa Módulos de máquina (nível 4) libera equipar" : ""}
+                  </p>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      aria-label={`Equipar módulo overclock, mais 50 por cento de velocidade e mais 40 por cento de energia. Você tem ${availableOf(s, MODULE_ITEM.overclock)}`}
+                      aria-pressed={selected.module === "overclock"}
+                      onClick={() => equip("overclock")}
+                      className="select-btn px-2.5 py-1.5 text-[12.5px]"
+                    >
+                      » Overclock <span className="select-sub font-mono text-[10.5px] font-normal">+50% vel. · +40% MW · tem {availableOf(s, MODULE_ITEM.overclock)}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Equipar módulo de eficiência, menos 30 por cento de energia. Você tem ${availableOf(s, MODULE_ITEM.efficiency)}`}
+                      aria-pressed={selected.module === "efficiency"}
+                      onClick={() => equip("efficiency")}
+                      className="select-btn px-2.5 py-1.5 text-[12.5px]"
+                    >
+                      − Eficiência <span className="select-sub font-mono text-[10.5px] font-normal">−30% MW · tem {availableOf(s, MODULE_ITEM.efficiency)}</span>
+                    </button>
+                    {selected.module && (
+                      <button
+                        type="button"
+                        aria-label="Remover o módulo equipado e devolver ao estoque"
+                        onClick={() => equip(null)}
+                        className="action-btn !px-2.5 !py-1.5 !text-[12.5px]"
+                      >
+                        Remover módulo
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
             <BufferLine label="Entrada" rec={selected.input} />
             <BufferLine label="Saída" rec={selected.output} />
             {(selected.kind === "chest" || selected.kind === "wasteStorage" || selected.kind === "silo" || selected.kind === "trainStation") && <BufferLine label="Guardado" rec={selected.storage} />}
@@ -5391,18 +6410,6 @@ export function App() {
                     </button>
                   );
                 })()}
-              </div>
-            )}
-            {ROTATABLE_KINDS.includes(selected.kind) && (
-              <div className="mt-2.5 flex gap-2">
-                <button
-                  type="button"
-                  aria-label="Girar máquina selecionada"
-                  onClick={() => { selected.dir = ((selected.dir + 1) % 4) as Dir; gameAudio.select(); saveSoon(); setUiTick((v) => v + 1); }}
-                  className="action-btn"
-                >
-                  Girar saída
-                </button>
               </div>
             )}
           </section>
@@ -5564,9 +6571,9 @@ export function App() {
             data-pad-scope
             role="menu"
             aria-label={`Opções: ${BUILDING_LABEL[optionsBuilding.kind]}`}
-            className="absolute z-30 w-[228px] rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-2 shadow-xl"
+            className="absolute z-30 w-[276px] max-w-[94vw] rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-2 shadow-xl"
             style={{
-              left: Math.min(Math.max(8, optionsFor.sx - 114), Math.max(8, sizeRef.current.w - 236)),
+              left: Math.min(Math.max(8, optionsFor.sx - 138), Math.max(8, sizeRef.current.w - 284)),
               top: optionsFor.sy > 170 ? optionsFor.sy - 104 : optionsFor.sy + 28,
             }}
           >
@@ -5603,6 +6610,18 @@ export function App() {
                   Girar
                 </button>
               )}
+              {COPYABLE_KINDS.includes(optionsBuilding.kind) && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-label={`Copiar receita e ajustes de ${BUILDING_LABEL[optionsBuilding.kind]}`}
+                  onClick={() => startCopyConfig(optionsBuilding)}
+                  className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg border-2 border-white/15 bg-[#33383f] px-1 py-1 text-[11px] font-bold active:bg-[#3f454e]"
+                >
+                  <span aria-hidden className="text-[15px] leading-none">📋</span>
+                  Copiar
+                </button>
+              )}
               <button
                 type="button"
                 role="menuitem"
@@ -5614,6 +6633,55 @@ export function App() {
                 Deletar
               </button>
             </div>
+          </div>
+        )}
+
+        {pasteBp && !s.mapMaximized && (
+          <div
+            role="status"
+            aria-label={`Colando blueprint ${pasteBp.name}: ${s.creative ? "grátis no criativo" : `custo ${costText(blueprintCost(pasteBp))}`}. Toque onde quer colar; Girar módulo gira antes.`}
+            className="ui-scale absolute left-1/2 top-2 z-30 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-lg border-2 border-[#c9a227] bg-[#2b2f36]/97 px-2.5 py-1.5 shadow-lg"
+          >
+            <p className="text-[11.5px] font-bold leading-tight">
+              ▦ {pasteBp.name} · {pasteBp.w}×{pasteBp.h}
+              <span className="block text-[10.5px] font-normal text-white/70">
+                {s.creative
+                  ? "grátis no Criativo"
+                  : Object.keys(missingCost(s, blueprintCost(pasteBp))).length
+                    ? `faltam: ${costText(missingCost(s, blueprintCost(pasteBp)))}`
+                    : `custo: ${costText(blueprintCost(pasteBp))}`}
+                {" · toque onde colar"}
+              </span>
+            </p>
+            <button
+              type="button"
+              aria-label="Cancelar colar blueprint"
+              onClick={() => { setTool("move"); gameAudio.select(); }}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-white/25 bg-black/35 text-[13px] font-bold"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {copiedConfig && !s.mapMaximized && (
+          <div
+            role="status"
+            aria-label={`Receita de ${BUILDING_LABEL[copiedConfig.kind]} copiada: ${machineConfigText(copiedConfig)}. Toque noutra igual para aplicar.`}
+            className="ui-scale absolute left-1/2 top-2 z-30 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-lg border-2 border-[#c9a227] bg-[#3a3423]/97 px-2.5 py-1.5 shadow-lg"
+          >
+            <p className="text-[11.5px] font-bold leading-tight text-[#ffd970]">
+              📋 {BUILDING_LABEL[copiedConfig.kind]}: {machineConfigText(copiedConfig)}
+              <span className="block text-[10.5px] font-normal text-white/70">toque noutra igual para aplicar</span>
+            </p>
+            <button
+              type="button"
+              aria-label="Cancelar copiar receita"
+              onClick={() => { setCopiedConfig(null); gameAudio.select(); }}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-white/25 bg-black/35 text-[13px] font-bold"
+            >
+              ✕
+            </button>
           </div>
         )}
 
@@ -5646,14 +6714,24 @@ export function App() {
         )}
 
         <div className={`absolute right-2 top-12 z-20 flex-col items-end gap-1.5 ${s.mapMaximized ? "hidden" : "flex"}`}>
+          {stuckMachines.length > 0 && (
+            <button
+              type="button"
+              aria-label={`${stuckMachines.length} máquina(s) travada(s): tocar leva a câmera até a próxima`}
+              onClick={goToNextBottleneck}
+              className="flex items-center gap-1 rounded-lg border-2 border-[#f0a832]/80 bg-[#3a3423]/92 px-2.5 py-1.5 text-[12px] font-bold text-[#ffd970] shadow-lg active:bg-[#4a4230]"
+            >
+              ⚠ {stuckMachines.length} gargalo{stuckMachines.length > 1 ? "s" : ""}
+            </button>
+          )}
           {undoLabel && !selected && (
             <button
               type="button"
-              aria-label={`Desfazer ${undoLabel}`}
+              aria-label={`Desfazer ${undoLabel}${undoCount > 1 ? ` (${undoCount} ações no histórico)` : ""}`}
               onClick={undoLast}
               className="flex items-center gap-1 rounded-lg border-2 border-black/65 bg-[#2b2f36]/92 px-2.5 py-1.5 text-[12px] font-bold shadow-lg active:bg-[#3a3f47]"
             >
-              ↩ Desfazer
+              ↩ Desfazer{undoCount > 1 ? ` (${undoCount})` : ""}
             </button>
           )}
           {tool !== "move" && !selected && (
@@ -5702,7 +6780,7 @@ export function App() {
                     key={i}
                     type="button"
                     title={`${i + 1} · ${label}`}
-                    aria-label={`Slot ${i + 1}: ${label}${lock ? `, bloqueado: desbloqueie ${lock}` : cost ? `, custo ${costText(cost)}` : ""}. Toque para usar, segure para trocar`}
+                    aria-label={`Slot ${i + 1}: ${label}${lock ? `, bloqueado: desbloqueie ${lock}` : cost ? (s.creative ? ", grátis e infinito no criativo" : `, custo ${costText(cost)}`) : ""}. Toque para usar, ${s.creative ? "segure para abrir o inventário criativo neste slot" : "segure para trocar"}`}
                     aria-pressed={active}
                     onPointerDown={(e) => {
                       if (e.button > 0) return;
@@ -5752,7 +6830,7 @@ export function App() {
                       <span aria-hidden className="absolute bottom-[1px] right-[2px] text-[9px] leading-none">🔒</span>
                     ) : cost ? (
                       <span aria-hidden className={`max-w-full truncate px-0.5 font-mono text-[8px] leading-tight ${active ? "text-black/65" : afford ? "text-white/50" : "text-[#ff9d9d]"}`}>
-                        {s.creative ? "grátis" : costText(cost)}
+                        {s.creative ? "∞" : costText(cost)}
                       </span>
                     ) : null}
                   </button>
@@ -5762,12 +6840,13 @@ export function App() {
                     outros slots — mesmo quadrado dos slots, ✎ amarelo e
                     "editar" embaixo para ler de primeira; abre o editor
                     já no slot atual (ou no 1º) e lá o jogador toca no
-                    slot que quer trocar e escolhe a máquina */}
+                    slot que quer trocar e escolhe a máquina. No Criativo
+                    ele vira o botão ✦ "itens" do inventário criativo */}
                 {phoneScreen && (
                   <button
                     type="button"
-                    title="8 · Editar slots"
-                    aria-label="Slot 8: editar slots rápidos, escolher a máquina de cada slot"
+                    title={s.creative ? "8 · Inventário criativo" : "8 · Editar slots"}
+                    aria-label={s.creative ? "Slot 8: abrir o inventário criativo para pegar máquinas e ferramentas" : "Slot 8: editar slots rápidos, escolher a máquina de cada slot"}
                     onClick={() => openQuickSlotEditor(Math.min(activeQuickSlotIndex(), 6))}
                     className="relative flex aspect-square min-h-9 min-w-0 select-none flex-col items-center justify-center rounded-[4px] border-2 border-black/70 bg-[#33383f] px-0 py-0.5 leading-none text-[#ffd970] shadow-[inset_0_2px_0_rgba(255,255,255,0.09),inset_0_-2px_0_rgba(0,0,0,0.5)] active:bg-[#3f454e]"
                     style={{ touchAction: "manipulation", WebkitTouchCallout: "none" }}
@@ -5775,9 +6854,9 @@ export function App() {
                     <span aria-hidden className="absolute left-[3px] top-[2px] font-mono text-[8px] font-bold text-white/45">
                       8
                     </span>
-                    <span aria-hidden className="block text-[20px] font-bold leading-none">✎</span>
+                    <span aria-hidden className="block text-[20px] font-bold leading-none">{s.creative ? "✦" : "✎"}</span>
                     <span aria-hidden className="max-w-full truncate px-0.5 text-[8px] font-bold leading-tight text-white/60">
-                      editar
+                      {s.creative ? "itens" : "editar"}
                     </span>
                   </button>
                 )}
@@ -5789,27 +6868,349 @@ export function App() {
                 slot 8 da barra, para não apertar os slots */}
             <button
               type="button"
-              aria-label="Editar slots rápidos: escolher a máquina de cada slot"
-              title="Editar slots"
+              aria-label={s.creative ? "Abrir o inventário criativo para pegar máquinas e ferramentas" : "Editar slots rápidos: escolher a máquina de cada slot"}
+              title={s.creative ? "Inventário criativo" : "Editar slots"}
               onClick={() => openQuickSlotEditor(activeQuickSlotIndex())}
               className="hidden h-11 w-10 shrink-0 place-items-center rounded-md border-2 border-black/65 bg-[#2b2f36] text-[15px] text-white/85 shadow-lg active:bg-[#3a3f47] sm:grid lg:h-12"
             >
-              <span aria-hidden>✎</span>
+              <span aria-hidden>{s.creative ? "✦" : "✎"}</span>
             </button>
             {/* maximizar: quadrado no canto direito, mesmo estilo visual
                 de antes (fundo escuro, borda amarela, ▲ amarelo), sem o
                 texto largo que agrupava os ícones no celular */}
             <button
               type="button"
-              aria-label="Expandir menu de máquinas: mostrar menu"
+              aria-label={s.creative ? "Abrir o inventário criativo: todas as máquinas e ferramentas" : "Expandir menu de máquinas: mostrar menu"}
               aria-expanded={false}
-              title="Mostrar menu"
+              title={s.creative ? "Inventário criativo" : "Mostrar menu"}
               onClick={toggleHotbar}
               className="grid h-11 w-11 shrink-0 place-items-center rounded-md border-2 border-[#c9a227]/80 bg-[#2b2f36]/97 text-[15px] font-bold text-[#ffd970] shadow-lg active:bg-[#3a3f47] sm:h-11 sm:w-11 lg:h-12 lg:w-12"
             >
               <span aria-hidden>▲</span>
             </button>
           </div>
+        ) : s.creative ? (
+          /* inventário criativo (só Criativo, estilo Minecraft): grade
+             grande de slots quadrados com tudo liberado e grátis,
+             abas com ícone no topo, busca e rolagem limpa — sem a
+             barra fixa embaixo, a grade ganha o espaço. Toque num
+             item e ele cai no slot mirado, já na mão; arraste o item
+             (mouse, dedo ou A do controle) e a barra aparece embaixo
+             como destino, para soltar no slot que quiser. ▼ fecha e
+             volta ao mapa. O Normal segue nas abas de sempre. */
+          (() => {
+            const query = normalizeSearch(creativeSearch.trim());
+            const extraIds = (CATEGORIES.find((c) => c.id === "extra")?.tools ?? []).filter(
+              (id) => id !== "move",
+            );
+            const tabTools =
+              creativeTab === "all"
+                ? [...QUICK_SLOT_CHOICES, "blueprint"]
+                : creativeTab === "extra"
+                  ? extraIds
+                  : (CATEGORIES.find((c) => c.id === creativeTab)?.tools ?? []).filter(
+                      (id) => creativeTab === "edit" || id !== "move",
+                    );
+            const labelOf = (id: string) =>
+              TOOL_META[id]?.label ?? extraLabel(id);
+            const shortOf = (id: string) =>
+              TOOL_META[id]?.short ?? extraLabel(id);
+            const matches = (id: string) => {
+              const cats = CATEGORIES.filter((c) => c.tools.includes(id))
+                .map((c) => c.label)
+                .join(" ");
+              return normalizeSearch(`${labelOf(id)} ${shortOf(id)} ${cats}`).includes(query);
+            };
+            const items = query
+              ? [...QUICK_SLOT_CHOICES, ...extraIds].filter(matches)
+              : tabTools;
+            const target = Math.min(quickSlotIndex, visibleQuickCount - 1);
+            const barSlots = quickSlotsOf(s).slice(0, visibleQuickCount);
+            const primaryItemId =
+              items.find((id) => !EXTRA_ACTION_SET.has(id)) ?? items[0];
+            const dragLabel = creativeDrag ? labelOf(creativeDrag.id) : "";
+            return (
+              <>
+              <div
+                data-pad-scope
+                data-creative-inventory="true"
+                role="group"
+                aria-label="Inventário criativo"
+                className="hotbar-anim relative mx-auto flex h-[min(64dvh,600px)] max-w-xl flex-col rounded-xl border-2 border-black/70 bg-[#22262c]/97 px-2 pb-2 pt-2 shadow-xl lg:max-w-3xl"
+              >
+                <div className="flex items-center gap-2">
+                  <p className="shrink-0 text-[13px] font-bold text-[#ffd970]">
+                    <span aria-hidden>✦ </span>Inventário criativo
+                  </p>
+                  <span aria-hidden className="hidden shrink-0 rounded bg-[#c9a227] px-1.5 py-px font-mono text-[10px] font-bold text-black min-[480px]:inline">
+                    ∞ grátis
+                  </span>
+                  <div className="relative min-w-0 flex-1">
+                    <svg aria-hidden viewBox="0 0 24 24" className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-white/45" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                      <circle cx="11" cy="11" r="7" />
+                      <path d="m20 20-3.8-3.8" />
+                    </svg>
+                    <input
+                      type="text"
+                      inputMode="search"
+                      autoComplete="off"
+                      value={creativeSearch}
+                      onChange={(e) => setCreativeSearch(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.currentTarget.blur();
+                          toggleHotbar();
+                        } else if (e.key === "Enter") {
+                          const first = items.find((id) => !EXTRA_ACTION_SET.has(id));
+                          if (first) pickCreativeItem(first, target);
+                        }
+                      }}
+                      placeholder="Buscar…"
+                      aria-label="Buscar máquina ou ferramenta no inventário criativo"
+                      className="h-9 min-h-0 w-full rounded-md border-2 border-black/65 bg-[#171a1f] pl-8 pr-8 text-[13px] font-bold text-white placeholder:font-normal placeholder:text-white/40 outline-none focus:border-[#c9a227]/80"
+                    />
+                    {creativeSearch && (
+                      <button
+                        type="button"
+                        aria-label="Limpar a busca do inventário criativo"
+                        onClick={() => setCreativeSearch("")}
+                        className="absolute right-1 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded text-[13px] font-bold text-white/60 active:bg-[#3a3f47]"
+                      >
+                        <span aria-hidden>✕</span>
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Fechar o inventário criativo e voltar ao mapa"
+                    aria-expanded={true}
+                    title="Fechar inventário"
+                    onClick={toggleHotbar}
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-md border-2 border-[#c9a227]/80 bg-[#2b2f36] text-[14px] font-bold text-[#ffd970] shadow-lg active:bg-[#3a3f47]"
+                  >
+                    <span aria-hidden>▼</span>
+                  </button>
+                </div>
+                <div className="mt-2 flex gap-1" role="tablist" aria-label="Abas do inventário criativo">
+                  {CREATIVE_TABS.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={!query && creativeTab === t.id}
+                      aria-label={`Aba ${t.label} do inventário criativo`}
+                      onClick={() => {
+                        setCreativeTab(t.id);
+                        setCreativeSearch("");
+                        gameAudio.select();
+                      }}
+                      className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-px rounded-t-lg border-2 px-0 py-1 leading-none ${
+                        !query && creativeTab === t.id
+                          ? "border-black bg-[#c9a227] text-black"
+                          : "border-black/60 bg-[#33383f] text-white/80 active:bg-[#3f454e]"
+                      }`}
+                    >
+                      <span aria-hidden className="block [&>svg]:h-5 [&>svg]:w-5">
+                        <ToolIcon tool={t.icon} />
+                      </span>
+                      <span aria-hidden className="max-w-full truncate text-[9px] font-bold tracking-tight">
+                        {t.short}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] font-bold leading-tight text-white/55">
+                  <span className="min-w-0 truncate">
+                    {padActive
+                      ? "🎮 A pega o item · D-pad escolhe o slot · A coloca · B cancela"
+                      : phoneScreen
+                        ? "Toque pega · segure e arraste até o slot que quiser"
+                        : "Clique pega · arraste até o slot que quiser"}
+                  </span>
+                  <span className="shrink-0 font-normal text-white/40">
+                    toque → slot {target + 1}
+                  </span>
+                </p>
+                <div
+                  ref={creativeGridRef}
+                  className="creative-scroll mt-1 min-h-0 flex-1 overflow-y-auto rounded-lg border-2 border-black/60 bg-[#1a1d22] p-1.5"
+                  role="group"
+                  aria-label={
+                    query
+                      ? `Resultados da busca por ${creativeSearch.trim()} no inventário criativo`
+                      : `Grade da aba ${CREATIVE_TABS.find((t) => t.id === creativeTab)?.label ?? "Tudo"} do inventário criativo`
+                  }
+                >
+                  {items.length === 0 ? (
+                    <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
+                      <p className="text-[13px] font-bold text-white/75">
+                        Nada com “{creativeSearch.trim()}” no inventário.
+                      </p>
+                      <button
+                        type="button"
+                        aria-label="Limpar a busca e mostrar tudo de novo"
+                        onClick={() => setCreativeSearch("")}
+                        className="action-btn"
+                      >
+                        Mostrar tudo
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-5 gap-1 sm:grid-cols-7 lg:grid-cols-9">
+                      {items.map((id) => {
+                        const isExtra = EXTRA_ACTION_SET.has(id);
+                        const active =
+                          tool === id ||
+                          (id === "sound" && s.soundOn) ||
+                          (id === "robot" && s.robotEnabled) ||
+                          (id === "dpad" && s.showDpad) ||
+                          (id === "daynight" && s.fixDay);
+                        const draggingThis = creativeDrag?.id === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            data-creative-item={id}
+                            data-creative-draggable={!isExtra ? "1" : undefined}
+                            data-pad-primary={id === primaryItemId ? "true" : undefined}
+                            title={labelOf(id)}
+                            aria-label={
+                              isExtra
+                                ? labelOf(id)
+                                : `Pegar ${labelOf(id)}, grátis e infinito: toque coloca no slot ${target + 1} da barra; arraste para escolher outro slot`
+                            }
+                            aria-pressed={active}
+                            onPointerDown={
+                              !isExtra
+                                ? (e) => creativeItemPointerDown(e, id)
+                                : undefined
+                            }
+                            onPointerMove={
+                              !isExtra ? creativeItemPointerMove : undefined
+                            }
+                            onPointerUp={
+                              !isExtra ? creativeItemPointerUp : undefined
+                            }
+                            onPointerCancel={
+                              !isExtra ? creativeItemPointerCancel : undefined
+                            }
+                            onContextMenu={
+                              !isExtra ? (e) => e.preventDefault() : undefined
+                            }
+                            onClick={() => {
+                              if (Date.now() < creativeSuppressClickUntilRef.current) return;
+                              if (isExtra) onExtraAction(id);
+                              else pickCreativeItem(id, target);
+                            }}
+                            className={`relative flex aspect-square min-w-0 select-none flex-col items-center justify-center gap-0.5 rounded-[4px] border-2 px-0.5 py-1 leading-none shadow-[inset_0_2px_0_rgba(255,255,255,0.09),inset_0_-2px_0_rgba(0,0,0,0.5)] ${
+                              draggingThis
+                                ? "scale-95 border-[#ffc93c] bg-[#4a4230] text-[#ffd970] opacity-50"
+                                : active
+                                  ? "border-[#ffc93c] bg-[#4a4230] text-[#ffd970]"
+                                  : "border-black/70 bg-[#33383f] text-white/90 active:bg-[#3f454e]"
+                            }`}
+                            style={{
+                              touchAction: isExtra ? "manipulation" : "none",
+                              WebkitTouchCallout: "none",
+                            }}
+                          >
+                            {!isExtra && (
+                              <span aria-hidden className="absolute right-[3px] top-[2px] font-mono text-[9px] font-bold text-[#ffd970]/80">
+                                ∞
+                              </span>
+                            )}
+                            <span aria-hidden className="block [&>svg]:h-7 [&>svg]:w-7">
+                              <ToolIcon tool={id} />
+                            </span>
+                            <span aria-hidden className="line-clamp-2 max-w-full text-center text-[9.5px] font-bold leading-[1.05] tracking-tight">
+                              {shortOf(id)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+                {creativeDrag && (
+                  /* barra destino: só aparece arrastando/carregando,
+                     sobre a parte de baixo da grade (sem empurrar o
+                     layout); slot sob o dedo/cursor/foco em amarelo */
+                  <div
+                    data-creative-tray="true"
+                    role="group"
+                    aria-label={`Sua barra rápida: solte ${dragLabel} no slot que quiser`}
+                    className="hotbar-anim absolute inset-x-2 bottom-2 z-20 rounded-xl border-2 border-[#c9a227]/80 bg-[#22262c]/98 p-2 shadow-2xl"
+                  >
+                    <p className="mb-1.5 flex items-center justify-between gap-2 text-[11px] font-bold leading-tight">
+                      <span className="min-w-0 truncate text-[#ffd970]">
+                        ✦ {dragLabel} →{" "}
+                        {creativeDrag.hoverSlot !== null
+                          ? `slot ${creativeDrag.hoverSlot + 1}`
+                          : "escolha o slot"}
+                      </span>
+                      <span className="shrink-0 font-normal text-white/50">
+                        {creativeDrag.source === "pad"
+                          ? "A coloca · B cancela"
+                          : "solte fora para cancelar"}
+                      </span>
+                    </p>
+                    <div
+                      className={`grid gap-[3px] ${phoneScreen ? "grid-cols-7" : "grid-cols-9"}`}
+                    >
+                      {barSlots.map((id, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          data-creative-slot={i}
+                          title={`${i + 1} · ${labelOf(id)}`}
+                          aria-label={`Slot ${i + 1} da barra: ${labelOf(id)}${i === creativeDrag.hoverSlot ? `, solte aqui para colocar ${dragLabel}` : ""}`}
+                          aria-pressed={i === creativeDrag.hoverSlot}
+                          onClick={() => placeCreativeDrag(i)}
+                          className={`relative flex aspect-square min-h-9 min-w-0 select-none flex-col items-center justify-center rounded-[4px] border-2 px-0 py-0.5 leading-none shadow-[inset_0_2px_0_rgba(255,255,255,0.09),inset_0_-2px_0_rgba(0,0,0,0.5)] ${
+                            i === creativeDrag.hoverSlot
+                              ? "scale-[1.05] border-black bg-[#c9a227] text-black"
+                              : "border-[#c9a227]/50 bg-[#33383f] text-white/90"
+                          }`}
+                          style={{ touchAction: "manipulation", WebkitTouchCallout: "none" }}
+                        >
+                          <span aria-hidden className={`absolute left-[3px] top-[2px] font-mono text-[8px] font-bold ${i === creativeDrag.hoverSlot ? "text-black/60" : "text-white/45"}`}>
+                            {i + 1}
+                          </span>
+                          <span aria-hidden className="block [&>svg]:h-[22px] [&>svg]:w-[22px]">
+                            <ToolIcon tool={id} />
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+              {creativeDrag?.source === "pointer" && rootRef.current
+                ? createPortal(
+                    <div
+                      aria-hidden
+                      ref={(el) => {
+                        creativeGhostRef.current = el;
+                        if (el) {
+                          const pos = creativeGhostPosRef.current;
+                          el.style.transform = `translate(${pos.x}px, ${pos.y}px) translate(-50%, -140%)`;
+                        }
+                      }}
+                      className="pointer-events-none fixed left-0 top-0 z-[80] flex items-center gap-1.5 rounded-lg border-2 border-[#ffc93c] bg-[#22262c]/97 px-2 py-1.5 text-[#ffd970] shadow-2xl will-change-transform"
+                    >
+                      <span className="block [&>svg]:h-6 [&>svg]:w-6">
+                        <ToolIcon tool={creativeDrag.id} />
+                      </span>
+                      <span className="max-w-[140px] truncate text-[11px] font-bold text-white">
+                        {shortOf(creativeDrag.id)}
+                      </span>
+                    </div>,
+                    rootRef.current,
+                  )
+                : null}
+              </>
+            );
+          })()
         ) : (
         <div className="hotbar-anim relative mx-auto max-w-xl rounded-xl border-2 border-black/70 bg-[#22262c]/97 px-1.5 pb-1.5 pt-[26px] shadow-xl lg:max-w-2xl">
           <button
@@ -6028,6 +7429,7 @@ export function App() {
             <button type="button" aria-label="Rever tutorial" onClick={() => { setOverlay(null); setTutorialStep(0); }} className="action-btn !py-3 text-left">Rever tutorial</button>
             <button type="button" aria-label="Abrir painel de produção" onClick={() => setOverlay("production")} className="action-btn !py-3 text-left">Produção e gráfico</button>
             <button type="button" aria-label="Abrir blueprints" onClick={() => setOverlay("blueprints")} className="action-btn !py-3 text-left">Blueprints ({s.blueprints.length})</button>
+            <button type="button" aria-label="Buscar máquina no mapa" onClick={() => setOverlay("search")} className="action-btn !py-3 text-left">🔎 Buscar máquina — ir até ela no mapa</button>
             <button type="button" aria-label="Abrir progresso e pesquisas" onClick={() => setOverlay("progress")} className="action-btn !py-3 text-left">Progresso — nível {s.level}/7 · {s.creative ? "✦ criativo, pesquisas liberadas" : `pesquisas ${s.research.length}/${RESEARCH.length}`}{s.freeMode ? " · 🌟 modo livre" : ""}</button>
             <button type="button" aria-label="Abrir pedidos de entrega" onClick={() => setOverlay("orders")} className="action-btn !py-3 text-left">Entregas — pedido: {s.delivery.need} {ITEM_SHORT[s.delivery.item]} ({s.delivery.delivered}/{s.delivery.need})</button>
             <button type="button" aria-label="Abrir conquistas" onClick={() => setOverlay("achievements")} className="action-btn !py-3 text-left">Conquistas ({s.achievements.length}/{ACHIEVEMENTS.length})</button>
@@ -6094,6 +7496,58 @@ export function App() {
         </Overlay>
       )}
 
+      {overlay === "search" && (
+        <Overlay label="Buscar máquina" onClose={() => setOverlay(null)}>
+          <h2 className="text-xl font-bold">🔎 Buscar máquina</h2>
+          <p className="mt-1 text-[13.5px] leading-relaxed text-white/75">
+            Toque num tipo para ir até ele no mapa. Tocando de novo, vai para a próxima igual.
+          </p>
+          <label className="mt-3 block text-[13px] font-bold text-white/80">
+            Procurar
+            <input
+              type="search"
+              value={machineSearch}
+              maxLength={40}
+              placeholder="fornalha, baú, gerador…"
+              aria-label="Procurar máquina por nome"
+              onChange={(e) => setMachineSearch(e.target.value)}
+              className="mt-1 w-full rounded-lg border-2 border-black/60 bg-[#22262c] px-3 py-2.5 text-[15px] text-white outline-none focus:border-[#c9a227]"
+            />
+          </label>
+          <div className="mt-3 max-h-[46vh] space-y-1.5 overflow-y-auto pr-1">
+            {searchMachines(s, machineSearch).length === 0 && (
+              <p className="rounded-lg bg-black/25 px-3 py-3 text-[13.5px] text-white/70">
+                {s.buildings.length === 0
+                  ? "Nenhuma máquina construída ainda — monte a primeira e ela aparece aqui."
+                  : `Nada com “${machineSearch}” na fábrica.`}
+              </p>
+            )}
+            {searchMachines(s, machineSearch).map((g) => (
+              <button
+                key={g.kind}
+                type="button"
+                aria-label={`Ir até ${g.label}: ${g.buildings.length} na fábrica, tocar vai para a próxima`}
+                onClick={() => {
+                  const idx = (searchCycleRef.current.get(g.kind) ?? -1) + 1;
+                  searchCycleRef.current.set(g.kind, idx);
+                  const target = g.buildings[idx % g.buildings.length]!;
+                  setOverlay(null);
+                  setTool("move");
+                  goToBuilding(target);
+                  showToast(`🔎 ${g.label} ${(idx % g.buildings.length) + 1} de ${g.buildings.length} · ${target.state}`);
+                }}
+                className="action-btn flex w-full items-center justify-between gap-3 !py-2.5 text-left"
+              >
+                <span>{g.label}</span>
+                <span className="shrink-0 rounded bg-black/40 px-2 py-0.5 font-mono text-[11px] font-bold text-[#ffd970]">
+                  ×{g.buildings.length} · Ir →
+                </span>
+              </button>
+            ))}
+          </div>
+        </Overlay>
+      )}
+
       {overlay === "blueprints" && (
         <Overlay label="Blueprints" onClose={() => setOverlay(null)}>
           <h2 className="text-xl font-bold">Blueprints</h2>
@@ -6115,11 +7569,16 @@ export function App() {
               </p>
             )}
             {s.blueprints.map((bp) => (
-              <div key={bp.id} className="rounded-lg border border-white/12 bg-[#33383f] p-2.5">
-                <p className="text-[15px] font-bold">{bp.name}</p>
+              <div key={bp.id} className={`rounded-lg border-2 bg-[#33383f] p-2.5 ${selectedBpId === bp.id ? "border-[#c9a227]" : "border-white/12"}`}>
+                <p className="text-[15px] font-bold">{bp.name}{selectedBpId === bp.id ? <span className="ml-2 rounded bg-[#c9a227] px-1.5 py-0.5 font-mono text-[10px] font-bold text-black">na mão</span> : null}</p>
                 <p className="font-mono text-[12px] text-white/65">
-                  {bp.w}×{bp.h} · {bp.buildings.length} máquinas · {bp.belts.length} esteiras{(bp.cables?.length ?? 0) > 0 ? ` · ${bp.cables?.length} cabos` : ""} · custo {costText(blueprintCost(bp))}
+                  {bp.w}×{bp.h} · {bp.buildings.length} máquinas · {bp.belts.length} esteiras{(bp.pipes?.length ?? 0) > 0 ? ` · ${bp.pipes?.length} canos` : ""}{(bp.rails?.length ?? 0) > 0 ? ` · ${bp.rails?.length} trilhos` : ""}{(bp.cables?.length ?? 0) > 0 ? ` · ${bp.cables?.length} cabos` : ""} · {s.creative ? "grátis no Criativo" : `custo ${costText(blueprintCost(bp))}`}
                 </p>
+                {!s.creative && Object.keys(missingCost(s, blueprintCost(bp))).length > 0 && (
+                  <p className="font-mono text-[12px] font-bold text-[#ff8589]">
+                    faltam: {costText(missingCost(s, blueprintCost(bp)))}
+                  </p>
+                )}
                 <div className="mt-2 flex gap-2">
                   <button
                     type="button"
@@ -6160,7 +7619,7 @@ export function App() {
         <Overlay label="Salvar blueprint">
           <h2 className="text-xl font-bold">Salvar blueprint</h2>
           <p className="mt-1 font-mono text-[13px] text-white/70">
-            {pendingBp.w}×{pendingBp.h} · {pendingBp.buildings.length} máquinas · {pendingBp.belts.length} esteiras{(pendingBp.cables?.length ?? 0) > 0 ? ` · ${pendingBp.cables?.length} cabos` : ""} · custo ao colar: {costText(blueprintCost(pendingBp))}
+            {pendingBp.w}×{pendingBp.h} · {pendingBp.buildings.length} máquinas · {pendingBp.belts.length} esteiras{(pendingBp.pipes?.length ?? 0) > 0 ? ` · ${pendingBp.pipes?.length} canos` : ""}{(pendingBp.rails?.length ?? 0) > 0 ? ` · ${pendingBp.rails?.length} trilhos` : ""}{(pendingBp.cables?.length ?? 0) > 0 ? ` · ${pendingBp.cables?.length} cabos` : ""} · custo ao colar: {s.creative ? "grátis no Criativo" : costText(blueprintCost(pendingBp))}
           </p>
           <label className="mt-3 block text-[13px] font-bold text-white/80">
             Nome do módulo
@@ -6621,8 +8080,10 @@ export function App() {
                 <li><b>Girar</b> muda a direção da saída antes de soltar.</li>
                 <li><b>Mover</b> uma construção já colocada (aba Editar, ou segurar sobre ela) é o único caso com confirmação: posicione o fantasma e toque <b>✓ Soltar aqui</b>; o ✕ devolve ao lugar original.</li>
                 <li>Esteira, cano, cabo e trilho: arraste traçando o caminho, com curvas.</li>
-                <li><b>Segure</b> sobre uma construção para abrir <b>Mover · Girar · Deletar</b>.</li>
-                <li>Demolir devolve <b>100% do custo</b> e o conteúdo guardado. Errou? <b>↩ Desfazer</b> volta a última edição.</li>
+                <li><b>Segure</b> sobre uma construção para abrir <b>Mover · Girar · Copiar · Deletar</b>.</li>
+                <li>Demolir devolve <b>100% do custo</b> e o conteúdo guardado. Errou? <b>↩ Desfazer</b> volta as últimas edições em sequência (até 30: construir, demolir, mover, colar blueprint), uma por toque.</li>
+                <li><b>Blueprint</b> (aba Editar): arraste um retângulo sobre um pedaço pronto — máquinas, esteiras, canos, trilhos, postes e cabos, com receitas e ajustes — e cole repetido onde quiser, girando antes. O aviso mostra o custo somado (grátis no Criativo) e a prévia fica vermelha onde não cabe.</li>
+                <li><b>📋 Copiar receita</b> no painel (ou segurar → Copiar): toque noutra máquina igual e ela recebe a mesma receita e ajustes, módulo incluso.</li>
               </ul>
             </section>
 
@@ -6634,12 +8095,12 @@ export function App() {
               </p>
               <ul className="mt-2 space-y-1">
                 <li><b>1 · Água</b> — 15 MW · ferro, cobre, carvão</li>
-                <li><b>2 · Carvão</b> — 30 MW · esteira rápida, divisor, drone · <b>triturador</b>: pó de minério rende 50% mais lingote; combustível sólido vale por 3 carvões</li>
-                <li><b>3 · Óleo</b> — 50 MW · petróleo, plástico, borracha, circuito · <b>areia → vidro</b> (o painel solar pede vidro), polímero, tecido industrial, <b>enxofre → ácido</b> · <b>painel solar</b> (pesquisa): até 25 MW de dia, zero à noite</li>
-                <li><b>4 · Combustível</b> — 90 MW · quartzo, ouro, ferrovia · <b>aço</b> na fornalha de arco, lente de quartzo, ímã · <b>bateria N1</b> (pesquisa): guarda 300, devolve até 30 MW, eficiência de 85% — N2 guarda 900 (60 MW, 92%) e N3 2.400 (120 MW, 97%)</li>
-                <li><b>5 · Nuclear</b> — 250 MW · titânio, urânio, montadora · parafuso de titânio, fibra de carbono · <b>gelo</b> longe na neve resfria reatores</li>
-                <li><b>6 · Fusão</b> — 600 MW · cristais de energia, chip de memória, vidro temperado, estrutura de aço, bateria N3 com ácido</li>
-                <li><b>7 · Vazio</b> — 1.500 MW · o <b>acelerador de partículas</b> consome 180 MW e transforma matéria exótica + cristal + lente em antimatéria (1 a cada 45s); cada célula gera 1.500 MW por 60s no Gerador do vazio, e o Núcleo junta antimatéria, computador quântico e estrutura de aço</li>
+                <li><b>2 · Carvão</b> — 30 MW · esteira N2 (2,5 itens/s), divisor, drone · <b>triturador</b>: 1 minério → 2 pós → 2 lingotes; <b>quartzo → silício</b> (pesquisa); objetivo: 12 engrenagens</li>
+                <li><b>3 · Óleo</b> — 50 MW · plástico (+enxofre de subproduto), borracha → <b>cabo, motor e estrutura</b> · circuito com silício · <b>bauxita → alumínio</b> · areia → vidro · enxofre + água → ácido na refinaria · <b>painel solar</b>: até 25 MW de dia, zero à noite</li>
+                <li><b>4 · Combustível</b> — 90 MW · ouro, ferrovia, <b>lítio</b> · <b>aço</b> no arco (3 lingotes + carvão → 2), lente, ímã · <b>módulos</b> overclock/eficiência · <b>bateria N1</b>: 500 MJ, 20 MW normal (30 forçada), 85% — N2 2.500 MJ (80/120, 92%), N3 12.000 MJ (300/450, 97%)</li>
+                <li><b>5 · Nuclear</b> — 250 MW (1 célula ≈ 60s + água de resfriamento, 1 resíduo por célula) · montadora: microprocessador, bateria de lítio, célula · <b>reprocessamento</b> do resíduo em isótopo (120 MW) · gelo longe na neve resfria reatores</li>
+                <li><b>6 · Fusão</b> — 600 MW · cristais de energia, blindagem composta, computador quântico (2 micro + liga + 2 baterias), vidro temperado do silício, esteira N4 (10 itens/s)</li>
+                <li><b>7 · Vazio</b> — 1.500 MW · o <b>acelerador</b> consome 350 MW e só trabalha a 100% de carga (pausa sem perder progresso): antimatéria em 12s; a <b>montadora avançada</b> (250 MW) monta o Núcleo com 2 computadores, 2 estruturas modulares, blindagem e antimatéria</li>
               </ul>
               <p className="mt-1.5">
                 <b>Rendimento decrescente:</b> os <b>3 primeiros geradores de cada tipo</b> no mundo todo
@@ -6652,28 +8113,32 @@ export function App() {
               </p>
               <p className="mt-1.5">
                 Painel solar + bateria é a dupla calma: o painel sobra de dia, a bateria devolve à noite
-                (N1 no nível 4, N2 no 5, N3 no 6). Como bateria de verdade, cada nível guarda mais,
-                entrega mais MW e perde menos energia no caminho (eficiência de 85%, 92% e 97%) — e
-                se a rede forçar a bateria no máximo, ela gasta um pouquinho mais; pedindo com
-                calma, ela rende o máximo. Quanto tempo a carga segura depende de quanto a rede pede.
+                (N1 no nível 4, N2 no 5, N3 no 6). Cada bateria tem descarga <b>normal</b> e <b>forçada</b>:
+                até o normal, a eficiência é a cheia (85%, 92% e 97%); forçando acima, ela cai aos
+                poucos, até <b>−5 pontos percentuais</b> no máximo forçado. Quanto tempo a carga segura
+                depende de quanto a rede pede.
                 O <b>gelo</b> dos depósitos congelados (mundos novos, bem longe) vai por esteira ao reator:
                 no nuclear substitui a água de resfriamento; na fusão, estica cada cristal.
               </p>
               <p className="mt-1.5">
-                <b>Tempos de produção:</b> cada item tem seu tempo, e ele cresce com o nível — itens do
-                nível 1 levam 4–5s, os do nível 4 já passam de 10s e os finais levam dezenas de segundos
-                (o tempo aparece em cada receita no painel da máquina). Mineradoras também demoram mais
-                nos nós raros. Para produzir mais, o caminho é máquinas em paralelo e melhorias N2.
+                <b>Tempos de produção:</b> lingote 3s, placa/fio/parafuso/engrenagem 2s, circuito 5s,
+                motor 5s, aço 6s, microprocessador 6s, computador quântico 15s, antimatéria 12s — o
+                tempo aparece em cada receita no painel. Sobrecarga desacelera a rede proporcionalmente
+                (50% de energia = 50% de velocidade); a exceção é o <b>acelerador</b>, que exige 100% e
+                pausa sem perder progresso. Para produzir mais: máquinas em paralelo, melhorias N2 e
+                <b> módulos</b> (overclock +50% de velocidade/+40% de energia; eficiência −30% de energia).
               </p>
               <p className="mt-1.5">
-                A cadeia de materiais cresce junto: cada nível traz 2–3 itens novos e todos têm destino —
-                pó vira lingote e aço, vidro vira solar e estrutura, ácido entra nas baterias,
-                e o item final consome um pouco de cada era. Objetivo do nível e pesquisas ficam em <b>Extra → Progresso</b>.
+                A cadeia cresce junto e tudo tem destino: quartzo → silício (circuito, solar, módulos),
+                bauxita → alumínio (esteiras rápidas, drones, baterias), lítio → baterias, enxofre +
+                água → ácido (bateria N3, reprocessamento) e o resíduo nuclear volta como isótopo.
+                Objetivo do nível e pesquisas ficam em <b>Extra → Progresso</b>.
               </p>
               <p className="mt-1.5">
                 <b>Mineradora, extrator e bomba têm níveis próprios</b>, melhorando no painel sem sair do lugar:
-                <b> N1</b> 1× (mineradora 1 item/2s nos nós comuns — nós raros de nível alto demoram mais por item —, 5 MW) → <b>N2 no nível 3</b> 2× (9 MW) → <b>N3 no nível 5</b> 3,5× (14 MW).
-                Extrator: 10 → 16 → 24 MW. Bomba: 3 → 5 → 8 MW. A velocidade cresce mais que o consumo, então melhorar sempre compensa.
+                <b> N1</b> 1× (mineradora 1 item/2s nos nós comuns — nós raros de nível alto demoram mais por item —, 2 MW) → <b>N2 no nível 3</b> 2× (3 MW) → <b>N3 no nível 5</b> 3,5× (4 MW).
+                Extrator e bomba: 8 → 12 → 16 MW. Consumo das máquinas: fornalha 3, construtora 4,
+                triturador 6, refinaria 12, montadora 18, arco 22, acelerador 350, montadora avançada 250 MW.
               </p>
               <p className="mt-1.5">
                 Entregando o Núcleo com todos os objetivos feitos, vem a <b>tela de agradecimento</b> e o
@@ -6685,7 +8150,7 @@ export function App() {
             <section aria-label="Transporte">
               <h3 className="text-[15px] font-bold text-[#ffd970]">🚚 Transporte</h3>
               <ul className="mt-1.5 list-disc space-y-1 pl-5">
-                <li><b>Esteiras</b> levam itens; versões mais rápidas vêm nos níveis. Se a frente encher, o item desvia pelo ramo do lado.</li>
+                <li><b>Esteiras</b> levam itens: N1 1/s, N2 2,5/s, N3 5/s e N4 10/s. Se a frente encher, o item desvia pelo ramo do lado.</li>
                 <li><b>Divisor</b> reparte 1→3; <b>Misturador</b> junta 3→1.</li>
                 <li><b>Elevador de carga</b> (nível 2, aba Transporte) e <b>elevador de cano</b> (aba Fluidos, com a pesquisa de fluidos): arraste por cima de outra esteira, cano ou trilho para cruzar <b>sem misturar</b> — sobe numa ponta, desce na outra.</li>
                 <li><b>Canos</b> levam água ou petróleo (nunca misturam) para tanques e refinaria — e podem passar <b>sobre o lago</b>. A <b>bomba</b> fica na margem ou dentro do lago azul e o <b>extrator</b> na margem ou dentro do lago preto de petróleo; encoste um cano neles até um tanque ou máquina.</li>
@@ -6703,7 +8168,11 @@ export function App() {
               </p>
               <p className="mt-1.5">
                 O <b>Relatório da fábrica</b> (aba Extra) mostra produção, redes de energia e gargalos,
-                com botão para levar a câmera até o problema.
+                com botão para levar a câmera até o problema. No mapa, o selo <b>!</b> marca onde a
+                linha travou e o botão <b>⚠ gargalos</b> leva a câmera até cada um (desligável nas
+                Configurações). Para achar uma máquina, <b>🔎 Buscar máquina</b> no menu ☰ (ou na
+                coluna do zoom) lista os tipos construídos e vai até ela, uma por toque. E a
+                <b> trilha ambiente</b> 🎵 toca baixinho nas Configurações, com volume próprio: são <b>seis faixas</b> (manhã, tarde, entardecer, noite, chuva e o Tema do vazio) rodando sem repetir em sequência, com botão de próxima faixa e opção de ouvir só a favorita.
               </p>
             </section>
 
@@ -6715,6 +8184,7 @@ export function App() {
                 <li><b>Mouse e teclado:</b> WASD/setas movem, R gira, Enter coloca direto (no Mover, confirma onde soltar), Esc cancela, espaço pausa, F tela cheia, <b>1–9</b> escolhem o slot rápido da barra minimizada (botão direito num slot troca a máquina dele).</li>
                 <li><b>D-pad da tela:</b> move o cursor célula a célula; o ✓ central coloca direto (no Mover, confirma onde soltar). Vem desligado para economizar tela — ligue nas <b>Configurações</b> ou na aba Extra.</li>
                 <li><b>Menu de máquinas e slots rápidos:</b> o botão <b>▼ Minimizar menu</b> troca as abas por uma <b>barra rápida de slots quadrados</b> (estilo Minecraft) com as máquinas e ferramentas que você escolher — <b>no celular, 7 slots de máquina e o slot 8 vira o botão ✎ de editar os outros; em telas maiores, 9 slots</b> (os slots 8 e 9 continuam salvos e voltam na tela maior): toque num slot para usar e construir direto, toque no <b>slot 8 ✎</b> (ou <b>segure</b> um slot) para trocar o que fica em cada um — só entram ferramentas já liberadas, e as escolhas ficam salvas no mundo. O <b>▲ quadrado no canto direito</b> traz as abas de volta (tecla H, ou View no controle). Teclas <b>1–9</b> escolhem o slot; no controle, <b>LB/RB</b> circulam pelos slots com o menu minimizado e o <b>Y</b> edita o slot atual.</li>
+                <li><b>Inventário criativo:</b> num mundo Criativo, expandir (▲, slot 8 ✦ no celular, tecla E ou View no controle) abre a grade com tudo liberado e grátis, abas e busca — sem a barra fixa embaixo, a grade ganha o espaço. <b>Toque/clique</b> num item pega no slot atual e fecha, já na mão. Para escolher o slot, <b>arraste o item</b>: com o mouse, clique e arraste; no celular, <b>segure um instante e arraste</b> (deslizar rápido continua rolando a grade); no controle, <b>A pega, D-pad escolhe o slot e soltar o A (ou A de novo) coloca</b>. Durante o arrasto a barra aparece embaixo com o slot em amarelo — solte nele para colocar, ou <b>solte fora (B/Esc no controle/teclado) para cancelar</b> sem mudar nada. Y/LB/RB trocam de aba no controle; números 1–9 miram o slot do toque.</li>
                 <li><b>Caixa de missão:</b> o botão <b>▼ Minimizar</b> na caixa do que fazer deixa só uma linha fina com o passo e o título, para o mapa ganhar tela; <b>▲ Maximizar</b> traz a dica completa de volta.</li>
                 <li><b>Mapa maximizado:</b> o botão de expandir na coluna do zoom (tecla I, ou clique do analógico direito) esconde HUD, menu e botões — o mapa toma a tela toda e o botão <b>Restaurar</b> no canto traz a interface de volta.</li>
                 <li><b>Controle (Xbox e outros):</b> analógico/D-pad move, A coloca direto (no Mover, confirma onde soltar), B volta, X gira, LT/RT zoom.

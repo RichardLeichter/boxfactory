@@ -67,7 +67,19 @@ export type ItemId =
   | "titaniumScrew"
   | "carbonFiber"
   | "memoryChip"
-  | "steelStructure";
+  | "steelStructure"
+  // balanceamento: novos recursos, cadeia elétrica e módulos
+  | "silicon"
+  | "bauxite"
+  | "aluminumIngot"
+  | "lithium"
+  | "gear"
+  | "electricMotor"
+  | "microprocessor"
+  | "compositeArmor"
+  | "moduleOverclock"
+  | "moduleEfficiency"
+  | "reprocessedIsotope";
 
 export const ITEM_LABEL: Record<ItemId, string> = {
   ironOre: "Minério de ferro",
@@ -119,6 +131,17 @@ export const ITEM_LABEL: Record<ItemId, string> = {
   carbonFiber: "Fibra de carbono",
   memoryChip: "Chip de memória",
   steelStructure: "Estrutura de aço",
+  silicon: "Silício",
+  bauxite: "Bauxita",
+  aluminumIngot: "Alumínio",
+  lithium: "Lítio",
+  gear: "Engrenagem",
+  electricMotor: "Motor elétrico",
+  microprocessor: "Microprocessador",
+  compositeArmor: "Blindagem composta",
+  moduleOverclock: "Módulo overclock",
+  moduleEfficiency: "Módulo de eficiência",
+  reprocessedIsotope: "Isótopo reprocessado",
 };
 
 export const ITEM_SHORT: Record<ItemId, string> = {
@@ -171,6 +194,17 @@ export const ITEM_SHORT: Record<ItemId, string> = {
   carbonFiber: "fibra carbono",
   memoryChip: "chip memória",
   steelStructure: "estrut. aço",
+  silicon: "silício",
+  bauxite: "bauxita",
+  aluminumIngot: "alumínio",
+  lithium: "lítio",
+  gear: "engrenagem",
+  electricMotor: "motor",
+  microprocessor: "microproc.",
+  compositeArmor: "blindagem",
+  moduleOverclock: "mód. overclock",
+  moduleEfficiency: "mód. eficiência",
+  reprocessedIsotope: "isótopo",
 };
 
 export const ITEM_COLOR: Record<ItemId, string> = {
@@ -223,6 +257,17 @@ export const ITEM_COLOR: Record<ItemId, string> = {
   carbonFiber: "#2e3238",
   memoryChip: "#3ad6a8",
   steelStructure: "#7d94a8",
+  silicon: "#4a5a8a",
+  bauxite: "#b85c38",
+  aluminumIngot: "#d7e3ea",
+  lithium: "#f2e6a2",
+  gear: "#c9a227",
+  electricMotor: "#3a9ad9",
+  microprocessor: "#2ec4a6",
+  compositeArmor: "#5a6e46",
+  moduleOverclock: "#e5484d",
+  moduleEfficiency: "#3fae6a",
+  reprocessedIsotope: "#a8e83c",
 };
 
 /** Item menu grouping: matéria-prima → intermediários → finais. The
@@ -237,7 +282,7 @@ export const ITEM_GROUP_LABEL: Record<ItemGroup, string> = {
 export const ITEM_GROUP: Record<ItemId, ItemGroup> = {
   ironOre: "raw", copperOre: "raw", coal: "raw", quartz: "raw", goldOre: "raw",
   titaniumOre: "raw", uraniumOre: "raw", energyCrystal: "raw", ice: "raw",
-  exoticMatter: "raw", sand: "raw", sulfur: "raw",
+  exoticMatter: "raw", sand: "raw", sulfur: "raw", bauxite: "raw", lithium: "raw",
   ironIngot: "intermediate", copperIngot: "intermediate", ironPlate: "intermediate",
   copperWire: "intermediate", screw: "intermediate", reinforcedPlate: "intermediate",
   cable: "intermediate", modularFrame: "intermediate", goldIngot: "intermediate",
@@ -249,24 +294,27 @@ export const ITEM_GROUP: Record<ItemId, ItemGroup> = {
   polymer: "intermediate", industrialFabric: "intermediate", steel: "intermediate",
   acid: "intermediate", quartzLens: "intermediate", magnet: "intermediate",
   titaniumScrew: "intermediate", carbonFiber: "intermediate", memoryChip: "intermediate",
+  silicon: "intermediate", aluminumIngot: "intermediate", gear: "intermediate",
+  electricMotor: "intermediate", microprocessor: "intermediate", compositeArmor: "intermediate",
+  moduleOverclock: "intermediate", moduleEfficiency: "intermediate", reprocessedIsotope: "intermediate",
   nuclearWaste: "final", quantumComputer: "final", antimatterCell: "final",
   factoryCore: "final", steelStructure: "final",
 };
 /** Progression level (1..7) where each item first enters the chain. */
 export const ITEM_LEVEL: Record<ItemId, number> = {
   ironOre: 1, copperOre: 1, coal: 1, ironIngot: 1, copperIngot: 1,
-  ironPlate: 1, copperWire: 1, screw: 1,
-  reinforcedPlate: 2, cable: 2, modularFrame: 2, orePowder: 2, solidFuel: 2,
+  ironPlate: 1, copperWire: 1, screw: 1, gear: 1,
+  reinforcedPlate: 2, orePowder: 2, solidFuel: 2,
   plastic: 3, rubber: 3, circuit: 3, fuel: 3, sand: 3, glass: 3,
-  polymer: 3, industrialFabric: 3,
-  sulfur: 3, acid: 3,
-  quartz: 4, crystal: 4, goldOre: 4, goldIngot: 4, advancedCircuit: 4, steel: 4,
-  quartzLens: 4, magnet: 4,
+  polymer: 3, industrialFabric: 3, cable: 3, modularFrame: 3, electricMotor: 3,
+  sulfur: 3, acid: 3, quartz: 3, silicon: 3, bauxite: 3, aluminumIngot: 3,
+  crystal: 4, goldOre: 4, goldIngot: 4, advancedCircuit: 4, steel: 4,
+  quartzLens: 4, magnet: 4, lithium: 4, moduleOverclock: 4, moduleEfficiency: 4,
   titaniumOre: 5, titaniumIngot: 5, titaniumAlloy: 5, uraniumOre: 5,
   uraniumCell: 5, nuclearWaste: 5, ice: 5, titaniumScrew: 5,
-  carbonFiber: 5,
-  energyCrystal: 6, battery: 6, quantumComputer: 6, memoryChip: 6,
-  temperedGlass: 6, steelStructure: 6,
+  carbonFiber: 5, microprocessor: 5, battery: 5, reprocessedIsotope: 5,
+  energyCrystal: 6, quantumComputer: 6, memoryChip: 6,
+  temperedGlass: 6, steelStructure: 6, compositeArmor: 6,
   exoticMatter: 7, antimatterCell: 7, factoryCore: 7,
 };
 /** All items in menu order: group, then level, then label. */
@@ -362,14 +410,14 @@ export const BUILDING_LABEL: Record<BuildingKind, string> = {
 };
 
 export const BUILDING_DESC: Record<BuildingKind, string> = {
-  miner: "Coloque sobre um nó de minério e empurra pela saída (seta). N1: 1 item a cada 2s nos nós comuns (nós de nível alto demoram mais por item), 5 MW. Melhore no painel: N2 no nível 3 (2× rápido, 9 MW) e N3 no nível 5 (3,5× rápido, 14 MW) — no mesmo lugar, sem perder nada. Nós puros rendem ainda mais.",
-  furnace: "Funde minério (ferro, cobre, ouro, titânio) em lingote, pó de minério em lingote de ferro e areia em vidro (3s). Entrada por qualquer lado, saída pela seta. Consome 8 MW.",
-  constructor: "Fabrica a receita escolhida no painel: placa, fio, parafuso, estrutura, cristal, circuito, combustível sólido, tecido, ácido, lente, ímã e parafuso de titânio. Saída pela seta. Consome 8 MW.",
+  miner: "Coloque sobre um nó de minério e empurra pela saída (seta). N1: 1 item a cada 2s nos nós comuns (nós de nível alto demoram mais por item), 2 MW. Melhore no painel: N2 no nível 3 (2× rápido, 3 MW) e N3 no nível 5 (3,5× rápido, 4 MW) — no mesmo lugar, sem perder nada. Nós puros rendem ainda mais.",
+  furnace: "Funde minério em lingote em 3s (ferro, cobre, ouro, titânio e bauxita→alumínio), 2 quartzos em silício em 4s, pó em lingote de ferro em 2s e areia em vidro. Entrada por qualquer lado, saída pela seta. Consome 3 MW.",
+  constructor: "Fabrica a receita escolhida no painel: placa, fio, parafuso, engrenagem, motor elétrico, circuito, estrutura, cristal, tecido, lente, ímã, módulos e mais. Saída pela seta. Consome 4 MW.",
   generator: "Nível 2 de energia: queima carvão de verdade (1 a cada 8s; combustível sólido vale por 3) e gera 30 MW para a rede ligada a ele por cabos. A mineradora tira o carvão do nó e ele chega por esteira, pelo baú (o robô ajudante leva) ou pelo painel — sem carvão entregue, não gera. Ligue um cabo dele até um poste perto das máquinas. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
   chest: "Baú local: armazena tudo que chega por esteira, aqui neste lugar. O estoque dele também paga construções. Para concentrar tudo, despeje os baús numa Central de estoque.",
   splitter: "Recebe por trás (lado oposto à seta) e reparte igualmente entre frente, esquerda e direita. Ligue esteiras nas 3 saídas.",
   merger: "Recebe por trás, esquerda e direita, e junta tudo numa saída só (a seta).",
-  extractor: "Coloque sobre ou na margem de um lago de petróleo (mancha preta brilhante). Bombeia petróleo para canos ou tanques vizinhos. N1: 10 MW; N2 no nível 3 (2× rápido, 16 MW) e N3 no nível 5 (3,5× rápido, 24 MW), melhorando no painel. A bomba d'água acompanha os mesmos níveis.",
+  extractor: "Coloque sobre ou na margem de um lago de petróleo (mancha preta brilhante). Bombeia petróleo para canos ou tanques vizinhos. N1: 8 MW; N2 no nível 3 (2× rápido, 12 MW) e N3 no nível 5 (3,5× rápido, 16 MW), melhorando no painel. A bomba d'água acompanha os mesmos níveis e consumos.",
   tank: "Guarda até 200 de petróleo. Ligue canos nele para encher e esvaziar.",
   refinery: "Transforma petróleo em plástico, borracha, combustível ou polímero (escolha no painel). Petróleo entra por cano/tanque vizinho, produto sai pela seta. Consome 12 MW.",
   fuelGenerator: "Nível 4 de energia: queima combustível refinado entregue a ele (1 a cada 20s) e gera 90 MW para a rede de cabos ligada a ele. Recebe por esteira, pelo baú (robô ajudante) ou pelo painel — sem combustível, não gera. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
@@ -378,18 +426,18 @@ export const BUILDING_DESC: Record<BuildingKind, string> = {
   lamp: "Poste de luz decorativo. Acende sozinho à noite e deixa a base linda.",
   fence: "Cerca decorativa para desenhar caminhos e cercar a fábrica.",
   sign: "Placa decorativa para marcar áreas da fábrica.",
-  waterPump: "Coloque na margem ou dentro de um lago de água (azul). Bombeia água para canos ou tanques vizinhos. Consome 3 MW. Energia nível 1: a mais simples.",
+  waterPump: "Coloque na margem ou dentro de um lago de água (azul). Bombeia água para canos ou tanques vizinhos. Consome 8 MW (12 MW na N2 e 16 MW na N3). Energia nível 1: a mais simples.",
   hydroGenerator: "Nível 1 de energia: na margem ou dentro do lago azul — ou sobre/na margem do poço de água — capta a água direto e gera 15 MW para a rede de cabos ligada a ele. Longe da água, recebe por cano/tanque vizinho (bomba d'água). Ligue um cabo dele até um poste. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
   oilGenerator: "Nível 3 de energia: na margem ou dentro do lago de petróleo — ou sobre/na margem do poço — capta o petróleo direto e gera 50 MW para a rede de cabos ligada a ele. Longe do lago, queima petróleo cru vindo por cano/tanque (extrator). Acima dele, combustível refinado (90 MW), nuclear, fusão e o vazio. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
-  assembler: "Montadora (N5): receitas de 3 ingredientes — liga de titânio, célula de urânio, bateria, fibra de carbono, chip de memória, estrutura de aço e computador quântico. Escolha a receita no painel. Consome 20 MW.",
-  advancedAssembler: "Montadora avançada (N7): monta o Núcleo da Fábrica (antimatéria do acelerador de partículas + computador quântico + estrutura de aço), o item final. Consome 35 MW.",
+  assembler: "Montadora (N5): microprocessador, célula de urânio, bateria de lítio, blindagem composta, computador quântico e reprocessamento de resíduo nuclear. Escolha a receita no painel. Consome 18 MW (120 MW reprocessando resíduo).",
+  advancedAssembler: "Montadora avançada (N7): monta o Núcleo da Fábrica (2 computadores quânticos + 2 estruturas modulares + blindagem composta + antimatéria), o item final. Consome 250 MW.",
   nuclearReactor: "Nível 5 de energia: queima 1 célula de urânio por 60s e gera 250 MW para a rede de cabos ligada a ele. Precisa de água de resfriamento por cano/tanque vizinho e deixa 1 resíduo nuclear na saída — leve o resíduo ao Depósito de resíduo. Sem punição, só logística. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
   fusionReactor: "Nível 6 de energia: queima 1 cristal de energia por 45s e gera 600 MW para a rede de cabos ligada a ele, sem resíduo. Cristais ficam em nós ciano longe da base (neve/pedra). Recebe cristal por esteira ou pelo painel. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
   voidGenerator: "Nível 7 de energia, o último reator: queima 1 célula de antimatéria (feita no acelerador de partículas) por 60s e gera 1.500 MW para a rede de cabos ligada a ele — energia para a fábrica inteira e sobra. Recebe por esteira ou pelo painel. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
-  accumulator: "Bateria N3, a maior (pesquisa Fusão, nível 6): ligue com cabo na rede, guarda energia quando sobra (até 2.400) e devolve até 120 MW quando aquela rede aperta. É a mais eficiente: de cada 100 de energia que entram, ~97 voltam para a rede — quase nada se perde. Como bateria de verdade, se a rede forçar ela no máximo, gasta um pouquinho mais; pedindo com calma, rende o máximo. Bateria é armazenamento, não geração: não entra no rendimento decrescente dos geradores.",
+  accumulator: "Bateria N3, a maior (pesquisa Fusão, nível 6): guarda até 12.000 MJ e devolve 300 MW no uso normal ou 450 MW forçada. Eficiência de 97%; acima de 300 MW a eficiência cai aos poucos, até −5 pontos percentuais no máximo forçado. Ligue com cabo; várias somam.",
   solarPanel: "Pesquisa Energia solar (nível 3): gera até 25 MW no pico do meio-dia, cai no entardecer e zera à noite; chuva reduz um pouco. Sem combustível — ligue um cabo dele até um poste e combine com baterias para a noite. Rendimento decrescente: os 3 primeiros painéis no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… — para gerar muito mais, combine com os outros tipos de energia.",
-  batteryBank: "Bateria N1 (pesquisa Baterias, nível 4): guarda até 300 de energia excedente (do painel solar de dia ou de qualquer gerador) e devolve até 30 MW quando a rede aperta, como à noite. Eficiência de 85%: de cada 100 que entram, ~85 voltam — o resto se perde no caminho, como numa bateria de verdade. Se a rede forçar no máximo, gasta um pouco mais; a N2 e a N3 guardam mais, entregam mais MW e perdem bem menos. Ligue com cabo; várias somam. Bateria é armazenamento, não geração: não entra no rendimento decrescente dos geradores.",
-  batteryBank2: "Bateria N2 (pesquisa Baterias nível 2, nível 5): guarda até 900 de energia excedente (o triplo da N1), devolve até 60 MW quando a rede aperta e carrega mais rápido. Eficiência de 92%: perde bem menos que a N1 ao guardar e devolver. Como bateria de verdade, forçar no máximo gasta um pouquinho mais; pedindo com calma, rende o máximo. Ligue com cabo; várias somam. Bateria é armazenamento, não geração: não entra no rendimento decrescente dos geradores.",
+  batteryBank: "Bateria N1 (pesquisa Baterias, nível 4): guarda até 500 MJ e devolve 20 MW no uso normal ou 30 MW forçada. Eficiência de 85%; acima de 20 MW ela cai aos poucos, até −5 pontos percentuais no máximo forçado. Ligue com cabo; várias somam.",
+  batteryBank2: "Bateria N2 (pesquisa Baterias nível 2, nível 5): guarda até 2.500 MJ e devolve 80 MW no uso normal ou 120 MW forçada. Eficiência de 92%; acima de 80 MW ela cai aos poucos, até −5 pontos percentuais no máximo forçado. Ligue com cabo; várias somam.",
   storageTerminal: "Central de estoque: todas as centrais se comunicam e compartilham o mesmo estoque — de qualquer central você acessa os itens da rede, mesmo longe. Guarda o que chega por esteira, o estoque paga construções e pesquisas, e no painel dá para despejar todos os baús aqui e ligar a saída pela seta (a central devolve itens da rede para a esteira).",
   wasteStorage: "Guarda até 500 resíduos nucleares com segurança. Só logística calma: resíduo não machuca ninguém, só precisa de lugar.",
   powerPole: "Poste de energia: máquinas dentro do raio dele (círculo ao posicionar/selecionar) funcionam se o poste estiver ligado por cabos a um gerador. Cabo: arraste de um poste/gerador a outro, alcance de 8 células, 1 fio por célula.",
@@ -397,20 +445,20 @@ export const BUILDING_DESC: Record<BuildingKind, string> = {
   silo: "Silo grande 2×2: guarda até 5.000 itens que chegam por esteira, o estoque dele paga construções e ele devolve itens pela seta de saída (gire no painel). Pesquisa Armazenamento grande (nível 3).",
   bigTank: "Tanque grande 2×2: guarda até 2.000 de água ou petróleo (10× o tanque comum). Canos enchem e esvaziam por qualquer lado. Pesquisa Armazenamento grande (nível 3).",
   trainStation: "Estação da ferrovia (pesquisa Ferrovia, nível 4): coloque encostada num trilho. No modo Carga, esteiras enchem o estoque dela e o trem leva até 50 itens; no modo Descarga, o trem entrega aqui e a seta empurra para a esteira. Compre o trem no painel da estação.",
-  crusher: "Triturador (pesquisa Trituração, nível 2): 2 minérios de ferro viram 3 pós de minério — na fornalha, cada pó vira 1 lingote, então a mesma mina rende 50% mais. Também moe quartzo em areia. Escolha a receita no painel. Consome 6 MW.",
-  arcFurnace: "Fornalha de arco (pesquisa Aço, nível 4): funde pó de minério + carvão em aço (2 pós + 1 carvão → 2 aços); com a pesquisa Fusão (nível 6) também tempera vidro (2 vidros → 1 vidro temperado). O aço vira estrutura, ímã e máquinas fortes. Consome 12 MW.",
-  particleAccelerator: "Acelerador de partículas (N7, pesquisa Matéria exótica): o anel que fabrica antimatéria — 2 matérias exóticas + 1 cristal de energia + 1 lente de quartzo viram 1 célula de antimatéria em 45s. Consome 180 MW (um reator de fusão de 600 MW segura ele e sobra); cada célula alimenta o Gerador do vazio por 60s a 1.500 MW ou entra no Núcleo da Fábrica. Saída pela seta.",
+  crusher: "Triturador (pesquisa Trituração, nível 2): 1 minério de ferro vira 2 pós em 2s — cada pó vira 1 lingote na fornalha em 2s. Também moe quartzo em areia. Escolha a receita no painel. Consome 6 MW.",
+  arcFurnace: "Fornalha de arco (pesquisa Aço, nível 4): 3 lingotes de ferro + 1 carvão viram 2 aços em 6s; com a pesquisa Fusão (nível 6), 2 silícios viram 1 vidro temperado em 5s. Consome 22 MW.",
+  particleAccelerator: "Acelerador de partículas (N7, pesquisa Matéria exótica): 2 matérias exóticas + 2 cristais de energia + 1 lente viram 1 antimatéria em 12s. Consome 350 MW e só trabalha com a rede a 100%: se faltar energia, pausa sem perder o progresso nem os ingredientes. Também sintetiza matéria exótica a partir de isótopo reprocessado.",
 };
 
 export const POWER_USE: Record<BuildingKind, number> = {
-  miner: 5,
-  furnace: 8,
-  constructor: 8,
+  miner: 2,
+  furnace: 3,
+  constructor: 4,
   generator: 0,
   chest: 0,
   splitter: 1,
   merger: 1,
-  extractor: 10,
+  extractor: 8,
   tank: 0,
   refinery: 12,
   fuelGenerator: 0,
@@ -419,11 +467,11 @@ export const POWER_USE: Record<BuildingKind, number> = {
   lamp: 0,
   fence: 0,
   sign: 0,
-  waterPump: 3,
+  waterPump: 8,
   hydroGenerator: 0,
   oilGenerator: 0,
-  assembler: 20,
-  advancedAssembler: 35,
+  assembler: 18,
+  advancedAssembler: 250,
   nuclearReactor: 0,
   fusionReactor: 0,
   voidGenerator: 0,
@@ -439,8 +487,8 @@ export const POWER_USE: Record<BuildingKind, number> = {
   bigTank: 0,
   trainStation: 0,
   crusher: 6,
-  arcFurnace: 12,
-  particleAccelerator: 180,
+  arcFurnace: 22,
+  particleAccelerator: 350,
 };
 export const HYDRO_MW = 15;
 export const GENERATOR_MW = 30;
@@ -449,38 +497,37 @@ export const FUEL_GENERATOR_MW = 90;
 export const NUCLEAR_MW = 250;
 export const FUSION_MW = 600;
 export const VOID_MW = 1500;
-/** Particle accelerator (N7): MW it draws while colliding particles.
- *  One antimatter cell per 45s; the void reactor burns one cell for
- *  60s at VOID_MW — one accelerator feeds 1.33 void reactors, or the
- *  core; two accelerators keep the endgame grid comfortably fed.
- *  A 600 MW fusion reactor bootstraps the first one. */
-export const ACCELERATOR_MW = 180;
-export const ACCELERATOR_TIME = 45;
+/** Particle accelerator (N7): 350 MW and one antimatter cell per 12s.
+ *  It is the brownout exception: below 100% network supply it pauses
+ *  without consuming ingredients or losing progress. A 600 MW fusion
+ *  reactor bootstraps the first one. */
+export const ACCELERATOR_MW = 350;
+export const ACCELERATOR_TIME = 12;
+/** Reprocessing nuclear waste in the assembler is deliberately hungry. */
+export const REPROCESSING_MW = 120;
 export const VOID_BURN_SECONDS = 60;
-export const ACCUMULATOR_CAPACITY = 2400;
-export const ACCUMULATOR_DISCHARGE_MW = 120;
-export const ACCUMULATOR_CHARGE_MW = 100;
+export const ACCUMULATOR_CAPACITY = 12000;
+export const ACCUMULATOR_DISCHARGE_MW = 450;
+export const ACCUMULATOR_NORMAL_DISCHARGE_MW = 300;
+export const ACCUMULATOR_CHARGE_MW = 300;
 /** Solar panel peak output at noon (N3, pesquisa Energia solar). The
  *  day/night cycle shapes it: sunrise/sunset ramp, zero at night. */
 export const SOLAR_PEAK_MW = 25;
-/** Batteries in three tiers: N1 (level 4), N2 (level 5) and the N3
- *  accumulator (level 6, same building kind as always — old saves keep
- *  their accumulators, now reading as the top tier). Like a real
- *  battery, a higher tier is not "more seconds": it stores more
- *  energy, delivers more MW, and wastes less of it in the process —
- *  round-trip efficiency (what comes back out of what went in) is
- *  85% on N1, 92% on N2 and 97% on N3, split evenly between charging
- *  and discharging. And like a real battery, forcing the discharge
- *  near its maximum wastes a little extra (smooth curve, up to
- *  8%/6%/4% more loss at full output on N1/N2/N3); a gentle draw
- *  from the network is the efficient one. How long a charge lasts
- *  depends on how much the network actually asks for. */
-export const BATTERY_CAPACITY = 300;
+/** Batteries in three tiers. Capacity is MJ; discharge has a normal
+ *  rate and a higher forced rate. Round-trip efficiency is 85/92/97%.
+ *  Up to the normal rate there is no extra loss; forcing beyond it
+ *  lowers round-trip efficiency smoothly to exactly 5 percentage
+ *  points less at the forced maximum. Charge rate equals the normal
+ *  discharge rate, so a tier fills in roughly 25/31/40 seconds before
+ *  efficiency losses. */
+export const BATTERY_CAPACITY = 500;
 export const BATTERY_DISCHARGE_MW = 30;
-export const BATTERY_CHARGE_MW = 25;
-export const BATTERY2_CAPACITY = 900;
-export const BATTERY2_DISCHARGE_MW = 60;
-export const BATTERY2_CHARGE_MW = 50;
+export const BATTERY_NORMAL_DISCHARGE_MW = 20;
+export const BATTERY_CHARGE_MW = 20;
+export const BATTERY2_CAPACITY = 2500;
+export const BATTERY2_DISCHARGE_MW = 120;
+export const BATTERY2_NORMAL_DISCHARGE_MW = 80;
+export const BATTERY2_CHARGE_MW = 80;
 
 /** Buildings that store network energy (batteries N1/N2/N3). */
 export function isStorageKind(kind: BuildingKind): boolean {
@@ -489,8 +536,13 @@ export function isStorageKind(kind: BuildingKind): boolean {
 export function storageCapacity(kind: BuildingKind): number {
   return kind === "accumulator" ? ACCUMULATOR_CAPACITY : kind === "batteryBank2" ? BATTERY2_CAPACITY : BATTERY_CAPACITY;
 }
+/** Forced maximum discharge MW. */
 export function storageDischargeMw(kind: BuildingKind): number {
   return kind === "accumulator" ? ACCUMULATOR_DISCHARGE_MW : kind === "batteryBank2" ? BATTERY2_DISCHARGE_MW : BATTERY_DISCHARGE_MW;
+}
+/** Normal discharge MW: at or below this rate, no forced-loss penalty. */
+export function storageNormalDischargeMw(kind: BuildingKind): number {
+  return kind === "accumulator" ? ACCUMULATOR_NORMAL_DISCHARGE_MW : kind === "batteryBank2" ? BATTERY2_NORMAL_DISCHARGE_MW : BATTERY_NORMAL_DISCHARGE_MW;
 }
 export function storageChargeMw(kind: BuildingKind): number {
   return kind === "accumulator" ? ACCUMULATOR_CHARGE_MW : kind === "batteryBank2" ? BATTERY2_CHARGE_MW : BATTERY_CHARGE_MW;
@@ -501,22 +553,22 @@ export function storageChargeMw(kind: BuildingKind): number {
 export function storageEfficiency(kind: BuildingKind): number {
   return kind === "accumulator" ? 0.97 : kind === "batteryBank2" ? 0.92 : 0.85;
 }
-/** Extra loss at maximum discharge (smooth, quadratic in the load):
- *  forcing a battery hard wastes a little more, higher tiers less. */
-export function storageForcedLoss(kind: BuildingKind): number {
-  return kind === "accumulator" ? 0.04 : kind === "batteryBank2" ? 0.06 : 0.08;
-}
 /** Efficiency of the charging half alone (sqrt splits the round-trip
  *  loss evenly between going in and coming out). */
 export function storageChargeEfficiency(kind: BuildingKind): number {
   return Math.sqrt(storageEfficiency(kind));
 }
-/** Efficiency of the discharging half at a given load (0..1 of the
- *  tier's maximum MW): gentle draw, nominal efficiency; forced near
- *  the maximum, a smooth extra loss on top. */
+/** Efficiency of the discharging half at a load measured against the
+ *  forced maximum. The normal rate is 2/3 of forced on every tier;
+ *  beyond it, round-trip efficiency falls quadratically to 5 points
+ *  below nominal at forced maximum (85→80, 92→87, 97→92). */
 export function storageDischargeEfficiency(kind: BuildingKind, load01: number): number {
   const load = Math.min(1, Math.max(0, load01));
-  return Math.sqrt(storageEfficiency(kind)) * (1 - storageForcedLoss(kind) * load * load);
+  const normalLoad = storageNormalDischargeMw(kind) / storageDischargeMw(kind);
+  const forced = load <= normalLoad ? 0 : (load - normalLoad) / (1 - normalLoad);
+  const eff = storageEfficiency(kind);
+  const roundTripMultiplier = (eff - 0.05 * forced * forced) / eff;
+  return Math.sqrt(eff) * roundTripMultiplier;
 }
 /** "85%"-style label for panel/manual. */
 export function storageEfficiencyText(kind: BuildingKind): string {
@@ -835,12 +887,12 @@ export function isExtractorKind(kind: BuildingKind): boolean {
 export function extractorSpeed(level: number): number {
   return level >= 3 ? 3.5 : level === 2 ? 2 : 1;
 }
-/** MW an extractor draws per tier: miner 5/9/14, oil 10/16/24, water 3/5/8. */
+/** MW an extractor draws per tier: miner 2/3/4, oil/water 8/12/16. */
 export function extractorMw(kind: BuildingKind, level: number): number {
   const table: Record<string, [number, number, number]> = {
-    miner: [5, 9, 14],
-    extractor: [10, 16, 24],
-    waterPump: [3, 5, 8],
+    miner: [2, 3, 4],
+    extractor: [8, 12, 16],
+    waterPump: [8, 12, 16],
   };
   const row = table[kind];
   return row ? row[Math.min(3, Math.max(1, level)) - 1] ?? row[0] : POWER_USE[kind];
@@ -850,31 +902,57 @@ export function extractorTierUnlockLevel(nextTier: number): number {
   return nextTier >= 3 ? 5 : 3;
 }
 export const EXTRACTOR_UPGRADE_COST: Record<2 | 3, Cost> = {
-  2: { reinforcedPlate: 2, copperWire: 6, circuit: 1 },
+  2: { reinforcedPlate: 2, copperWire: 6, circuit: 1, electricMotor: 1 },
   3: { titaniumAlloy: 2, advancedCircuit: 2, steel: 4 },
 };
 
+export type ModuleKind = "overclock" | "efficiency";
+export const MODULE_ITEM: Record<ModuleKind, ItemId> = {
+  overclock: "moduleOverclock",
+  efficiency: "moduleEfficiency",
+};
+/** One module slot on production machines, unlocked by the Módulos
+ *  research at progression level 4. Equipping/removing never touches
+ *  crafting progress or buffers. */
+export function canUseModule(kind: BuildingKind): boolean {
+  return [
+    "miner", "furnace", "constructor", "crusher", "refinery", "arcFurnace",
+    "assembler", "advancedAssembler", "particleAccelerator", "extractor", "waterPump",
+  ].includes(kind);
+}
+export function moduleSpeedFactor(b: Building): number {
+  return b.module === "overclock" ? 1.5 : 1;
+}
+export function moduleDemandFactor(b: Building): number {
+  return b.module === "overclock" ? 1.4 : b.module === "efficiency" ? 0.7 : 1;
+}
+
 /** MW a building draws from its network (level 2 machines draw 1.5×;
- *  extractors use their own tier table above). */
+ *  extractors use their own tier table; modules and the hungry waste
+ *  reprocessing recipe adjust the result). */
 export function consumerDemand(b: Building): number {
-  if (isExtractorKind(b.kind)) return extractorMw(b.kind, b.level);
-  return POWER_USE[b.kind] * (b.level === 2 ? 1.5 : 1);
+  const module = moduleDemandFactor(b);
+  if (isExtractorKind(b.kind)) return extractorMw(b.kind, b.level) * module;
+  if (b.kind === "assembler" && (b.recipe === "reprocessedIsotope" || b.crafting === "reprocessedIsotope")) {
+    return REPROCESSING_MW * (b.level === 2 ? 1.5 : 1) * module;
+  }
+  return POWER_USE[b.kind] * (b.level === 2 ? 1.5 : 1) * module;
 }
 
 // Soft build costs: demolishing refunds 100%, missions and the starter kit
 // keep the first expansions quick and relaxing.
 export const BUILD_COST: Record<BuildingKind, Cost> = {
-  miner: { ironPlate: 4 },
+  miner: { ironPlate: 4, gear: 1 },
   furnace: { ironPlate: 6 },
-  constructor: { ironPlate: 8, copperWire: 4 },
-  generator: { ironPlate: 6, copperWire: 6 },
+  constructor: { ironPlate: 8, copperWire: 4, gear: 2 },
+  generator: { ironPlate: 6, copperWire: 6, gear: 1 },
   chest: { ironPlate: 4 },
-  splitter: { ironPlate: 3 },
-  merger: { ironPlate: 3 },
-  extractor: { ironPlate: 10, copperWire: 6 },
+  splitter: { ironPlate: 3, gear: 1 },
+  merger: { ironPlate: 3, gear: 1 },
+  extractor: { ironPlate: 10, copperWire: 6, electricMotor: 1 },
   tank: { ironPlate: 8 },
-  refinery: { ironPlate: 15, copperWire: 10 },
-  fuelGenerator: { ironPlate: 12, copperWire: 10 },
+  refinery: { ironPlate: 15, copperWire: 10, electricMotor: 2 },
+  fuelGenerator: { ironPlate: 12, copperWire: 10, electricMotor: 1 },
   dronePad: { ironPlate: 12, copperWire: 12 },
   delivery: { ironPlate: 10 },
   lamp: { ironPlate: 2, copperWire: 1, glass: 1 },
@@ -883,25 +961,25 @@ export const BUILD_COST: Record<BuildingKind, Cost> = {
   waterPump: { ironPlate: 6, copperWire: 3 },
   hydroGenerator: { ironPlate: 8, copperWire: 6 },
   oilGenerator: { ironPlate: 14, copperWire: 10 },
-  assembler: { modularFrame: 2, circuit: 4, ironPlate: 15, magnet: 2 },
-  advancedAssembler: { titaniumAlloy: 4, steelStructure: 1, advancedCircuit: 4 },
-  nuclearReactor: { titaniumAlloy: 4, advancedCircuit: 4, ironPlate: 20, steel: 6 },
-  fusionReactor: { titaniumAlloy: 6, advancedCircuit: 6, crystal: 6, temperedGlass: 2 },
-  voidGenerator: { titaniumAlloy: 8, quantumComputer: 1, advancedCircuit: 8, quartzLens: 2 },
-  accumulator: { battery: 4, ironPlate: 10, copperWire: 10, acid: 2 },
-  solarPanel: { ironPlate: 8, copperWire: 6, circuit: 1, glass: 2 },
-  batteryBank: { ironPlate: 12, copperWire: 10, polymer: 2, circuit: 2 },
-  batteryBank2: { ironPlate: 18, copperWire: 14, polymer: 4, steel: 4, advancedCircuit: 1 },
+  assembler: { modularFrame: 2, circuit: 4, ironPlate: 15, magnet: 2, electricMotor: 2 },
+  advancedAssembler: { titaniumAlloy: 4, steelStructure: 1, advancedCircuit: 4, microprocessor: 4, compositeArmor: 2 },
+  nuclearReactor: { titaniumAlloy: 4, advancedCircuit: 4, ironPlate: 20, steel: 6, compositeArmor: 2 },
+  fusionReactor: { titaniumAlloy: 6, advancedCircuit: 6, crystal: 6, temperedGlass: 2, silicon: 6 },
+  voidGenerator: { titaniumAlloy: 8, quantumComputer: 1, advancedCircuit: 8, quartzLens: 2, memoryChip: 2 },
+  accumulator: { battery: 4, aluminumIngot: 10, lithium: 4, acid: 2 },
+  solarPanel: { ironPlate: 8, copperWire: 6, circuit: 1, glass: 2, silicon: 2 },
+  batteryBank: { ironPlate: 12, copperWire: 10, polymer: 2, circuit: 2, silicon: 2 },
+  batteryBank2: { aluminumIngot: 12, lithium: 6, polymer: 4, steel: 4, advancedCircuit: 1 },
   storageTerminal: { modularFrame: 1, ironPlate: 20 },
   wasteStorage: { ironPlate: 15, plastic: 5 },
   powerPole: { ironPlate: 2, copperWire: 3 },
-  bigPowerPole: { ironPlate: 6, copperWire: 8, cable: 2 },
+  bigPowerPole: { ironPlate: 6, copperWire: 8, cable: 2, aluminumIngot: 2 },
   silo: { ironPlate: 30, copperWire: 10 },
   bigTank: { ironPlate: 30, copperWire: 10 },
-  trainStation: { ironPlate: 25, copperWire: 10 },
-  crusher: { ironPlate: 12, copperWire: 6 },
-  arcFurnace: { ironPlate: 20, copperWire: 10, modularFrame: 1 },
-  particleAccelerator: { titaniumAlloy: 6, steelStructure: 1, quartzLens: 4, advancedCircuit: 6 },
+  trainStation: { ironPlate: 25, copperWire: 10, electricMotor: 2 },
+  crusher: { ironPlate: 12, copperWire: 6, gear: 2 },
+  arcFurnace: { ironPlate: 20, copperWire: 10, modularFrame: 1, electricMotor: 1 },
+  particleAccelerator: { titaniumAlloy: 6, steelStructure: 1, quartzLens: 4, advancedCircuit: 6, microprocessor: 4 },
 };
 export const PIPE_COST: Cost = { ironPlate: 1 };
 /** Elevador de carga (ponte elevada): one cell of raised belt/pipe that
@@ -916,17 +994,17 @@ export const TRAIN_COST: Cost = { ironPlate: 30, copperWire: 10, modularFrame: 1
 export const TRAIN_CAPACITY = 50;
 export const STATION_CAPACITY = 500;
 export const FLOOR_COST: Cost = { ironPlate: 1 };
-export const UPGRADE_COST: Cost = { reinforcedPlate: 2, copperWire: 6 };
+export const UPGRADE_COST: Cost = { reinforcedPlate: 2, copperWire: 6, gear: 2 };
 export const BELT_COST: Record<1 | 2 | 3 | 4, Cost> = {
   1: { ironPlate: 1 },
   2: { ironPlate: 2, copperWire: 1 },
-  3: { ironPlate: 2, copperWire: 2 },
-  4: { ironPlate: 2, copperWire: 2, rubber: 1, industrialFabric: 1 },
+  3: { ironPlate: 2, copperWire: 2, aluminumIngot: 1 },
+  4: { ironPlate: 2, copperWire: 2, rubber: 1, industrialFabric: 1, aluminumIngot: 1 },
 };
 export const BELT_UPGRADE_COST: Cost = { ironPlate: 1, copperWire: 1 };
-export const BELT3_UPGRADE_COST: Cost = { copperWire: 1 };
-export const BELT4_UPGRADE_COST: Cost = { rubber: 1, industrialFabric: 1 };
-export const DRONE_UPGRADE_COST: Cost = { rubber: 4, circuit: 2, carbonFiber: 2 };
+export const BELT3_UPGRADE_COST: Cost = { copperWire: 1, aluminumIngot: 1 };
+export const BELT4_UPGRADE_COST: Cost = { rubber: 1, industrialFabric: 1, aluminumIngot: 1 };
+export const DRONE_UPGRADE_COST: Cost = { rubber: 4, circuit: 2, carbonFiber: 2, aluminumIngot: 4 };
 
 export interface Building {
   id: number;
@@ -946,6 +1024,11 @@ export interface Building {
   progress: number;
   /** item being crafted (recipe output), or legacy input id in old saves */
   crafting: ItemId | null;
+  /** exact recipe variant being crafted (duplicate outputs, e.g. iron
+      ingot from ore vs powder); absent in old saves = match by output */
+  craftingRecipeId?: string | null;
+  /** equipped module (one slot); absent/null in old saves = empty slot */
+  module?: ModuleKind | null;
   /** constructor recipe output; null = automatic (plate/wire) */
   recipe: ItemId | null;
   /** splitter round-robin cursor */
@@ -1116,6 +1199,12 @@ export interface BlueprintBuilding {
   dy: number;
   dir: Dir;
   recipe: ItemId | null;
+  /** equipped module copied with the building; absent in old blueprints */
+  module?: ModuleKind | null;
+  /** station/drone/central configuration; absent in old blueprints */
+  trainMode?: "load" | "unload";
+  droneChannel?: string;
+  centralOutput?: boolean;
 }
 export interface BlueprintBelt {
   dx: number;
@@ -1133,6 +1222,8 @@ export interface Blueprint {
   buildings: BlueprintBuilding[];
   belts: BlueprintBelt[];
   pipes?: Array<{ dx: number; dy: number; elev?: boolean; dir?: Dir }>;
+  /** railway cells; absent in blueprints saved before rails joined them */
+  rails?: Array<{ dx: number; dy: number }>;
   floors?: Array<{ dx: number; dy: number }>;
   /** cables by endpoint anchor offsets inside the blueprint */
   cables?: Array<{ ax: number; ay: number; bx: number; by: number }>;
@@ -1197,6 +1288,13 @@ export interface GameState {
   fixDay: boolean;
   soundOn: boolean;
   volume: number;
+  /** calm procedural soundtrack (own volume; starts after 1st touch) */
+  musicOn: boolean;
+  musicVolume: number;
+  /** "auto" rotates the soundtrack; a track id pins a favorite */
+  musicMode: string;
+  /** discreet bottleneck badges + alert chip on the map */
+  showBottlenecks: boolean;
   statsHistory: StatPoint[];
   starterGranted: boolean;
   pipes: Pipe[];
@@ -1261,6 +1359,8 @@ export interface GameState {
   /** battery capacity table version: 2 = N2 900 / N3 2.400 (charge of
    *  an older save is rescaled proportionally once, on load) */
   batteryCapV?: number;
+  /** one-time balance migration marker (new resources/research grants) */
+  balanceV?: number;
   /** gentle weather on/off (player choice) and the current sky */
   weatherOn: boolean;
   weather: { kind: "clear" | "rain" | "wind"; until: number; intensity: number };
@@ -1296,7 +1396,9 @@ export type Terrain =
   | "ice"
   | "exoticMatter"
   | "sandNode"
-  | "sulfur";
+  | "sulfur"
+  | "bauxite"
+  | "lithium";
 
 export type BiomeId = "plain" | "desert" | "snow" | "highland";
 export const BIOME_LABEL: Record<BiomeId, string> = {
@@ -1524,6 +1626,16 @@ function buildLayout(seed: number, iceWorld: boolean): SeedLayout {
   placeCluster("sandNode", "rich", 62, 92, null, [88, 108]);
   placeCluster("sulfur", "rich", 34, 52, null, [44, 38]);
   placeCluster("sulfur", "pure", 66, 96, null, [96, 70]);
+  // Balanceamento: quartzo perto o bastante p/ silício N2–3, bauxita
+  // N3–4 e lítio N4–5. Também DEPOIS de todo o layout antigo: nenhum
+  // cluster/lago existente se move; só nascem depósitos novos longe do
+  // spawn, sem apagar construção alguma (o terreno sob uma construção
+  // antiga pode virar nó, mas a construção continua lá e funcionando).
+  placeCluster("quartz", "rich", 30, 46, null, [38, 34]);
+  placeCluster("bauxite", "rich", 38, 58, null, [52, 58]);
+  placeCluster("bauxite", "pure", 72, 100, null, [88, 88]);
+  placeCluster("lithium", "rich", 58, 82, null, [72, 104]);
+  placeCluster("lithium", "pure", 92, 124, null, [118, 72]);
   return { clusters, lakes, biomeTable, wobbleA, wobbleB };
 }
 
@@ -1640,6 +1752,13 @@ oreCluster("sandNode", [[124, 84], [125, 84], [124, 85]], "pure");
 oreCluster("sulfur", [[44, 24], [45, 24], [44, 25]], "rich");
 oreCluster("sulfur", [[55, 44], [56, 44], [55, 45]], "rich");
 oreCluster("sulfur", [[104, 52], [105, 52], [104, 53]], "pure");
+// balanceamento no mapa clássico: depósitos novos longe da base, sem
+// tocar em nenhum cluster antigo
+oreCluster("quartz", [[36, 36], [37, 36], [36, 37]], "rich");
+oreCluster("bauxite", [[48, 58], [49, 58], [48, 59]], "rich");
+oreCluster("bauxite", [[88, 88], [89, 88], [88, 89]], "pure");
+oreCluster("lithium", [[72, 104], [73, 104], [72, 105]], "rich");
+oreCluster("lithium", [[118, 72], [119, 72], [118, 73]], "pure");
 
 const PROC_TYPES: Terrain[] = ["ironOre", "copperOre", "coal", "ironOre", "copperOre", "quartz", "goldOre", "oil", "waterWell", "coal", "titaniumOre", "energyCrystal"];
 /** Procedural node clusters in the expanded world (one 2x2 per 20x20 chunk,
@@ -1776,13 +1895,16 @@ export function oreAt(x: number, y: number): ItemId | null {
   if (
     t === "ironOre" || t === "copperOre" || t === "coal" || t === "quartz" || t === "goldOre" ||
     t === "titaniumOre" || t === "uraniumOre" || t === "energyCrystal" || t === "ice" || t === "exoticMatter" ||
-    t === "sulfur"
+    t === "sulfur" || t === "bauxite" || t === "lithium"
   ) return t;
   return null;
 }
 /** Research needed to mine a node, or null for the starting ores. */
 export function mineGate(item: ItemId): string | null {
-  if (item === "quartz" || item === "goldOre") return "minerals";
+  if (item === "quartz") return "silicon";
+  if (item === "bauxite") return "aluminum";
+  if (item === "lithium") return "lithium";
+  if (item === "goldOre") return "minerals";
   if (item === "titaniumOre") return "titanium";
   if (item === "uraniumOre") return "nuclear";
   if (item === "ice") return "iceCooling";
@@ -1879,97 +2001,135 @@ export function isNight(dayTime: number): boolean {
 // level (minerIntervalFor below).
 
 export interface Recipe {
+  /** stable variant id when two recipes share an output; default = out */
+  id?: string;
   out: ItemId;
   inputs: Cost;
   n: number;
   time: number;
+  /** demand override while this recipe is selected/crafting */
+  powerMw?: number;
 }
 
 export const FURNACE_RECIPES: Recipe[] = [
-  { out: "ironIngot", inputs: { ironOre: 1 }, n: 1, time: 4 },
-  { out: "copperIngot", inputs: { copperOre: 1 }, n: 1, time: 4 },
-  { out: "goldIngot", inputs: { goldOre: 1 }, n: 1, time: 9 },
-  { out: "titaniumIngot", inputs: { titaniumOre: 1 }, n: 1, time: 13 },
-  // pó rende: 2 minérios → 3 pós (triturador) → 3 lingotes na fornalha
-  { out: "ironIngot", inputs: { orePowder: 1 }, n: 1, time: 4 },
-  { out: "glass", inputs: { sand: 2 }, n: 1, time: 8 },
+  { id: "ironIngotOre", out: "ironIngot", inputs: { ironOre: 1 }, n: 1, time: 3 },
+  { out: "copperIngot", inputs: { copperOre: 1 }, n: 1, time: 3 },
+  { out: "goldIngot", inputs: { goldOre: 1 }, n: 1, time: 3 },
+  { out: "titaniumIngot", inputs: { titaniumOre: 1 }, n: 1, time: 3 },
+  { out: "aluminumIngot", inputs: { bauxite: 1 }, n: 1, time: 3 },
+  { out: "silicon", inputs: { quartz: 2 }, n: 1, time: 4 },
+  { id: "ironIngotPowder", out: "ironIngot", inputs: { orePowder: 1 }, n: 1, time: 2 },
+  { out: "glass", inputs: { sand: 2 }, n: 1, time: 6 },
 ];
 
-/** Triturador (N2): rende mais do mesmo nó, sem pedir nó novo. */
+/** Triturador (N2): 1 minério de ferro → 2 pós. */
 export const CRUSHER_RECIPES: Recipe[] = [
-  { out: "orePowder", inputs: { ironOre: 2 }, n: 3, time: 6 },
-  { out: "sand", inputs: { quartz: 1 }, n: 2, time: 7 },
+  { out: "orePowder", inputs: { ironOre: 1 }, n: 2, time: 2 },
+  { out: "sand", inputs: { quartz: 1 }, n: 2, time: 4 },
 ];
 
-/** Fornalha de arco (N4): aço do pó + carvão, e vidro temperado. */
+/** Fornalha de arco (N4): aço de lingotes; vidro temperado de silício. */
 export const ARC_FURNACE_RECIPES: Recipe[] = [
-  { out: "steel", inputs: { orePowder: 2, coal: 1 }, n: 2, time: 13 },
-  { out: "temperedGlass", inputs: { glass: 2 }, n: 1, time: 15 },
+  { out: "steel", inputs: { ironIngot: 3, coal: 1 }, n: 2, time: 6 },
+  { out: "temperedGlass", inputs: { silicon: 2 }, n: 1, time: 5 },
 ];
 
-/** Refinery: oil (liquid, via pipe/tank) -> solid product on the belt. */
-export const REFINERY_RECIPES: Array<{ out: ItemId; oil: number; n: number; time: number }> = [
-  { out: "plastic", oil: 5, n: 2, time: 11 },
-  { out: "rubber", oil: 5, n: 2, time: 11 },
-  { out: "fuel", oil: 4, n: 1, time: 9 },
-  { out: "polymer", oil: 6, n: 2, time: 13 },
+/** Refinery recipes. `oil` is the fluid amount (oil, or water for acid);
+ *  plastic also drops sulfur as a byproduct on the output belt. */
+export interface RefineryRecipe {
+  out: ItemId;
+  oil: number;
+  fluid: "oil" | "water";
+  inputs?: Cost;
+  byproduct?: ItemId;
+  byproductN?: number;
+  n: number;
+  time: number;
+}
+export const REFINERY_RECIPES: RefineryRecipe[] = [
+  { out: "plastic", oil: 2, fluid: "oil", byproduct: "sulfur", byproductN: 1, n: 1, time: 6 },
+  { out: "rubber", oil: 2, fluid: "oil", n: 1, time: 6 },
+  { out: "fuel", oil: 3, fluid: "oil", n: 2, time: 8 },
+  { out: "polymer", oil: 3, fluid: "oil", n: 1, time: 7 },
+  { out: "acid", oil: 4, fluid: "water", inputs: { sulfur: 2 }, n: 2, time: 8 },
 ];
+export function refineryRecipeText(r: RefineryRecipe): string {
+  const fluid = `${r.oil} ${r.fluid === "water" ? "água" : "petróleo"}`;
+  const items = r.inputs
+    ? " + " + Object.entries(r.inputs).map(([k, v]) => `${v} ${ITEM_SHORT[k as ItemId]}`).join(" + ")
+    : "";
+  const by = r.byproduct ? ` + ${r.byproductN ?? 1} ${ITEM_SHORT[r.byproduct]}` : "";
+  return `${fluid}${items} → ${r.n} ${ITEM_SHORT[r.out]}${by} · ${r.time}s`;
+}
 
 export const CONSTRUCTOR_RECIPES: Recipe[] = [
-  { out: "ironPlate", inputs: { ironIngot: 1 }, n: 1, time: 5 },
-  { out: "copperWire", inputs: { copperIngot: 1 }, n: 2, time: 5 },
-  { out: "screw", inputs: { ironIngot: 1 }, n: 4, time: 4 },
-  { out: "reinforcedPlate", inputs: { ironPlate: 2, screw: 4 }, n: 1, time: 10 },
-  { out: "cable", inputs: { copperWire: 2 }, n: 1, time: 5 },
-  { out: "modularFrame", inputs: { reinforcedPlate: 1, cable: 2 }, n: 1, time: 14 },
-  { out: "crystal", inputs: { quartz: 2 }, n: 1, time: 11 },
-  { out: "circuit", inputs: { ironPlate: 1, copperWire: 2, plastic: 1 }, n: 1, time: 12 },
-  { out: "advancedCircuit", inputs: { circuit: 1, crystal: 1, goldIngot: 1 }, n: 1, time: 20 },
-  { out: "solidFuel", inputs: { coal: 2 }, n: 1, time: 6 },
-  { out: "industrialFabric", inputs: { polymer: 1, rubber: 1 }, n: 2, time: 10 },
-  { out: "acid", inputs: { sulfur: 2, industrialFabric: 1 }, n: 2, time: 11 },
-  { out: "quartzLens", inputs: { quartz: 2, glass: 1 }, n: 1, time: 15 },
-  { out: "magnet", inputs: { steel: 1, copperWire: 2 }, n: 1, time: 13 },
-  { out: "titaniumScrew", inputs: { titaniumIngot: 1 }, n: 4, time: 9 },
+  { out: "ironPlate", inputs: { ironIngot: 1 }, n: 1, time: 2 },
+  { out: "copperWire", inputs: { copperIngot: 1 }, n: 2, time: 2 },
+  { out: "screw", inputs: { ironPlate: 1 }, n: 4, time: 2 },
+  { out: "gear", inputs: { ironPlate: 2 }, n: 1, time: 2 },
+  { out: "reinforcedPlate", inputs: { ironPlate: 2, screw: 6 }, n: 1, time: 4 },
+  { out: "cable", inputs: { copperWire: 2, rubber: 1 }, n: 1, time: 3 },
+  { out: "electricMotor", inputs: { copperWire: 2, gear: 2, cable: 1 }, n: 1, time: 5 },
+  { out: "circuit", inputs: { ironPlate: 2, copperWire: 4, plastic: 1, silicon: 1 }, n: 1, time: 5 },
+  { out: "modularFrame", inputs: { reinforcedPlate: 1, cable: 2 }, n: 1, time: 8 },
+  { out: "crystal", inputs: { quartz: 2 }, n: 1, time: 6 },
+  { out: "advancedCircuit", inputs: { circuit: 1, crystal: 1, goldIngot: 1 }, n: 1, time: 10 },
+  { out: "solidFuel", inputs: { coal: 2 }, n: 1, time: 4 },
+  { out: "industrialFabric", inputs: { polymer: 1, rubber: 1 }, n: 2, time: 6 },
+  { out: "quartzLens", inputs: { quartz: 2, glass: 1 }, n: 1, time: 8 },
+  { out: "magnet", inputs: { steel: 1, copperWire: 2 }, n: 1, time: 8 },
+  { out: "titaniumScrew", inputs: { titaniumIngot: 1 }, n: 4, time: 5 },
+  { out: "moduleEfficiency", inputs: { circuit: 2, silicon: 2, aluminumIngot: 1 }, n: 1, time: 10 },
+  { out: "moduleOverclock", inputs: { electricMotor: 1, advancedCircuit: 1, magnet: 1 }, n: 1, time: 10 },
 ];
 
-/** Montadora (N5+): 3-ingredient recipes. */
+/** Montadora (N5+), incluindo reprocessamento de resíduo (120 MW). */
 export const ASSEMBLER_RECIPES: Recipe[] = [
-  { out: "titaniumAlloy", inputs: { titaniumIngot: 2, ironPlate: 1, coal: 1 }, n: 1, time: 26 },
-  { out: "uraniumCell", inputs: { uraniumOre: 2, acid: 1, ironPlate: 1 }, n: 2, time: 30 },
-  { out: "battery", inputs: { copperWire: 2, acid: 1, plastic: 1 }, n: 1, time: 24 },
-  { out: "carbonFiber", inputs: { plastic: 2, coal: 2 }, n: 1, time: 24 },
-  { out: "memoryChip", inputs: { advancedCircuit: 1, polymer: 1, quartzLens: 1 }, n: 1, time: 34 },
-  { out: "steelStructure", inputs: { steel: 2, titaniumScrew: 4, temperedGlass: 2 }, n: 1, time: 38 },
-  { out: "quantumComputer", inputs: { memoryChip: 1, carbonFiber: 1, battery: 1 }, n: 1, time: 50 },
+  { out: "microprocessor", inputs: { circuit: 1, silicon: 2, goldIngot: 1 }, n: 1, time: 6 },
+  { out: "uraniumCell", inputs: { uraniumOre: 1, steel: 1, circuit: 1 }, n: 1, time: 10 },
+  { out: "battery", inputs: { lithium: 1, aluminumIngot: 1, cable: 1 }, n: 1, time: 6 },
+  { out: "compositeArmor", inputs: { titaniumIngot: 1, steel: 1, temperedGlass: 1, plastic: 1 }, n: 1, time: 8 },
+  { out: "quantumComputer", inputs: { microprocessor: 2, titaniumAlloy: 1, battery: 2 }, n: 1, time: 15 },
+  { out: "titaniumAlloy", inputs: { titaniumIngot: 2, aluminumIngot: 1, coal: 1 }, n: 1, time: 15 },
+  { out: "carbonFiber", inputs: { plastic: 2, coal: 2 }, n: 1, time: 12 },
+  { out: "memoryChip", inputs: { advancedCircuit: 1, polymer: 1, quartzLens: 1 }, n: 1, time: 18 },
+  { out: "steelStructure", inputs: { steel: 2, titaniumScrew: 4, temperedGlass: 2 }, n: 1, time: 20 },
+  { out: "reprocessedIsotope", inputs: { nuclearWaste: 2, acid: 2, steel: 1 }, n: 1, time: 20, powerMw: REPROCESSING_MW },
 ];
 
-/** Acelerador de partículas (N7): the only place antimatter is born.
- *  2 exotic matter + 1 energy crystal + 1 quartz lens → 1 antimatter
- *  cell in 45s, drawing ACCELERATOR_MW (180 MW) while it collides. */
+/** Acelerador (N7): antimatéria e matéria exótica sintética do isótopo. */
 export const ACCELERATOR_RECIPES: Recipe[] = [
-  { out: "antimatterCell", inputs: { exoticMatter: 2, energyCrystal: 1, quartzLens: 1 }, n: 1, time: ACCELERATOR_TIME },
+  { out: "antimatterCell", inputs: { exoticMatter: 2, energyCrystal: 2, quartzLens: 1 }, n: 1, time: ACCELERATOR_TIME },
+  { out: "exoticMatter", inputs: { reprocessedIsotope: 2, energyCrystal: 1, acid: 1 }, n: 1, time: 20 },
 ];
 
-/** Montadora avançada (N7): assembles the final core from antimatter. */
+/** Montadora avançada (N7): o Núcleo da Fábrica. */
 export const ADVANCED_RECIPES: Recipe[] = [
-  { out: "factoryCore", inputs: { antimatterCell: 1, quantumComputer: 1, steelStructure: 1 }, n: 1, time: 90 },
+  { out: "factoryCore", inputs: { quantumComputer: 2, modularFrame: 2, compositeArmor: 1, antimatterCell: 1 }, n: 1, time: 30 },
 ];
 
 /** Research that unlocks a recipe in the UI (already-set recipes keep working). */
 export const RECIPE_GATE: Partial<Record<ItemId, string>> = {
+  silicon: "silicon",
+  aluminumIngot: "aluminum",
+  electricMotor: "oil",
+  cable: "oil",
+  modularFrame: "oil",
   crystal: "electronics",
   circuit: "electronics",
   advancedCircuit: "advancedElectronics",
   titaniumAlloy: "titanium",
+  microprocessor: "titanium",
   uraniumCell: "nuclear",
-  battery: "fusion",
+  battery: "lithium",
+  compositeArmor: "fusion",
   quantumComputer: "fusion",
   antimatterCell: "exotic",
+  exoticMatter: "exotic",
   factoryCore: "exotic",
   orePowder: "crushing",
   solidFuel: "crushing",
-  sand: "minerals",
+  sand: "silicon",
   glass: "glass",
   polymer: "polymer",
   industrialFabric: "polymer",
@@ -1982,15 +2142,18 @@ export const RECIPE_GATE: Partial<Record<ItemId, string>> = {
   carbonFiber: "advancedMaterials",
   memoryChip: "fusion",
   steelStructure: "advancedMaterials",
+  moduleOverclock: "modules",
+  moduleEfficiency: "modules",
+  reprocessedIsotope: "reprocessing",
 };
 /** Constructor recipes that need progression level 2 (carvão era). */
-export const LEVEL2_RECIPES: ItemId[] = ["reinforcedPlate", "cable", "modularFrame"];
+export const LEVEL2_RECIPES: ItemId[] = ["reinforcedPlate"];
 
 export function recipeText(r: Recipe): string {
   const ins = Object.entries(r.inputs)
     .map(([k, v]) => `${v} ${ITEM_SHORT[k as ItemId]}`)
     .join(" + ");
-  return `${ins} → ${r.n > 1 ? `${r.n} ` : ""}${ITEM_SHORT[r.out]} · ${r.time}s`;
+  return `${ins} → ${r.n > 1 ? `${r.n} ` : ""}${ITEM_SHORT[r.out]} · ${r.time}s${r.powerMw ? ` · ${r.powerMw} MW` : ""}`;
 }
 
 /** Seconds per item a miner needs on a node, by the resource's level:
@@ -2021,33 +2184,38 @@ export interface ResearchDef {
 export const RESEARCH: ResearchDef[] = [
   { id: "water", level: 1, name: "Energia a água (N1)", desc: "Gerador a água de 15 MW na margem ou dentro do lago azul (ou no poço de água), gerando direto da água e ligado por cabo a um poste perto das máquinas; longe da água, bomba d'água + canos levam até ele. O primeiro degrau da escada: água 15 → carvão 30 (nível 2) → óleo 50 → combustível 90 → nuclear 250 → fusão 600 → vazio 1.500.", cost: { ironPlate: 10 }, requires: null },
   { id: "decor", level: 1, name: "Decoração", desc: "Piso de fábrica, cerca e placa para deixar a base bonita. O poste de luz vem com o vidro, no nível 3.", cost: { ironPlate: 10 }, requires: null },
-  { id: "crushing", level: 2, name: "Trituração e pó de minério", desc: "Triturador: 2 minérios de ferro viram 3 pós, e cada pó vira 1 lingote na fornalha — a mesma mina rende 50% mais. Também libera o combustível sólido (2 carvões prensados valem por 3 no gerador). O pó depois vira aço na fornalha de arco (nível 4).", cost: { ironPlate: 20, copperWire: 10 }, requires: null },
+  { id: "crushing", level: 2, name: "Trituração e pó de minério", desc: "Triturador: 1 minério de ferro vira 2 pós em 2s, e cada pó vira 1 lingote na fornalha em 2s. Também libera o combustível sólido (2 carvões prensados valem por 3 no gerador).", cost: { ironPlate: 20, copperWire: 10, gear: 4 }, requires: null },
+  { id: "silicon", level: 2, name: "Quartzo e silício", desc: "Minerar quartzo nos nós claros a uma viagem curta da base e fundir 2 quartzos em 1 silício na fornalha (4s). Silício entra no circuito básico, no painel solar, nas baterias e nos módulos.", cost: { gear: 4, copperWire: 10 }, requires: null },
   { id: "drone", level: 2, name: "Drone de carga", desc: "Estações de drone em pares nomeáveis (A com A, B com B) levam até 10 itens voando entre as parceiras — longe sem esteira infinita.", cost: { ironPlate: 40, copperWire: 20 }, requires: null },
-  { id: "oil", level: 3, name: "Petróleo e canos", desc: "Extrator na margem de um lago de petróleo, refinaria (plástico, borracha e combustível) e gerador a óleo de 50 MW (N3) — na margem ou dentro do lago ele capta direto; longe, recebe por cano do extrator.", cost: { ironPlate: 30, copperWire: 30 }, requires: null },
+  { id: "oil", level: 3, name: "Petróleo e canos", desc: "Extrator na margem de um lago de petróleo, refinaria (2 petróleo → plástico + enxofre de subproduto, 2 → borracha, 3 → 2 combustíveis) e gerador a óleo de 50 MW (N3). Borracha libera cabo isolado, motor elétrico e estrutura modular.", cost: { ironPlate: 30, copperWire: 30, gear: 6 }, requires: null },
   { id: "bigStorage", level: 3, name: "Armazenamento grande", desc: "Silo grande 2×2 (5.000 itens, devolve pela seta de saída) e tanque grande 2×2 (2.000 de água ou petróleo). Para a fábrica crescer sem baú espalhado por todo lado.", cost: { ironPlate: 60, copperWire: 30 }, requires: null },
-  { id: "electronics", level: 3, name: "Eletrônica", desc: "Circuito simples na construtora (placa + fio + plástico) e cristal de quartzo.", cost: { plastic: 6, copperWire: 10 }, requires: "oil" },
-  { id: "glass", level: 3, name: "Areia e vidro", desc: "Minerar areia nos depósitos claros (deserto e longe da base) e fundir vidro na fornalha (2 areias → 1 vidro). Vidro entra no painel solar e no poste de luz; temperado na fornalha de arco (nível 6), ele fecha a estrutura de aço do fim do jogo.", cost: { ironPlate: 20, copperWire: 10 }, requires: "electronics" },
-  { id: "polymer", level: 3, name: "Polímero e tecido industrial", desc: "Refinaria também faz polímero (petróleo → polímero), e a construtora tece tecido industrial (polímero + borracha). Polímero entra nas baterias e no chip de memória; tecido filtra o ácido e reforça a esteira nível 4.", cost: { plastic: 10, copperWire: 10 }, requires: "oil" },
+  { id: "electronics", level: 3, name: "Eletrônica", desc: "Circuito básico na construtora (2 placas + 4 fios + plástico + silício, 5s) e cristal de quartzo.", cost: { plastic: 6, copperWire: 10, silicon: 4 }, requires: "oil" },
+  { id: "aluminum", level: 3, name: "Bauxita e alumínio", desc: "Minerar bauxita (depósitos avermelhados, nível 3–4) e fundir em alumínio na fornalha (3s). Alumínio leve entra na esteira N3/N4, no drone rápido, na liga de titânio, na bateria e nas baterias N2/N3.", cost: { circuit: 4, plastic: 6 }, requires: "electronics" },
+  { id: "glass", level: 3, name: "Areia e vidro", desc: "Minerar areia nos depósitos claros e fundir vidro na fornalha (2 areias → 1 vidro). Vidro entra no painel solar e no poste de luz; vidro temperado sai do silício na fornalha de arco (nível 6).", cost: { ironPlate: 20, copperWire: 10 }, requires: "electronics" },
+  { id: "polymer", level: 3, name: "Polímero e tecido industrial", desc: "Refinaria também faz polímero (3 petróleo → 1), e a construtora tece tecido industrial (polímero + borracha). Tecido reforça a esteira nível 4.", cost: { plastic: 10, copperWire: 10 }, requires: "oil" },
   { id: "solar", level: 3, name: "Energia solar", desc: "Painel solar (placa + fio + circuito + vidro): até 25 MW no pico do meio-dia, caindo no entardecer e zero à noite (chuva reduz um pouco). Sem combustível — ligue por cabo num poste. De dia ele sobra; a bateria do nível 4 guarda para a noite.", cost: { plastic: 10, copperWire: 20 }, requires: "glass" },
-  { id: "minerals", level: 4, name: "Quartzo e ouro", desc: "Minerar quartzo e ouro nos nós novos (leste e longe da base). Ouro vira lingote na fornalha.", cost: { ironPlate: 20, copperWire: 10 }, requires: null },
-  { id: "steel", level: 4, name: "Aço e fornalha de arco", desc: "Fornalha de arco: pó de minério + carvão viram aço (2 pós + 1 carvão → 2 aços). Aço entra no ímã (aço + fio, na construtora — o ímã monta a Montadora), na bateria N2, no reator nuclear e na estrutura de aço final. No nível 6 a mesma fornalha tempera vidro.", cost: { modularFrame: 2, circuit: 4 }, requires: "crushing" },
-  { id: "chemistry", level: 3, name: "Enxofre e ácido", desc: "Minerar enxofre nos depósitos amarelos (longe da base) e fazer ácido na construtora (2 enxofres + 1 tecido de filtro → 2 ácidos). Ácido entra na bateria, na célula de urânio e na bateria N3.", cost: { circuit: 6, plastic: 10 }, requires: "polymer" },
+  { id: "minerals", level: 4, name: "Ouro", desc: "Minerar ouro nos nós dourados longe da base e fundir lingotes. Ouro entra no circuito avançado e no microprocessador. (Quartzo e silício liberam antes, no nível 2.)", cost: { ironPlate: 20, copperWire: 10 }, requires: null },
+  { id: "steel", level: 4, name: "Aço e fornalha de arco", desc: "Fornalha de arco (22 MW): 3 lingotes de ferro + 1 carvão viram 2 aços em 6s. Aço entra no ímã, na célula de urânio, na blindagem composta e no reprocessamento. No nível 6 a mesma fornalha faz vidro temperado do silício.", cost: { modularFrame: 2, circuit: 4 }, requires: "crushing" },
+  { id: "chemistry", level: 3, name: "Enxofre e ácido sulfúrico", desc: "Minerar enxofre nos depósitos amarelos (ou receber enxofre como subproduto do plástico) e fazer ácido na refinaria: 2 enxofres + 4 de água por cano viram 2 ácidos. Ácido entra na bateria N3, no reprocessamento e na matéria exótica sintética.", cost: { circuit: 6, plastic: 10 }, requires: "polymer" },
   { id: "optics", level: 4, name: "Lente de quartzo", desc: "Lente de quartzo na construtora (2 quartzos + 1 vidro). A lente foca o chip de memória, o gerador do vazio e a antimatéria do nível 7.", cost: { crystal: 4, circuit: 4 }, requires: "minerals" },
   { id: "bigPole", level: 4, name: "Poste grande de energia", desc: "Poste com raio de cobertura e alcance de cabo bem maiores (14 células): liga áreas distantes com poucos postes e cabos longos por cima da fábrica.", cost: { ironPlate: 40, copperWire: 30 }, requires: null },
-  { id: "belt3", level: 4, name: "Esteira nível 3", desc: "Esteira com trilhos ciano, 3× a velocidade da comum. Arraste sobre as antigas para melhorar.", cost: { ironPlate: 30, copperWire: 20 }, requires: null },
-  { id: "machines2", level: 4, name: "Máquinas nível 2", desc: "Melhorar fornalha, triturador, construtora, fornalha de arco e montadora no lugar: o dobro de velocidade, visual dourado. Mineradora, extrator e bomba têm níveis próprios: N2 no nível 3 e N3 no nível 5, direto no painel deles.", cost: { ironPlate: 30, copperWire: 20, screw: 10 }, requires: null },
+  { id: "belt3", level: 4, name: "Esteira nível 3", desc: "Esteira de alumínio com trilhos ciano: 5 itens/s. Arraste sobre as antigas para melhorar (custa alumínio).", cost: { ironPlate: 30, copperWire: 20, aluminumIngot: 10 }, requires: "aluminum" },
+  { id: "machines2", level: 4, name: "Máquinas nível 2", desc: "Melhorar fornalha, triturador, construtora, refinaria, fornalha de arco e montadora no lugar: o dobro de velocidade. Mineradora, extrator e bomba têm níveis próprios: N2 no nível 3 e N3 no nível 5.", cost: { ironPlate: 30, copperWire: 20, gear: 10 }, requires: null },
   { id: "railway", level: 4, name: "Ferrovia", desc: "Trilhos e estações de trem: arraste trilhos como esteira, coloque uma estação de Carga e outra de Descarga encostadas nos trilhos e compre um trem no painel da estação — ele leva até 50 itens entre elas, ida e volta, sem gastar energia.", cost: { ironPlate: 40, copperWire: 20, modularFrame: 2 }, requires: null },
   { id: "advancedElectronics", level: 4, name: "Eletrônica avançada", desc: "Circuito avançado na construtora (circuito + cristal + lingote de ouro) e o gerador a combustível refinado de 90 MW (N4).", cost: { circuit: 6, crystal: 4 }, requires: "electronics" },
-  { id: "batteries", level: 4, name: "Baterias", desc: "Bateria N1: guarda até 300 de energia excedente (solar de dia ou qualquer gerador) e devolve até 30 MW quando a rede aperta — à noite ou no pico. Eficiência de 85%: um pouco se perde ao guardar e devolver, como numa bateria de verdade. Ligue com cabo; várias somam. Depois vêm a N2 (nível 5) e a N3 (nível 6): cada nível guarda mais, entrega mais MW e perde menos energia.", cost: { circuit: 6, plastic: 10, copperWire: 20 }, requires: "solar" },
-  { id: "titanium", level: 5, name: "Titânio e montadora", desc: "Minerar titânio longe da base, fundir lingotes e montar liga de titânio na Montadora (receitas de 3 ingredientes).", cost: { advancedCircuit: 4, modularFrame: 2 }, requires: "advancedElectronics" },
-  { id: "advancedMaterials", level: 5, name: "Materiais avançados", desc: "Parafuso de titânio (construtora) e fibra de carbono (montadora: plástico + carvão), e a receita da estrutura de aço (aço + parafusos de titânio + vidro temperado — o vidro temperado libera na fusão, nível 6). Fibra entra no drone rápido e no computador quântico; a estrutura fecha o Núcleo da Fábrica.", cost: { titaniumAlloy: 2, advancedCircuit: 4 }, requires: "titanium" },
-  { id: "nuclear", level: 5, name: "Energia nuclear (N5)", desc: "Minerar urânio (raro, bem longe), montar células de urânio (com ácido) e ligar o Reator nuclear: 250 MW com água de resfriamento e resíduo para guardar.", cost: { titaniumAlloy: 4, advancedCircuit: 6 }, requires: "titanium" },
-  { id: "batteries2", level: 5, name: "Baterias nível 2", desc: "Bateria N2: guarda até 900 (o triplo da N1), devolve até 60 MW e carrega mais rápido, com eficiência de 92% — perde bem menos que a N1, para segurar a noite da fábrica maior. A N3 (acumulador, guarda 2.400, devolve até 120 MW, eficiência de 97%) vem com a fusão no nível 6.", cost: { advancedCircuit: 2, plastic: 10, copperWire: 20 }, requires: "batteries" },
+  { id: "batteries", level: 4, name: "Baterias", desc: "Bateria N1: guarda 500 MJ e devolve 20 MW no uso normal (30 MW forçada), com eficiência de 85%. Forçar acima do normal reduz a eficiência até −5 pontos percentuais no máximo. Depois vêm a N2 (nível 5) e a N3 (nível 6).", cost: { circuit: 6, plastic: 10, silicon: 6 }, requires: "solar" },
+  { id: "lithium", level: 4, name: "Lítio", desc: "Minerar lítio nos depósitos claros longe da base (nível 4–5). Lítio entra na bateria (item), na Bateria N2 e na Bateria N3.", cost: { steel: 4, circuit: 8 }, requires: "batteries" },
+  { id: "modules", level: 4, name: "Módulos de máquina", desc: "Um slot de módulo nas máquinas de produção: overclock (+50% de velocidade, +40% de energia) ou eficiência (−30% de energia). Fabricados na construtora; colocar e tirar no painel da máquina, sem perder a produção em andamento.", cost: { electricMotor: 4, circuit: 8, gear: 8 }, requires: "advancedElectronics" },
+  { id: "titanium", level: 5, name: "Titânio e montadora", desc: "Minerar titânio longe da base, fundir lingotes e usar a Montadora: microprocessador, liga de titânio (com alumínio), célula de urânio e bateria de lítio.", cost: { advancedCircuit: 4, modularFrame: 2 }, requires: "advancedElectronics" },
+  { id: "advancedMaterials", level: 5, name: "Materiais avançados", desc: "Parafuso de titânio, fibra de carbono e estrutura de aço (o vidro temperado libera na fusão, nível 6). Fibra entra no drone rápido; a estrutura reforça as máquinas finais.", cost: { titaniumAlloy: 2, advancedCircuit: 4 }, requires: "titanium" },
+  { id: "nuclear", level: 5, name: "Energia nuclear (N5)", desc: "Minerar urânio (raro, bem longe), montar células (1 urânio + aço + circuito) e ligar o Reator nuclear: 250 MW por 60s por célula, com água de resfriamento e 1 resíduo por célula.", cost: { titaniumAlloy: 4, advancedCircuit: 6 }, requires: "titanium" },
+  { id: "reprocessing", level: 5, name: "Reprocessamento nuclear", desc: "Na Montadora, a 120 MW: 2 resíduos nucleares + 2 ácidos + 1 aço viram 1 isótopo reprocessado. No acelerador, 2 isótopos + cristal de energia + ácido sintetizam matéria exótica — o resíduo volta para a cadeia.", cost: { titaniumAlloy: 2, advancedCircuit: 4, acid: 4 }, requires: "nuclear" },
+  { id: "batteries2", level: 5, name: "Baterias nível 2", desc: "Bateria N2 de alumínio e lítio: guarda 2.500 MJ e devolve 80 MW no uso normal (120 MW forçada), com eficiência de 92%. A N3 guarda 12.000 MJ, devolve 300/450 MW e tem 97% de eficiência (fusão, nível 6).", cost: { advancedCircuit: 2, aluminumIngot: 10, lithium: 6 }, requires: "batteries" },
   { id: "iceCooling", level: 5, name: "Gelo e resfriamento", desc: "Minerar gelo nos depósitos congelados longe da base (região de neve, em mundos novos). Leve por esteira ao reator: no nuclear, 1 gelo por ciclo substitui a água de resfriamento; na fusão, 1 gelo estica cada cristal de 45s para 60s (+33% de energia por cristal).", cost: { advancedCircuit: 4, plastic: 10 }, requires: "titanium" },
-  { id: "fusion", level: 6, name: "Fusão e cristais (N6)", desc: "Minerar cristais de energia (nós ciano longe), Reator de fusão de 600 MW, vidro temperado na fornalha de arco, chip de memória (circuito avançado + polímero + lente), bateria (item, com ácido), computador quântico (chip + fibra de carbono + bateria) e a Bateria N3 (acumulador de 2.400, também com ácido).", cost: { titaniumAlloy: 6, advancedCircuit: 8, crystal: 10 }, requires: "nuclear" },
-  { id: "belt4", level: 6, name: "Esteira nível 4", desc: "Trilhos roxos, a mais rápida de todas (usa borracha). Arraste sobre as antigas para melhorar.", cost: { rubber: 20, copperWire: 30 }, requires: "fusion" },
-  { id: "fastDrone", level: 6, name: "Drone rápido", desc: "Melhorar estações de drone no lugar: levam 20 itens e voam bem mais rápido.", cost: { rubber: 10, advancedCircuit: 4 }, requires: "fusion" },
-  { id: "exotic", level: 7, name: "Matéria exótica (N7)", desc: "Minerar matéria exótica nos cantos do mundo e ligar o Acelerador de partículas (consome 180 MW; 2 matérias exóticas + cristal de energia + lente viram 1 antimatéria em 45s). A antimatéria alimenta o Gerador do vazio (1.500 MW por 60s cada célula) e o Núcleo da Fábrica (antimatéria + computador quântico + estrutura de aço) na montadora avançada.", cost: { quantumComputer: 2, titaniumAlloy: 8 }, requires: "fusion" },
+  { id: "fusion", level: 6, name: "Fusão e cristais (N6)", desc: "Minerar cristais de energia, Reator de fusão de 600 MW, vidro temperado do silício, blindagem composta, computador quântico (2 microprocessadores + liga de titânio + 2 baterias) e a Bateria N3 (12.000 MJ, 300/450 MW, 97%).", cost: { titaniumAlloy: 6, advancedCircuit: 8, crystal: 10 }, requires: "nuclear" },
+  { id: "belt4", level: 6, name: "Esteira nível 4", desc: "Trilhos roxos e estrutura de alumínio: 10 itens/s, a mais rápida de todas. Arraste sobre as antigas para melhorar.", cost: { rubber: 20, copperWire: 30, aluminumIngot: 20 }, requires: "fusion" },
+  { id: "fastDrone", level: 6, name: "Drone rápido", desc: "Melhorar estações de drone com estrutura leve de alumínio e fibra de carbono: levam 20 itens e voam bem mais rápido.", cost: { rubber: 10, advancedCircuit: 4, aluminumIngot: 10 }, requires: "fusion" },
+  { id: "exotic", level: 7, name: "Matéria exótica (N7)", desc: "Minerar matéria exótica nos cantos do mundo e ligar o Acelerador de partículas (350 MW, só a 100% de carga; 2 matérias exóticas + 2 cristais de energia + lente viram 1 antimatéria em 12s). A antimatéria alimenta o Gerador do vazio (1.500 MW por 60s) e o Núcleo da Fábrica na montadora avançada (250 MW).", cost: { quantumComputer: 2, titaniumAlloy: 8 }, requires: "fusion" },
 ];
 export function hasResearch(s: GameState, id: string): boolean {
   // free mode (all objectives done) and creative worlds (mode chosen at
@@ -2100,13 +2268,13 @@ export interface LevelDef {
   reward: Cost;
 }
 export const LEVELS: LevelDef[] = [
-  { level: 1, name: "Água", energy: "Gerador a água · 15 MW", resources: "Ferro, cobre, carvão e água (lago azul)", machines: "Mineradora, fornalha, construtora · poste e cabo de energia · placa, fio, parafuso", objective: { ironPlate: 20 }, objectiveText: "Entregue 20 placas de ferro no Terminal de entregas", reward: { copperWire: 20, coal: 20 } },
-  { level: 2, name: "Carvão", energy: "Gerador a carvão · 30 MW", resources: "Os mesmos, em nós ricos e puros longe da base", machines: "Esteira N2, divisor, misturador, elevador de carga (cruza por cima sem misturar), central de estoque, drone em pares · placa reforçada, cabo, estrutura modular · triturador e combustível sólido (pesquisa)", objective: { modularFrame: 2 }, objectiveText: "Entregue 2 estruturas modulares", reward: { ironPlate: 40, copperWire: 30 } },
-  { level: 3, name: "Óleo", energy: "Gerador a óleo · 50 MW", resources: "Petróleo (lago preto) → plástico, borracha e polímero · areia → vidro · enxofre → ácido", machines: "Extrator, canos e elevador de cano (cruza por cima sem misturar), tanque, refinaria · painel solar, tecido industrial e ácido (pesquisas) · silo e tanque grandes (pesquisa) · circuito simples · mineradora/extrator/bomba N2 (2× rápido) · 2º robô ajudante", objective: { circuit: 6 }, objectiveText: "Entregue 6 circuitos", reward: { plastic: 10, ironPlate: 40 } },
-  { level: 4, name: "Combustível, quartzo e ouro", energy: "Gerador a combustível refinado · 90 MW", resources: "Quartzo → cristal e lente · ouro → lingote · pó + carvão → aço e ímã", machines: "Esteira N3, máquinas N2, poste grande, bateria N1, ferrovia e fornalha de arco (pesquisas) · circuito avançado", objective: { advancedCircuit: 4 }, objectiveText: "Entregue 4 circuitos avançados", reward: { crystal: 6, goldIngot: 6, copperWire: 40 } },
-  { level: 5, name: "Nuclear", energy: "Reator nuclear · 250 MW (água de resfriamento)", resources: "Titânio → liga de titânio · urânio raro → célula de urânio · gelo longe (neve) para resfriamento", machines: "Montadora (3 ingredientes), bateria N2 (pesquisa), depósito de resíduo · parafuso de titânio e fibra de carbono (pesquisa) · mineradora/extrator/bomba N3 (3,5× rápido)", objective: { titaniumAlloy: 6 }, objectiveText: "Entregue 6 ligas de titânio", reward: { advancedCircuit: 6, crystal: 8 } },
-  { level: 6, name: "Fusão e cristais", energy: "Reator de fusão · 600 MW + bateria N3", resources: "Cristal de energia (nós ciano longe)", machines: "Esteira N4 (com tecido), drone rápido (com fibra) · chip de memória, vidro temperado, estrutura de aço, bateria com ácido e computador quântico · 3º robô ajudante", objective: { quantumComputer: 2 }, objectiveText: "Entregue 2 computadores quânticos", reward: { titaniumAlloy: 6, energyCrystal: 4 } },
-  { level: 7, name: "Vazio exótico", energy: "Gerador do vazio · 1.500 MW", resources: "Matéria exótica (cantos do mundo) + cristal de energia + lente → antimatéria no acelerador de partículas", machines: "Acelerador de partículas (180 MW → antimatéria) · montadora avançada · Núcleo da Fábrica (antimatéria + computador quântico + estrutura de aço), o item final", objective: { factoryCore: 1 }, objectiveText: "Entregue 1 Núcleo da Fábrica — o objetivo supremo. Depois, tela de agradecimento e modo livre: todas as construções liberadas e pedidos infinitos!", reward: { ironPlate: 200, copperWire: 200, titaniumAlloy: 10 } },
+  { level: 1, name: "Água", energy: "Gerador a água · 15 MW", resources: "Ferro, cobre, carvão e água (lago azul)", machines: "Mineradora (2 MW), fornalha (3 MW), construtora (4 MW) · poste e cabo · placa, fio, parafuso, engrenagem · esteira N1 (1 item/s)", objective: { ironPlate: 20 }, objectiveText: "Entregue 20 placas de ferro no Terminal de entregas", reward: { copperWire: 20, coal: 20, gear: 6 } },
+  { level: 2, name: "Carvão", energy: "Gerador a carvão · 30 MW", resources: "Nós ricos e puros longe da base · quartzo a uma viagem curta (silício)", machines: "Esteira N2 (2,5 itens/s), divisor, misturador, elevador de carga, central de estoque, drone em pares · placa reforçada · triturador, combustível sólido e silício (pesquisas)", objective: { gear: 12 }, objectiveText: "Entregue 12 engrenagens", reward: { ironPlate: 40, copperWire: 30 } },
+  { level: 3, name: "Óleo", energy: "Gerador a óleo · 50 MW · solar até 25 MW", resources: "Petróleo → plástico (+enxofre), borracha e polímero · areia → vidro · enxofre + água → ácido · bauxita → alumínio", machines: "Extrator/bomba (8 MW), canos, tanque, refinaria (12 MW) · cabo isolado, motor elétrico, estrutura modular e circuito com silício · painel solar, tecido e ácido (pesquisas) · mineradora/extrator/bomba N2", objective: { circuit: 6 }, objectiveText: "Entregue 6 circuitos", reward: { plastic: 10, ironPlate: 40, silicon: 8 } },
+  { level: 4, name: "Combustível, ouro e lítio", energy: "Gerador a combustível refinado · 90 MW · bateria N1 500 MJ", resources: "Ouro → lingote · lingotes + carvão → aço e ímã · lítio longe da base", machines: "Esteira N3 de alumínio (5 itens/s), máquinas N2, módulos overclock/eficiência, poste grande, bateria N1, ferrovia e fornalha de arco (22 MW) · circuito avançado", objective: { advancedCircuit: 4 }, objectiveText: "Entregue 4 circuitos avançados", reward: { crystal: 6, goldIngot: 6, copperWire: 40 } },
+  { level: 5, name: "Nuclear", energy: "Reator nuclear · 250 MW · bateria N2 2.500 MJ", resources: "Titânio → liga com alumínio · urânio raro → célula · resíduo → isótopo reprocessado · gelo longe (neve)", machines: "Montadora (18 MW; 120 MW reprocessando): microprocessador, bateria de lítio, célula de urânio · bateria N2 e depósito de resíduo · mineradora/extrator/bomba N3", objective: { titaniumAlloy: 6 }, objectiveText: "Entregue 6 ligas de titânio", reward: { advancedCircuit: 6, crystal: 8 } },
+  { level: 6, name: "Fusão e cristais", energy: "Reator de fusão · 600 MW + bateria N3 12.000 MJ", resources: "Cristal de energia (nós ciano longe) · silício → vidro temperado", machines: "Esteira N4 (10 itens/s), drone rápido de alumínio · blindagem composta, chip de memória, estrutura de aço e computador quântico · 3º robô ajudante", objective: { quantumComputer: 2 }, objectiveText: "Entregue 2 computadores quânticos", reward: { titaniumAlloy: 6, energyCrystal: 4 } },
+  { level: 7, name: "Vazio exótico", energy: "Gerador do vazio · 1.500 MW", resources: "Matéria exótica (cantos do mundo) ou isótopo reprocessado → antimatéria no acelerador", machines: "Acelerador de partículas (350 MW, só a 100% de carga → antimatéria em 12s) · montadora avançada (250 MW) · Núcleo da Fábrica, o item final", objective: { factoryCore: 1 }, objectiveText: "Entregue 1 Núcleo da Fábrica — o objetivo supremo. Depois, tela de agradecimento e modo livre: todas as construções liberadas e pedidos infinitos!", reward: { ironPlate: 200, copperWire: 200, titaniumAlloy: 10 } },
 ];
 export function levelDef(level: number): LevelDef {
   return LEVELS[Math.min(7, Math.max(1, level)) - 1] ?? LEVELS[0]!;
@@ -2168,9 +2336,13 @@ const DELIVERY_TABLE: Array<{ item: ItemId; need: number; reward: Cost; minLevel
   { item: "ironPlate", need: 20, reward: { copperWire: 20, coal: 15 }, minLevel: 1 },
   { item: "copperWire", need: 20, reward: { ironPlate: 25 }, minLevel: 1 },
   { item: "screw", need: 16, reward: { ironPlate: 20, copperWire: 15 }, minLevel: 1 },
+  { item: "gear", need: 8, reward: { ironPlate: 25, copperWire: 15 }, minLevel: 1 },
   { item: "reinforcedPlate", need: 5, reward: { cable: 6, coal: 20 }, minLevel: 2 },
-  { item: "cable", need: 6, reward: { reinforcedPlate: 4 }, minLevel: 2 },
-  { item: "modularFrame", need: 2, reward: { ironPlate: 50, copperWire: 40 }, minLevel: 2 },
+  { item: "cable", need: 6, reward: { reinforcedPlate: 4 }, minLevel: 3 },
+  { item: "modularFrame", need: 2, reward: { ironPlate: 50, copperWire: 40 }, minLevel: 3 },
+  { item: "electricMotor", need: 4, reward: { ironPlate: 50, copperWire: 40, gear: 8 }, minLevel: 3 },
+  { item: "silicon", need: 8, reward: { quartz: 8, copperWire: 30 }, minLevel: 3 },
+  { item: "aluminumIngot", need: 8, reward: { ironPlate: 50, plastic: 8 }, minLevel: 3 },
   { item: "orePowder", need: 12, reward: { ironPlate: 30, coal: 20 }, minLevel: 2 },
   { item: "solidFuel", need: 6, reward: { coal: 30, copperWire: 20 }, minLevel: 2 },
   { item: "plastic", need: 10, reward: { goldIngot: 4, copperWire: 30 }, minLevel: 3 },
@@ -2188,7 +2360,10 @@ const DELIVERY_TABLE: Array<{ item: ItemId; need: number; reward: Cost; minLevel
   { item: "titaniumAlloy", need: 4, reward: { advancedCircuit: 6, ironPlate: 80 }, minLevel: 5 },
   { item: "titaniumScrew", need: 12, reward: { titaniumAlloy: 2, advancedCircuit: 4 }, minLevel: 5 },
   { item: "carbonFiber", need: 6, reward: { advancedCircuit: 4, rubber: 10 }, minLevel: 5 },
-  { item: "battery", need: 4, reward: { titaniumAlloy: 4, crystal: 8 }, minLevel: 6 },
+  { item: "microprocessor", need: 4, reward: { titaniumAlloy: 4, crystal: 8 }, minLevel: 5 },
+  { item: "battery", need: 4, reward: { titaniumAlloy: 4, crystal: 8 }, minLevel: 5 },
+  { item: "reprocessedIsotope", need: 2, reward: { titaniumAlloy: 6, acid: 8 }, minLevel: 6 },
+  { item: "compositeArmor", need: 4, reward: { titaniumAlloy: 8, energyCrystal: 4 }, minLevel: 6 },
   { item: "quantumComputer", need: 2, reward: { titaniumAlloy: 8, energyCrystal: 4 }, minLevel: 6 },
   { item: "temperedGlass", need: 6, reward: { energyCrystal: 2, crystal: 8 }, minLevel: 6 },
   { item: "steelStructure", need: 2, reward: { titaniumAlloy: 6, energyCrystal: 2 }, minLevel: 6 },
@@ -2268,7 +2443,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
 
 // ---------- world construction ----------
 
-export const STARTER_KIT: Cost = { ironPlate: 50, copperWire: 30, screw: 10, coal: 30 };
+export const STARTER_KIT: Cost = { ironPlate: 50, copperWire: 30, screw: 20, gear: 8, coal: 30 };
 
 /** The 9 quick slots (hotbar minimizada) a fresh world starts with:
  *  everything here is already unlocked at level 1, so the bar is useful
@@ -2312,6 +2487,10 @@ export function freshState(worldSeed: number = LEGACY_SEED, creative = false): G
     fixDay: false,
     soundOn: true,
     volume: 0.7,
+    musicOn: true,
+    musicVolume: 0.35,
+    musicMode: "auto",
+    showBottlenecks: true,
     statsHistory: [],
     starterGranted: true,
     pipes: [],
@@ -2344,7 +2523,8 @@ export function freshState(worldSeed: number = LEGACY_SEED, creative = false): G
     powerNotice: false,
     rails: [],
     trains: [],
-    batteryCapV: 2,
+    batteryCapV: 3,
+    balanceV: 1,
     weatherOn: true,
     weather: { kind: "clear", until: 150, intensity: 0 },
   };
@@ -2376,6 +2556,8 @@ export function makeBuilding(id: number, kind: BuildingKind, x: number, y: numbe
       : kind === "extractor" || kind === "refinery" || kind === "oilGenerator" ? "oil"
       : null,
     charge: 0,
+    craftingRecipeId: null,
+    module: null,
     trainMode: kind === "trainStation" ? "load" : undefined,
     droneChannel: kind === "dronePad" ? "A" : undefined,
     centralOutput: kind === "storageTerminal" ? false : undefined,
@@ -2685,7 +2867,7 @@ export function canPlaceFloor(s: GameState, x: number, y: number): boolean {
 export function accepts(b: Building, item: ItemId, fromDir?: Dir): boolean {
   switch (b.kind) {
     case "furnace":
-      return (item === "ironOre" || item === "copperOre" || item === "goldOre" || item === "titaniumOre" || item === "orePowder" || item === "sand") && totalOf(b.input) < 20;
+      return (item === "ironOre" || item === "copperOre" || item === "goldOre" || item === "titaniumOre" || item === "bauxite" || item === "quartz" || item === "orePowder" || item === "sand") && totalOf(b.input) < 20;
     case "constructor":
     case "assembler":
     case "advancedAssembler":
@@ -2702,12 +2884,16 @@ export function accepts(b: Building, item: ItemId, fromDir?: Dir): boolean {
       if (b.recipe) {
         const r = recipes.find((c) => c.out === b.recipe);
         // circuit also accepts its old ingredients so old buffers never jam
-        if (r && r.out === "circuit") return item === "ironPlate" || item === "copperWire" || item === "plastic";
+        if (r && r.out === "circuit") return item === "ironPlate" || item === "copperWire" || item === "plastic" || item === "silicon";
         return r ? (r.inputs[item] ?? 0) > 0 : false;
       }
       if (b.kind === "constructor") return item === "ironIngot" || item === "copperIngot";
       return recipes.some((r) => (r.inputs[item] ?? 0) > 0);
     }
+    case "refinery":
+      // só a receita de ácido recebe item por esteira (enxofre);
+      // o resto da refinaria é fluido por cano
+      return b.recipe === "acid" && item === "sulfur" && totalOf(b.input) < 20;
     case "generator":
       return (item === "coal" || item === "solidFuel") && b.fuel < 20;
     case "fuelGenerator":
@@ -2728,7 +2914,6 @@ export function accepts(b: Building, item: ItemId, fromDir?: Dir): boolean {
     case "oilGenerator":
     case "tank":
     case "bigTank":
-    case "refinery":
     case "accumulator":
     case "solarPanel":
     case "batteryBank":
@@ -2831,6 +3016,28 @@ export function grantItems(s: GameState, cost: Cost): void {
     s.inventory[item] = (s.inventory[item] ?? 0) + (v ?? 0);
   }
   s.inventoryCoal = s.inventory.coal ?? 0;
+}
+
+/** Equip/remove/swap the module in a machine's single slot. The old
+ *  module returns to stock and the new one is paid from stock (free in
+ *  creative); crafting progress and buffers are never touched. */
+export function setBuildingModule(
+  s: GameState,
+  b: Building,
+  next: ModuleKind | null,
+): { ok: boolean; reason: string } {
+  if (!canUseModule(b.kind)) return { ok: false, reason: "Esta máquina não tem slot de módulo." };
+  if ((b.module ?? null) === next) return { ok: true, reason: "" };
+  if (next && !s.creative && !s.freeMode && !hasResearch(s, "modules")) {
+    return { ok: false, reason: "Pesquise Módulos de máquina (nível 4) na tela Progresso." };
+  }
+  if (next && !canAfford(s, { [MODULE_ITEM[next]]: 1 })) {
+    return { ok: false, reason: `Falta 1 ${ITEM_LABEL[MODULE_ITEM[next]]} no estoque (fabrique na construtora).` };
+  }
+  if (b.module) grantItems(s, { [MODULE_ITEM[b.module]]: 1 });
+  if (next) payCost(s, { [MODULE_ITEM[next]]: 1 });
+  b.module = next;
+  return { ok: true, reason: "" };
 }
 
 // ---------- drone pairs & communicating centrals ----------
@@ -3005,28 +3212,42 @@ export function captureBlueprint(
   y1: number,
   name: string,
 ): Blueprint | null {
-  const minX = Math.min(x0, x1);
-  const minY = Math.min(y0, y1);
-  const maxX = Math.max(x0, x1);
-  const maxY = Math.max(y0, y1);
-  const buildings = s.buildings
-    .filter((b) => b.x >= minX && b.x <= maxX && b.y >= minY && b.y <= maxY)
-    .map((b) => ({ kind: b.kind, dx: b.x - minX, dy: b.y - minY, dir: b.dir, recipe: b.recipe }));
+  let minX = Math.min(x0, x1);
+  let minY = Math.min(y0, y1);
+  let maxX = Math.max(x0, x1);
+  let maxY = Math.max(y0, y1);
+  // a 2x2 building touched by the rectangle joins whole: the module
+  // grows to its footprint instead of silently leaving it behind
+  const touched = s.buildings.filter((b) => {
+    const size = buildingSize(b.kind);
+    return b.x <= maxX && b.x + size - 1 >= minX && b.y <= maxY && b.y + size - 1 >= minY;
+  });
+  for (const b of touched) {
+    const size = buildingSize(b.kind);
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + size - 1);
+    maxY = Math.max(maxY, b.y + size - 1);
+  }
+  const buildings = touched.map((b) => ({
+    kind: b.kind, dx: b.x - minX, dy: b.y - minY, dir: b.dir, recipe: b.recipe,
+    module: b.module ?? null, trainMode: b.trainMode, droneChannel: b.droneChannel,
+    centralOutput: b.centralOutput,
+  }));
   const belts = s.belts
     .filter((b) => b.x >= minX && b.x <= maxX && b.y >= minY && b.y <= maxY)
     .map((b) => ({ dx: b.x - minX, dy: b.y - minY, dir: b.dir, tier: b.tier, elev: b.elev === true ? true : undefined }));
   const pipes = s.pipes
     .filter((pp) => pp.x >= minX && pp.x <= maxX && pp.y >= minY && pp.y <= maxY)
     .map((pp) => ({ dx: pp.x - minX, dy: pp.y - minY, elev: pp.elev === true ? true : undefined, dir: pp.dir }));
+  const rails = s.rails
+    .filter((r) => r.x >= minX && r.x <= maxX && r.y >= minY && r.y <= maxY)
+    .map((r) => ({ dx: r.x - minX, dy: r.y - minY }));
   const floors = s.floors
     .map((k) => k.split(",").map(Number))
     .filter(([fx = -1, fy = -1]) => fx >= minX && fx <= maxX && fy >= minY && fy <= maxY)
     .map(([fx = 0, fy = 0]) => ({ dx: fx - minX, dy: fy - minY }));
-  const capturedIds = new Set(
-    s.buildings
-      .filter((b) => b.x >= minX && b.x <= maxX && b.y >= minY && b.y <= maxY)
-      .map((b) => b.id),
-  );
+  const capturedIds = new Set(touched.map((b) => b.id));
   const cables = s.cables
     .filter((c) => capturedIds.has(c.a) && capturedIds.has(c.b))
     .map((c) => {
@@ -3034,7 +3255,7 @@ export function captureBlueprint(
       const b = buildingById(s, c.b)!;
       return { ax: a.x - minX, ay: a.y - minY, bx: b.x - minX, by: b.y - minY };
     });
-  if (!buildings.length && !belts.length && !pipes.length) return null;
+  if (!buildings.length && !belts.length && !pipes.length && !rails.length) return null;
   return {
     id: s.nextId++,
     name,
@@ -3043,6 +3264,7 @@ export function captureBlueprint(
     buildings,
     belts,
     pipes,
+    rails,
     floors,
     cables,
   };
@@ -3054,13 +3276,14 @@ export interface PlacedBlueprint {
   buildings: BlueprintBuilding[];
   belts: BlueprintBelt[];
   pipes: Array<{ dx: number; dy: number; elev?: boolean; dir?: Dir }>;
+  rails: Array<{ dx: number; dy: number }>;
   floors: Array<{ dx: number; dy: number }>;
   cables: Array<{ ax: number; ay: number; bx: number; by: number }>;
 }
 
 /** Rotate a blueprint 0..3 quarter turns clockwise. */
 export function rotateBlueprint(bp: Blueprint, rot: number): PlacedBlueprint {
-  let cur: PlacedBlueprint = { w: bp.w, h: bp.h, buildings: bp.buildings, belts: bp.belts, pipes: bp.pipes ?? [], floors: bp.floors ?? [], cables: bp.cables ?? [] };
+  let cur: PlacedBlueprint = { w: bp.w, h: bp.h, buildings: bp.buildings, belts: bp.belts, pipes: bp.pipes ?? [], rails: bp.rails ?? [], floors: bp.floors ?? [], cables: bp.cables ?? [] };
   for (let i = 0; i < ((rot % 4) + 4) % 4; i++) {
     const h = cur.h;
     cur = {
@@ -3080,6 +3303,7 @@ export function rotateBlueprint(bp: Blueprint, rot: number): PlacedBlueprint {
         dir: ((b.dir + 1) % 4) as Dir,
       })),
       pipes: cur.pipes.map((pp) => ({ ...pp, dx: h - 1 - pp.dy, dy: pp.dx, dir: pp.dir !== undefined ? (((pp.dir + 1) % 4) as Dir) : undefined })),
+      rails: cur.rails.map((r) => ({ dx: h - 1 - r.dy, dy: r.dx })),
       floors: cur.floors.map((f) => ({ dx: h - 1 - f.dy, dy: f.dx })),
       cables: cur.cables.map((c) => ({
         ax: h - 1 - c.ay, ay: c.ax, bx: h - 1 - c.by, by: c.bx,
@@ -3091,11 +3315,43 @@ export function rotateBlueprint(bp: Blueprint, rot: number): PlacedBlueprint {
 
 export function blueprintCost(bp: Blueprint): Cost {
   const costs: Cost[] = [];
-  for (const b of bp.buildings) costs.push(BUILD_COST[b.kind]);
+  for (const b of bp.buildings) {
+    costs.push(BUILD_COST[b.kind]);
+    if (b.module) costs.push({ [MODULE_ITEM[b.module]]: 1 });
+  }
   for (const b of bp.belts) costs.push(b.elev ? BELT_BRIDGE_COST : BELT_COST[b.tier]);
   for (const pp of bp.pipes ?? []) costs.push(pp.elev ? PIPE_BRIDGE_COST : PIPE_COST);
+  for (const _r of bp.rails ?? []) costs.push(RAIL_COST);
   for (const _f of bp.floors ?? []) costs.push(FLOOR_COST);
   for (const c of bp.cables ?? []) {
+    costs.push({ copperWire: Math.max(1, Math.ceil(Math.hypot(c.bx - c.ax, c.by - c.ay))) });
+  }
+  return addCosts(...costs);
+}
+
+/** Exact cost of pasting HERE: floors already painted (or unpaintable,
+ *  e.g. under the module on a lake edge) are not charged again, so a
+ *  paste never eats items for pieces it does not place. */
+export function blueprintPasteCost(
+  s: GameState,
+  bp: Blueprint,
+  ox: number,
+  oy: number,
+  rot: number,
+): Cost {
+  const placed = rotateBlueprint(bp, rot);
+  const costs: Cost[] = [];
+  for (const b of placed.buildings) {
+    costs.push(BUILD_COST[b.kind]);
+    if (b.module) costs.push({ [MODULE_ITEM[b.module]]: 1 });
+  }
+  for (const b of placed.belts) costs.push(b.elev ? BELT_BRIDGE_COST : BELT_COST[b.tier]);
+  for (const pp of placed.pipes) costs.push(pp.elev ? PIPE_BRIDGE_COST : PIPE_COST);
+  for (const _r of placed.rails) costs.push(RAIL_COST);
+  for (const f of placed.floors) {
+    if (canPlaceFloor(s, ox + f.dx, oy + f.dy)) costs.push(FLOOR_COST);
+  }
+  for (const c of placed.cables) {
     costs.push({ copperWire: Math.max(1, Math.ceil(Math.hypot(c.bx - c.ax, c.by - c.ay))) });
   }
   return addCosts(...costs);
@@ -3139,6 +3395,11 @@ export function canPasteBlueprint(
     if (taken.has(k)) return { ok: false, reason: "Algum cano do blueprint cai num bloco ocupado." };
     taken.add(k);
   }
+  for (const r of placed.rails) {
+    const k = key(r.dx, r.dy);
+    if (occupied.has(k) || groundTaken.has(k)) return { ok: false, reason: "Algum trilho do blueprint cai num bloco ocupado." };
+    groundTaken.add(k);
+  }
   for (const b of placed.buildings) {
     const x = ox + b.dx;
     const y = oy + b.dy;
@@ -3174,7 +3435,14 @@ export function canPasteBlueprint(
       return { ok: false, reason: "Algum cano do blueprint cai num bloco ocupado." };
     }
   }
-  const missing = missingCost(s, blueprintCost(bp));
+  for (const r of placed.rails) {
+    const x = ox + r.dx;
+    const y = oy + r.dy;
+    if (!inGrid(x, y) || railAt(s, x, y) || !canPlaceRail(s, x, y)) {
+      return { ok: false, reason: "Algum trilho do blueprint cai num bloco ocupado." };
+    }
+  }
+  const missing = missingCost(s, blueprintPasteCost(s, bp, ox, oy, rot));
   if (Object.keys(missing).length) {
     return { ok: false, reason: `Faltam itens para colar: ${costText(missing)}.` };
   }
@@ -3184,11 +3452,15 @@ export function canPasteBlueprint(
 /** Paste after canPasteBlueprint passes; pays the summed cost. */
 export function pasteBlueprint(s: GameState, bp: Blueprint, ox: number, oy: number, rot: number): void {
   const placed = rotateBlueprint(bp, rot);
-  payCost(s, blueprintCost(bp));
+  payCost(s, blueprintPasteCost(s, bp, ox, oy, rot));
   const placedByAnchor = new Map<string, number>();
   for (const b of placed.buildings) {
     const nb = makeBuilding(s.nextId++, b.kind, ox + b.dx, oy + b.dy, b.dir);
     nb.recipe = b.recipe;
+    nb.module = b.module ?? null;
+    if (b.trainMode) nb.trainMode = b.trainMode;
+    if (b.droneChannel) nb.droneChannel = b.droneChannel;
+    if (b.centralOutput !== undefined) nb.centralOutput = b.centralOutput;
     s.buildings.push(nb);
     placedByAnchor.set(key(b.dx, b.dy), nb.id);
   }
@@ -3205,6 +3477,10 @@ export function pasteBlueprint(s: GameState, bp: Blueprint, ox: number, oy: numb
   for (const pp of placed.pipes) {
     s.pipes.push({ x: ox + pp.dx, y: oy + pp.dy, oil: 0, fluid: null, elev: pp.elev === true ? true : undefined, dir: pp.dir });
   }
+  for (const r of placed.rails) {
+    s.rails.push({ x: ox + r.dx, y: oy + r.dy });
+  }
+  if (placed.rails.length) dedupeTrains(s); // pasted rails may join two lines
   for (const f of placed.floors) {
     const k = key(ox + f.dx, oy + f.dy);
     if (!s.floors.includes(k) && canPlaceFloor(s, ox + f.dx, oy + f.dy)) s.floors.push(k);
@@ -3719,6 +3995,7 @@ export function planDemolish(
       if (b.level >= 2) addRefund(EXTRACTOR_UPGRADE_COST[2]);
       if (b.level >= 3) addRefund(EXTRACTOR_UPGRADE_COST[3]);
     } else if (b.level === 2) addRefund(b.kind === "dronePad" ? DRONE_UPGRADE_COST : UPGRADE_COST);
+    if (b.module) addRefund({ [MODULE_ITEM[b.module]]: 1 });
     if (b.kind === "chest" || b.kind === "storageTerminal" || b.kind === "silo" || b.kind === "wasteStorage" || b.kind === "trainStation") {
       addRefund(b.storage); // contents come back, nothing is lost
     }
@@ -4071,6 +4348,141 @@ export function factoryReport(s: GameState): FactoryReport {
   };
 }
 
+
+// ---------- quality of life: copy config, bottlenecks, machine search ----------
+
+/** Recipe + adjustments copied from one machine to another of the same
+ *  kind. Direction and level stay local (orientation is the line's, the
+ *  level was paid per machine); the module travels through the normal
+ *  stock rules — old module back, new one paid, free in creative. */
+export interface MachineConfig {
+  kind: BuildingKind;
+  recipe: ItemId | null;
+  module: ModuleKind | null;
+  trainMode?: "load" | "unload";
+  droneChannel?: string;
+  centralOutput?: boolean;
+}
+
+export function copyMachineConfig(b: Building): MachineConfig {
+  return {
+    kind: b.kind,
+    recipe: b.recipe,
+    module: b.module ?? null,
+    trainMode: b.trainMode,
+    droneChannel: b.droneChannel,
+    centralOutput: b.centralOutput,
+  };
+}
+
+/** Human summary of a copied config, for the banner/toast. */
+export function machineConfigText(c: MachineConfig): string {
+  const parts: string[] = [];
+  if (c.recipe) parts.push(ITEM_LABEL[c.recipe]);
+  else if (c.kind === "constructor") parts.push("receita automática");
+  if (c.module) parts.push(c.module === "overclock" ? "módulo overclock" : "módulo de eficiência");
+  if (c.trainMode) parts.push(c.trainMode === "unload" ? "descarga" : "carga");
+  if (c.droneChannel) parts.push(`par ${c.droneChannel}`);
+  if (c.centralOutput !== undefined) parts.push(c.centralOutput ? "saída ligada" : "saída desligada");
+  return parts.length ? parts.join(" · ") : "ajustes padrão";
+}
+
+export function applyMachineConfig(
+  s: GameState,
+  target: Building,
+  c: MachineConfig,
+): { ok: boolean; reason: string } {
+  if (target.kind !== c.kind) {
+    return { ok: false, reason: `Isso é ${BUILDING_LABEL[target.kind]} — a receita copiada é de ${BUILDING_LABEL[c.kind]}.` };
+  }
+  // module first: it is the only step that can fail (stock/research),
+  // so a failure never leaves a half-applied configuration behind
+  if (canUseModule(target.kind)) {
+    const res = setBuildingModule(s, target, c.module);
+    if (!res.ok) return res;
+  }
+  target.recipe = c.recipe;
+  if (c.trainMode) target.trainMode = c.trainMode;
+  if (c.droneChannel) target.droneChannel = c.droneChannel;
+  if (c.centralOutput !== undefined) target.centralOutput = c.centralOutput;
+  return { ok: true, reason: "" };
+}
+
+export type BottleneckKind = "noPower" | "outputFull" | "noInput" | "overload";
+
+export interface Bottleneck {
+  buildingId: number;
+  kind: BuildingKind;
+  x: number;
+  y: number;
+  category: BottleneckKind;
+  /** the machine state as the panel shows it */
+  state: string;
+}
+
+/** Machines currently stuck, one entry each, worst first. Calm by
+ *  design: reduced-yield generators and merely idle machines are not
+ *  bottlenecks, and a machine waiting for ingredients only counts when
+ *  the sim says it is actually starved. */
+export function bottlenecks(s: GameState): Bottleneck[] {
+  const nets = computePowerNetworks(s);
+  const out: Bottleneck[] = [];
+  for (const b of s.buildings) {
+    const demand = consumerDemand(b);
+    const bp = nets.byBuilding.get(b.id);
+    let category: BottleneckKind | null = null;
+    if ((demand > 0 && bp && !bp.connected) || b.state === "sem ligação" || b.state === "sem energia") {
+      category = "noPower";
+    } else if (
+      b.state === "saída cheia" || b.state === "resíduo aguardando saída" ||
+      b.state === "saídas bloqueadas" || b.state === "saída bloqueada"
+    ) {
+      category = "outputFull";
+    } else if (
+      b.state === "sem entrada" || b.state === "esperando ingredientes" || b.state === "sem receita" ||
+      b.state === "sem carvão" || b.state === "sem combustível" || b.state === "sem cristal de energia" ||
+      b.state === "sem antimatéria" || b.state === "sem célula de urânio" || b.state === "sem água" ||
+      b.state === "sem petróleo" || b.state === "sem água de resfriamento"
+    ) {
+      category = "noInput";
+    } else if (b.state === "sobrecarga: lenta") {
+      category = "overload";
+    }
+    if (!category) continue;
+    const c = buildingCenter(b);
+    out.push({ buildingId: b.id, kind: b.kind, x: c.x, y: c.y, category, state: b.state });
+  }
+  const order: Record<BottleneckKind, number> = { noPower: 0, outputFull: 1, noInput: 2, overload: 3 };
+  out.sort((a, b) => order[a.category] - order[b.category] || a.buildingId - b.buildingId);
+  return out;
+}
+
+export interface MachineSearchGroup {
+  kind: BuildingKind;
+  label: string;
+  buildings: Building[];
+}
+
+const foldText = (v: string) =>
+  v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/** Buildings grouped by kind for the machine search, filtered by a
+ *  free-text query (accent-insensitive: "fornalha", "bau", "gerador").
+ *  Only kinds actually built appear, alphabetical by label. */
+export function searchMachines(s: GameState, query: string): MachineSearchGroup[] {
+  const q = foldText(query.trim());
+  const byKind = new Map<BuildingKind, Building[]>();
+  for (const b of s.buildings) {
+    const list = byKind.get(b.kind);
+    if (list) list.push(b);
+    else byKind.set(b.kind, [b]);
+  }
+  return [...byKind.entries()]
+    .map(([kind, buildings]) => ({ kind, label: BUILDING_LABEL[kind], buildings }))
+    .filter((g) => !q || foldText(g.label).includes(q) || foldText(g.kind).includes(q))
+    .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
+}
+
 // ---------- missions ----------
 
 export interface Mission {
@@ -4119,25 +4531,25 @@ export const MISSIONS: Mission[] = [
   },
   {
     title: "Fabrique 4 parafusos",
-    hint: "Toque numa Construtora e escolha a receita Parafuso: 1 lingote de ferro vira 4 parafusos. Mande lingotes por esteira pra ela.",
+    hint: "Toque numa Construtora e escolha a receita Parafuso: 1 placa de ferro vira 4 parafusos em 2s. Mande placas por esteira pra ela. Na mesma construtora, 2 placas viram 1 engrenagem — o objetivo do nível 2.",
     reward: { screw: 12, ironPlate: 10 },
     check: (s) => (s.produced.screw ?? 0) >= 4,
   },
   {
     title: "Fabrique 1 placa reforçada",
-    hint: "Receita nova na Construtora: 2 placas + 4 parafusos. Use um Misturador para juntar as duas linhas numa entrada só.",
+    hint: "Receita nova na Construtora: 2 placas + 6 parafusos em 4s. Use um Misturador para juntar as duas linhas numa entrada só.",
     reward: { reinforcedPlate: 2, copperWire: 15 },
     check: (s) => (s.produced.reinforcedPlate ?? 0) >= 1,
   },
   {
     title: "Fabrique 1 cabo",
-    hint: "Na Construtora, receita Cabo: 2 fios de cobre viram 1 cabo. Fio vem de lingote de cobre na receita automática.",
+    hint: "Cabo isolado precisa de borracha: pesquise Petróleo (nível 3), refine borracha e junte 2 fios + 1 borracha na Construtora (3s). Com cabo vêm motor elétrico e estrutura modular.",
     reward: { cable: 4, ironPlate: 15 },
     check: (s) => (s.produced.cable ?? 0) >= 1,
   },
   {
     title: "Fabrique 1 estrutura modular",
-    hint: "O topo da cadeia: 1 placa reforçada + 2 cabos na Construtora. Depois explore o mapa — deserto, neve e planalto têm nós puros e ricos, bem mais rápidos.",
+    hint: "1 placa reforçada + 2 cabos isolados na Construtora (nível 3, com borracha do petróleo). Depois explore o mapa — deserto, neve e planalto têm nós puros e ricos, bem mais rápidos.",
     reward: { ironPlate: 30, copperWire: 30, coal: 30 },
     check: (s) => (s.produced.modularFrame ?? 0) >= 1,
   },
@@ -4161,7 +4573,7 @@ export const MISSIONS: Mission[] = [
   },
   {
     title: "Refine 1 plástico",
-    hint: "Pesquise Petróleo, ache um lago de petróleo (mancha preta), extrator na margem + canos até a refinaria. Plástico e borracha abrem a Eletrônica (circuito).",
+    hint: "Pesquise Petróleo, ache um lago de petróleo (mancha preta), extrator na margem + canos até a refinaria: 2 petróleo viram 1 plástico e 1 enxofre de subproduto. Plástico + silício (quartzo) abrem o circuito básico.",
     reward: { plastic: 6, copperWire: 20 },
     check: (s) => (s.produced.plastic ?? 0) >= 1,
   },
@@ -4179,19 +4591,19 @@ export const MISSIONS: Mission[] = [
   },
   {
     title: "Reator nuclear gerando (N5)",
-    hint: "Nível 5: titânio e urânio ficam longe da base. Montadora faz liga e células; o reator gera 250 MW com água de resfriamento por cano e deixa resíduo para o depósito.",
+    hint: "Nível 5: titânio e urânio ficam longe da base. Montadora faz liga, microprocessador, bateria de lítio e células; o reator gera 250 MW por 60s por célula, com água de resfriamento e 1 resíduo por célula — que dá para reprocessar em isótopo.",
     reward: { titaniumAlloy: 4, advancedCircuit: 4 },
     check: (s) => s.buildings.some((b) => b.kind === "nuclearReactor" && b.burnLeft > 0),
   },
   {
     title: "Fusão acesa (N6)",
-    hint: "Cristais de energia (nós ciano longe) alimentam o reator de fusão: 600 MW. Bateria e computador quântico saem da montadora; o acumulador segura os picos.",
+    hint: "Cristais de energia (nós ciano longe) alimentam o reator de fusão: 600 MW. Blindagem composta e computador quântico saem da montadora; a Bateria N3 (12.000 MJ) segura os picos.",
     reward: { energyCrystal: 4, titaniumAlloy: 4 },
     check: (s) => s.buildings.some((b) => b.kind === "fusionReactor" && b.burnLeft > 0),
   },
   {
     title: "Núcleo da Fábrica (N7)",
-    hint: "Matéria exótica nos cantos do mundo → antimatéria no acelerador de partículas (180 MW) → Núcleo da Fábrica na montadora avançada. Entregue no Terminal: tela de agradecimento e modo livre, com todas as construções liberadas e pedidos infinitos.",
+    hint: "Matéria exótica nos cantos do mundo (ou isótopo reprocessado) → antimatéria no acelerador de partículas (350 MW, só a 100% de carga, 12s) → Núcleo da Fábrica na montadora avançada (250 MW). Entregue no Terminal: tela de agradecimento e modo livre.",
     reward: { ironPlate: 100, copperWire: 100 },
     check: (s) => s.coresDelivered >= 1,
   },
@@ -4265,6 +4677,7 @@ export function deserialize(raw: string | null): GameState | null {
       rails: Array.isArray(parsed.rails) ? parsed.rails : [],
       trains: Array.isArray(parsed.trains) ? parsed.trains : [],
       batteryCapV: typeof parsed.batteryCapV === "number" ? parsed.batteryCapV : undefined,
+      balanceV: typeof parsed.balanceV === "number" ? parsed.balanceV : undefined,
       weatherOn: parsed.weatherOn !== false,
       weather:
         parsed.weather && (parsed.weather.kind === "rain" || parsed.weather.kind === "wind" || parsed.weather.kind === "clear")
@@ -4285,6 +4698,8 @@ export function deserialize(raw: string | null): GameState | null {
       // stored energy is preserved as saved (capacities unchanged);
       // only kept inside the tier's limit
       if (isStorageKind(b.kind)) b.charge = Math.min(storageCapacity(b.kind), Math.max(0, b.charge));
+      b.module = b.module === "overclock" || b.module === "efficiency" ? b.module : null;
+      b.craftingRecipeId = typeof b.craftingRecipeId === "string" ? b.craftingRecipeId : null;
       b.input = b.input ?? {};
       b.output = b.output ?? {};
       b.storage = b.storage ?? {};
@@ -4307,6 +4722,11 @@ export function deserialize(raw: string | null): GameState | null {
     state.dayTime = typeof state.dayTime === "number" ? state.dayTime : 0.38;
     state.volume = typeof state.volume === "number" ? state.volume : 0.7;
     state.soundOn = state.soundOn !== false;
+    state.musicOn = parsed.musicOn !== false;
+    state.musicVolume = typeof parsed.musicVolume === "number"
+      ? Math.min(1, Math.max(0, parsed.musicVolume)) : 0.35;
+    state.musicMode = typeof parsed.musicMode === "string" ? parsed.musicMode : "auto";
+    state.showBottlenecks = parsed.showBottlenecks !== false;
     state.fixDay = state.fixDay === true;
     // v1 worlds were built for free: grant the starter kit once so the new
     // build costs never lock an existing player out of expanding.
@@ -4433,16 +4853,69 @@ export function deserialize(raw: string | null): GameState | null {
       train.angle = typeof train.angle === "number" ? train.angle : 0;
       if (train.stationId !== null && !buildingIds.has(train.stationId)) train.stationId = null;
     }
-    // Battery tiers grew (N2 600→900, N3 1.000→2.400): rescale the
-    // stored charge proportionally ONCE, so a full battery stays full
-    // and a half one stays half; the marker stops later loads from
-    // scaling again. N1 is unchanged.
-    if (state.batteryCapV !== 2) {
+    // Battery table v3 (500/2.500/12.000 MJ): rescale the stored
+    // charge proportionally ONCE from whichever table the save used,
+    // so a full battery stays full and a half one stays half.
+    if (state.batteryCapV !== 3) {
+      const oldCaps = state.batteryCapV === 2
+        ? { batteryBank: 300, batteryBank2: 900, accumulator: 2400 }
+        : { batteryBank: 300, batteryBank2: 600, accumulator: 1000 };
       for (const b of state.buildings) {
-        if (b.kind === "batteryBank2") b.charge = Math.min(BATTERY2_CAPACITY, Math.max(0, b.charge) * (BATTERY2_CAPACITY / 600));
-        else if (b.kind === "accumulator") b.charge = Math.min(ACCUMULATOR_CAPACITY, Math.max(0, b.charge) * (ACCUMULATOR_CAPACITY / 1000));
+        if (isStorageKind(b.kind)) {
+          const oldCap = oldCaps[b.kind as keyof typeof oldCaps];
+          b.charge = Math.min(storageCapacity(b.kind), Math.max(0, b.charge) * (storageCapacity(b.kind) / oldCap));
+        }
       }
-      state.batteryCapV = 2;
+      state.batteryCapV = 3;
+    }
+    // One-time balance migration: a world already past a new resource's
+    // level keeps access without re-paying research, and gets a small
+    // gear kit for the new build costs. Nothing is removed or charged;
+    // new nodes appear far from spawn (see buildLayout) and existing
+    // constructions stay exactly where they stand.
+    if (state.balanceV !== 1) {
+      if (state.level >= 3) grantResearch("silicon");
+      if (state.level >= 4) { grantResearch("silicon"); grantResearch("aluminum"); }
+      if (state.level >= 5) { grantResearch("lithium"); grantResearch("modules"); }
+      if (state.level >= 6 || made("nuclearWaste")) grantResearch("reprocessing");
+      if (!state.creative) grantItems(state, { gear: 8 });
+      // Recipe rebalance: nothing already inside a machine is lost.
+      // A constructor mid-craft of acid (now a refinery recipe) gets
+      // its 2 acids delivered; buffer items that no recipe of that
+      // machine uses any more return to the player's stock; a selected
+      // recipe that no longer exists there resets to automatic/default.
+      const recipeTables: Partial<Record<BuildingKind, Recipe[]>> = {
+        constructor: CONSTRUCTOR_RECIPES,
+        assembler: ASSEMBLER_RECIPES,
+        advancedAssembler: ADVANCED_RECIPES,
+        particleAccelerator: ACCELERATOR_RECIPES,
+        crusher: CRUSHER_RECIPES,
+        arcFurnace: ARC_FURNACE_RECIPES,
+      };
+      for (const b of state.buildings) {
+        if (b.kind === "constructor" && b.crafting === "acid") {
+          b.output.acid = (b.output.acid ?? 0) + 2;
+          b.crafting = null;
+          b.craftingRecipeId = null;
+          b.progress = 0;
+        }
+        const table = recipeTables[b.kind];
+        if (table) {
+          if (b.recipe && !table.some((r) => r.out === b.recipe)) b.recipe = null;
+          const used = new Set<ItemId>();
+          for (const r of table) for (const k of Object.keys(r.inputs)) used.add(k as ItemId);
+          for (const [k, v] of Object.entries(b.input) as Array<[ItemId, number]>) {
+            if (v > 0 && !used.has(k)) {
+              grantItems(state, { [k]: v });
+              b.input[k] = 0;
+            }
+          }
+        }
+        if (b.kind === "refinery" && b.recipe && !REFINERY_RECIPES.some((r) => r.out === b.recipe)) {
+          b.recipe = "plastic";
+        }
+      }
+      state.balanceV = 1;
     }
     // One train per connected line: older saves may carry duplicates
     // from the unguarded buy button — clean them here (cargo merged
@@ -4477,6 +4950,12 @@ export function deserialize(raw: string | null): GameState | null {
       if (b.kind === "particleAccelerator" && !b.recipe) b.recipe = "antimatterCell";
     }
     if (hasKind("particleAccelerator")) grantResearch("exotic");
+    // balanceamento: quem já usava a cadeia antiga não perde acesso
+    if (state.research.includes("minerals") || made("quartz") || made("crystal") || made("silicon")) grantResearch("silicon");
+    if (made("bauxite") || made("aluminumIngot") || state.belts.some((b) => b.tier >= 3)) grantResearch("aluminum");
+    if (made("lithium") || made("battery")) grantResearch("lithium");
+    if (made("moduleOverclock") || made("moduleEfficiency") || state.buildings.some((b) => b.module)) grantResearch("modules");
+    if (made("reprocessedIsotope")) grantResearch("reprocessing");
     // free mode already earned: every research stays unlocked
     if (state.freeMode) for (const r of RESEARCH) grantResearch(r.id);
     const knownResearch = new Set(RESEARCH.map((r) => r.id));
