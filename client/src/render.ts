@@ -438,15 +438,18 @@ const BELT_ACCEPTING: ReadonlySet<string> = new Set([
 
 /** Curve geometry of a belt cell: when items enter from one side and
  *  leave perpendicular (and no straight input feeds the cell), the
- *  track is a quarter annulus around the corner — entry edge centre to
- *  exit edge centre. Returns null for straight/junction cells. Shared
- *  by the detailed belt drawing and by item positioning, so items ride
- *  the curve instead of cutting the corner. Coordinates are in cell
- *  units relative to the cell's top-left corner. */
+ *  track bends as a quarter arc around the inside corner — centreline
+ *  radius half a cell, tangent to the incoming lane at the entry edge
+ *  and to the outgoing lane at the exit edge, band width identical to
+ *  the straight track all the way round, so edge/rail arcs land
+ *  exactly on the straight lane's edge/rail lines at the joint.
+ *  Returns null for straight/junction cells. Shared by the detailed
+ *  belt drawing and by item positioning, so items ride the same bend
+ *  the player sees. Coordinates are cell units from the top-left. */
 export function beltCurve(
   beltMap: Map<number, Belt>,
   belt: Belt,
-): { cx: number; cy: number; a0: number; a1: number } | null {
+): { entry: [number, number]; exit: [number, number] } | null {
   const [dx, dy] = DIR_VEC[belt.dir] ?? [1, 0];
   let entry: [number, number] | null = null;
   let inputs = 0;
@@ -460,18 +463,40 @@ export function beltCurve(
     }
   }
   if (inputs !== 1 || !entry) return null;
-  // corner centre: half a cell toward the entry edge and half toward exit
-  const cx = 0.5 + entry[0] * 0.5 + dx * 0.5;
-  const cy = 0.5 + entry[1] * 0.5 + dy * 0.5;
-  const ex = 0.5 + entry[0] * 0.5;
-  const ey = 0.5 + entry[1] * 0.5;
-  const xx = 0.5 + dx * 0.5;
-  const xy = 0.5 + dy * 0.5;
-  return { cx, cy, a0: Math.atan2(ey - cy, ex - cx), a1: Math.atan2(xy - cy, xx - cx) };
+  return { entry, exit: [dx, dy] };
+}
+
+/** Point (and unit tangent) on a curve cell's arc at t, cell units.
+ *  The arc turns around the inside corner (centre + (entry+exit)/2):
+ *  radius vectors run from -exit (entry edge) to -entry (exit edge),
+ *  swept at constant angular speed so items and chevrons keep the
+ *  straight lanes' pace through the bend, never jumping at the joint. */
+function beltCurvePoint(
+  curve: { entry: [number, number]; exit: [number, number] },
+  t: number,
+): { x: number; y: number; tx: number; ty: number } {
+  const [enx, eny] = curve.entry;
+  const [exx, exy] = curve.exit;
+  const ccx = 0.5 + (enx + exx) * 0.5;
+  const ccy = 0.5 + (eny + exy) * 0.5;
+  const a = (t * Math.PI) / 2;
+  const cos = Math.cos(a);
+  const sin = Math.sin(a);
+  // radius direction: -exit at t=0 rotating to -entry at t=1
+  const rx = -exx * cos - enx * sin;
+  const ry = -exy * cos - eny * sin;
+  return {
+    x: ccx + rx * 0.5,
+    y: ccy + ry * 0.5,
+    // tangent: derivative direction, unit (entry heading -> exit heading)
+    tx: exx * sin - enx * cos,
+    ty: exy * sin - eny * cos,
+  };
 }
 
 /** World position of an item riding a belt cell (t: 0 entry, 1 exit),
- *  following the curve on corner cells. */
+ *  following the bend on corner cells — tangent-continuous with the
+ *  straight lanes on both sides, so items never jump or cut across. */
 export function beltItemPos(
   beltMap: Map<number, Belt>,
   belt: Belt,
@@ -479,14 +504,8 @@ export function beltItemPos(
 ): { x: number; y: number } {
   const curve = beltCurve(beltMap, belt);
   if (curve) {
-    let delta = curve.a1 - curve.a0;
-    while (delta > Math.PI) delta -= Math.PI * 2;
-    while (delta < -Math.PI) delta += Math.PI * 2;
-    const a = curve.a0 + delta * Math.min(1, Math.max(0, t));
-    return {
-      x: belt.x + curve.cx + Math.cos(a) * 0.5,
-      y: belt.y + curve.cy + Math.sin(a) * 0.5,
-    };
+    const p = beltCurvePoint(curve, Math.min(1, Math.max(0, t)));
+    return { x: belt.x + p.x, y: belt.y + p.y };
   }
   const [dx, dy] = DIR_VEC[belt.dir] ?? [1, 0];
   return { x: belt.x + 0.5 + dx * (t - 0.5), y: belt.y + 0.5 + dy * (t - 0.5) };
@@ -512,20 +531,37 @@ function drawBeltShape(
     const nb = beltMap.get(nkey(belt.x - vx, belt.y - vy));
     if (nb && nb.dir === d) sides.push([-vx, -vy]);
   }
-  // junction overflow exits (mirrors sim routing): side/back belt that
-  // does not point back into this cell, or a side/back building that can
-  // absorb items — drawn as a plain connecting arm, no indicator mark:
-  // the junction drawing already explains itself
+  // a machine right behind the belt feeds it: extend the track to that
+  // edge too, or the body stops short and the rails float over grass.
+  // Same for the branch cell of a T: the junction belt behind it runs
+  // perpendicular, and the branch body must reach it. A parallel belt
+  // behind (the lane behind in a queue of lanes) never extends.
+  const backBelt = beltMap.get(nkey(belt.x - dx, belt.y - dy));
+  if ((buildingCells?.has(nkey(belt.x - dx, belt.y - dy)) ||
+      (backBelt && backBelt.dir % 2 !== belt.dir % 2)) &&
+      !sides.some(([sx, sy]) => sx === -dx && sy === -dy)) {
+    sides.push([-dx, -dy]);
+  }
+  // Junction overflow arms — ONLY a genuine branch: a side/back belt
+  // that leaves this cell straight out that side (a T/cross the player
+  // built), or a side/back machine when the line simply ends here and
+  // turns into it. A parallel neighbouring lane is NOT a branch: drawing
+  // an arm into it glued two independent lines into one dark blob (the
+  // POCO photo bug), and a machine the belt merely runs alongside is
+  // not a junction either. Sim overflow routing is unchanged.
   const overflowDirs: Array<[number, number]> = [];
   if (!preview) {
+    const frontOpen = !beltMap.has(nkey(belt.x + dx, belt.y + dy)) &&
+      !buildingCells?.has(nkey(belt.x + dx, belt.y + dy));
     for (let d = 0; d < 4; d++) {
       if (d === belt.dir) continue;
       const [vx, vy] = DIR_VEC[d] ?? [0, 0];
       const nb = beltMap.get(nkey(belt.x + vx, belt.y + vy));
       if (nb) {
-        if (nb.dir !== ((d + 2) % 4)) overflowDirs.push([vx, vy]);
+        if (nb.dir === d) overflowDirs.push([vx, vy]);
         continue;
       }
+      if (!frontOpen) continue;
       const building = buildingCells?.get(nkey(belt.x + vx, belt.y + vy));
       if (building && BELT_ACCEPTING.has(building.kind)) overflowDirs.push([vx, vy]);
     }
@@ -539,118 +575,181 @@ function drawBeltShape(
   // dark edge so the track separates from stone/ore/dirt (and at night)
   const edgeColor = preview ? "rgba(0,0,0,0.35)" : "rgba(12,14,18,0.55)";
   const speed = hyper ? 6.3 : turbo ? 4.2 : fast ? 2.8 : 1.4;
-  const curve = beltCurve(beltMap, belt);
+  // Every side the track body reaches: exit, feeding inputs, the back
+  // extension and genuine branch arms. The cell draws as ONE union of
+  // those arms — edge lines only on the union's outer contour and
+  // rails that stop at a branch mouth — so no line ever crosses
+  // another lane where a curve/T meets a straight (the POCO photo bug:
+  // arm edges/rails drawn from the cell centre sliced across the main
+  // lane, and offset-bézier curve lines wandered off the band).
+  const conns: Array<[number, number]> = [...sides];
+  for (const arm of overflowDirs) {
+    if (!conns.some(([sx, sy]) => sx === arm[0] && sy === arm[1])) conns.push(arm);
+  }
+  const hasConn = (vx: number, vy: number) => conns.some(([sx, sy]) => sx === vx && sy === vy);
+  const curve = overflowDirs.length === 0 ? beltCurve(beltMap, belt) : null;
   if (curve) {
-    // ---- curved corner: quarter-annulus track, arc rails, chevrons
-    // riding the arc (the old square corner with straight rails cutting
-    // across it is gone) ----
-    const ccx = x + curve.cx * size;
-    const ccy = y + curve.cy * size;
-    let delta = curve.a1 - curve.a0;
-    while (delta > Math.PI) delta -= Math.PI * 2;
-    while (delta < -Math.PI) delta += Math.PI * 2;
-    const ccw = delta < 0;
-    const rOut = size * 0.86;
-    const rIn = size * 0.14;
-    ctx.fillStyle = bodyColor;
-    ctx.beginPath();
-    ctx.arc(ccx, ccy, rOut, curve.a0, curve.a1, ccw);
-    ctx.arc(ccx, ccy, rIn, curve.a1, curve.a0, !ccw);
-    ctx.closePath();
-    ctx.fill();
+    // ---- curved corner: a quarter-arc band around the inside corner,
+    // exactly the straight track's width (0.72 cell), butt caps flush
+    // with the cell edges. Edge/rail arcs sit on the band's real
+    // contour, so where the curve meets a straight lane or a machine
+    // the lines continue seamlessly — one continuous belt, interior
+    // clean, grass showing inside and outside the bend ----
+    const [enx, eny] = curve.entry;
+    const [exx, exy] = curve.exit;
+    const ccx = cx + (enx + exx) * size * 0.5;
+    const ccy = cy + (eny + exy) * size * 0.5;
+    const a0 = Math.atan2(-exy, -exx);
+    const a1 = Math.atan2(-eny, -enx);
+    const ccw = (-exx) * (-eny) - (-exy) * (-enx) < 0;
+    const arc = (radius: number) => {
+      ctx.beginPath();
+      ctx.arc(ccx, ccy, radius * size, a0, a1, ccw);
+    };
+    ctx.strokeStyle = bodyColor;
+    ctx.lineWidth = size * 0.72;
+    ctx.lineCap = "butt";
+    arc(0.5);
+    ctx.stroke();
     ctx.strokeStyle = edgeColor;
     ctx.lineWidth = Math.max(1.5, size * 0.045);
-    for (const r of [rIn, rOut]) {
-      ctx.beginPath();
-      ctx.arc(ccx, ccy, r, curve.a0, curve.a1, ccw);
+    for (const radius of [0.14, 0.86]) {
+      arc(radius);
       ctx.stroke();
     }
-    // rails following the curve
     ctx.strokeStyle = railColor;
     ctx.lineWidth = Math.max(1.5, size * (fast ? 0.08 : 0.05));
-    for (const r of [size * 0.17, size * 0.83]) {
-      ctx.beginPath();
-      ctx.arc(ccx, ccy, r, curve.a0, curve.a1, ccw);
+    for (const radius of [0.17, 0.83]) {
+      arc(radius);
       ctx.stroke();
     }
-    // chevrons along the arc, tangent to the travel direction; phase in
-    // arc-length units so they flow at the belt's speed
+    // chevrons riding the bend, tangent to travel, same spacing and
+    // rhythm as the straight lanes (arc length = pi/4 cell), fading
+    // at the edges so the flow reads continuous across the joint
     ctx.strokeStyle = chevronColor;
-    ctx.lineWidth = Math.max(2, size * 0.07);
+    ctx.lineWidth = Math.max(1.5, size * 0.045);
     ctx.lineCap = "round";
-    const arcLen = Math.abs(delta) * 0.5; // in cells (radius 0.5)
+    const arcLen = Math.PI / 4;
     const phase = ((time * speed) % 0.5) / arcLen;
     for (let i = 0; i < 2; i++) {
       const t = phase + i * (0.5 / arcLen);
       if (t > 1) continue;
-      const a = curve.a0 + delta * t;
-      const px2 = ccx + Math.cos(a) * size * 0.5;
-      const py2 = ccy + Math.sin(a) * size * 0.5;
-      const tx = -Math.sin(a) * Math.sign(delta);
-      const ty = Math.cos(a) * Math.sign(delta);
-      const nx2 = Math.cos(a);
-      const ny2 = Math.sin(a);
+      const fade = Math.min(1, Math.max(0, Math.min(t, 1 - t) / 0.18));
+      if (fade <= 0) continue;
+      ctx.globalAlpha = fade;
+      const p = beltCurvePoint(curve, t);
+      const px2 = x + p.x * size;
+      const py2 = y + p.y * size;
+      const nx2 = -p.ty;
+      const ny2 = p.tx;
       ctx.beginPath();
-      ctx.moveTo(px2 - tx * size * 0.12 + nx2 * size * 0.2, py2 - ty * size * 0.12 + ny2 * size * 0.2);
-      ctx.lineTo(px2 + tx * size * 0.1, py2 + ty * size * 0.1);
-      ctx.lineTo(px2 - tx * size * 0.12 - nx2 * size * 0.2, py2 - ty * size * 0.12 - ny2 * size * 0.2);
+      ctx.moveTo(px2 - p.tx * size * 0.09 + nx2 * size * 0.14, py2 - p.ty * size * 0.09 + ny2 * size * 0.14);
+      ctx.lineTo(px2 + p.tx * size * 0.07, py2 + p.ty * size * 0.07);
+      ctx.lineTo(px2 - p.tx * size * 0.09 - nx2 * size * 0.14, py2 - p.ty * size * 0.09 - ny2 * size * 0.14);
       ctx.stroke();
     }
-  } else {
-    ctx.fillStyle = bodyColor;
-    for (const [sx, sy] of sides) {
-      const wdt = size * 0.72;
-      if (sx !== 0) ctx.fillRect(sx > 0 ? cx : x, cy - wdt / 2, size / 2 + 1, wdt);
-      else ctx.fillRect(cx - wdt / 2, sy > 0 ? cy : y, wdt, size / 2 + 1);
-    }
-    ctx.fillRect(cx - size * 0.36, cy - size * 0.36, size * 0.72, size * 0.72);
-    // dark edges along the track sides (junction arms included via sides)
-    ctx.strokeStyle = edgeColor;
-    ctx.lineWidth = Math.max(1.5, size * 0.045);
-    for (const [sx, sy] of sides) {
-      const ex = -sy;
-      const ey = sx;
-      for (const sign of [-1, 1]) {
-        ctx.beginPath();
-        ctx.moveTo(cx + ex * sign * size * 0.36, cy + ey * sign * size * 0.36);
-        ctx.lineTo(cx + sx * size * 0.5 + ex * sign * size * 0.36, cy + sy * size * 0.5 + ey * sign * size * 0.36);
-        ctx.stroke();
-      }
-    }
-    // rails — tier 2 gets bright orange rails so it reads at a glance
-    ctx.strokeStyle = railColor;
-    ctx.lineWidth = Math.max(1.5, size * (fast ? 0.08 : 0.05));
-    const px = -dy;
-    const py = dx;
-    for (const sign of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(cx - dx * size * 0.5 + px * sign * size * 0.33, cy - dy * size * 0.5 + py * sign * size * 0.33);
-      ctx.lineTo(cx + dx * size * 0.5 + px * sign * size * 0.33, cy + dy * size * 0.5 + py * sign * size * 0.33);
-      ctx.stroke();
-    }
-    // moving chevrons (tier 2 visibly faster)
-    ctx.strokeStyle = chevronColor;
-    ctx.lineWidth = Math.max(2, size * 0.07);
-    const phase = (time * speed) % 0.5;
-    for (let i = 0; i < 2; i++) {
-      const t = -0.5 + phase + i * 0.5;
-      const bx = cx + dx * t * size;
-      const by = cy + dy * t * size;
-      ctx.beginPath();
-      ctx.moveTo(bx - dx * size * 0.12 + px * size * 0.2, by - dy * size * 0.12 + py * size * 0.2);
-      ctx.lineTo(bx + dx * size * 0.1, by + dy * size * 0.1);
-      ctx.lineTo(bx - dx * size * 0.12 - px * size * 0.2, by - dy * size * 0.12 - py * size * 0.2);
-      ctx.stroke();
-    }
+    ctx.globalAlpha = 1;
+    return;
   }
-  // narrow overflow arms so a T/cross junction reads as connected
+  // ---- straight / junction / end cell: body = centre square + one
+  // arm per connection, all the same width, one continuous surface ----
   ctx.fillStyle = bodyColor;
-  for (const [vx, vy] of overflowDirs) {
-    const wdt = size * 0.4;
-    if (vx !== 0) ctx.fillRect(vx > 0 ? cx : x, cy - wdt / 2, size / 2 + 1, wdt);
-    else ctx.fillRect(cx - wdt / 2, vy > 0 ? cy : y, wdt, size / 2 + 1);
+  for (const [sx, sy] of conns) {
+    const wdt = size * 0.72;
+    if (sx !== 0) ctx.fillRect(sx > 0 ? cx : x - 1, cy - wdt / 2, size / 2 + 1, wdt);
+    else ctx.fillRect(cx - wdt / 2, sy > 0 ? cy : y - 1, wdt, size / 2 + 1);
   }
-
+  ctx.fillRect(cx - size * 0.36, cy - size * 0.36, size * 0.72, size * 0.72);
+  // dark edges on the union's outer contour ONLY: each arm's side
+  // edges run from the cell edge in to the centre square, and square
+  // sides with no connection close the contour. Where an arm meets a
+  // perpendicular arm the two segments meet at the corner point —
+  // nothing is drawn across the interior of the junction.
+  ctx.strokeStyle = edgeColor;
+  ctx.lineWidth = Math.max(1.5, size * 0.045);
+  ctx.lineCap = "butt";
+  const seg = (x1: number, y1: number, x2: number, y2: number) => {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  };
+  for (const [sx, sy] of conns) {
+    const ex = -sy;
+    const ey = sx;
+    for (const sign of [-1, 1]) {
+      seg(
+        cx + sx * size * 0.36 + ex * sign * size * 0.36,
+        cy + sy * size * 0.36 + ey * sign * size * 0.36,
+        cx + sx * size * 0.5 + ex * sign * size * 0.36,
+        cy + sy * size * 0.5 + ey * sign * size * 0.36,
+      );
+    }
+  }
+  for (let d = 0; d < 4; d++) {
+    const [qx, qy] = DIR_VEC[d] ?? [0, 0];
+    if (hasConn(qx, qy)) continue;
+    const ex = -qy;
+    const ey = qx;
+    seg(
+      cx + qx * size * 0.36 - ex * size * 0.36,
+      cy + qy * size * 0.36 - ey * size * 0.36,
+      cx + qx * size * 0.36 + ex * size * 0.36,
+      cy + qy * size * 0.36 + ey * size * 0.36,
+    );
+  }
+  // rails — tier 2+ gets bright rails so it reads at a glance. Every
+  // connection arm carries rail stubs from the cell edge to the centre
+  // square, aligning with the neighbouring lane's rails; the main
+  // axis rails run through the square, but break where a branch opens
+  // on that side, so a rail never slices across a merging lane.
+  ctx.strokeStyle = railColor;
+  ctx.lineWidth = Math.max(1.5, size * (fast ? 0.08 : 0.05));
+  for (const [sx, sy] of conns) {
+    const ex = -sy;
+    const ey = sx;
+    for (const sign of [-1, 1]) {
+      seg(
+        cx + sx * size * 0.36 + ex * sign * size * 0.33,
+        cy + sy * size * 0.36 + ey * sign * size * 0.33,
+        cx + sx * size * 0.5 + ex * sign * size * 0.33,
+        cy + sy * size * 0.5 + ey * sign * size * 0.33,
+      );
+    }
+  }
+  const px = -dy;
+  const py = dx;
+  for (const sign of [-1, 1]) {
+    if (hasConn(px * sign, py * sign)) continue; // branch mouth: rail breaks
+    seg(
+      cx - dx * size * 0.36 + px * sign * size * 0.33,
+      cy - dy * size * 0.36 + py * sign * size * 0.33,
+      cx + dx * size * 0.36 + px * sign * size * 0.33,
+      cy + dy * size * 0.36 + py * sign * size * 0.33,
+    );
+  }
+  // moving chevrons (tier 2 visibly faster): discreet, well inside
+  // the rails, fading at the cell edges so a chevron never pokes
+  // into the next machine or reads as a deformed white slab behind
+  // an item
+  ctx.strokeStyle = chevronColor;
+  ctx.lineWidth = Math.max(1.5, size * 0.045);
+  ctx.lineCap = "round";
+  const phase = (time * speed) % 0.5;
+  for (let i = 0; i < 2; i++) {
+    const t = -0.5 + phase + i * 0.5;
+    const fade = Math.min(1, Math.max(0, (0.5 - Math.abs(t)) / 0.16));
+    if (fade <= 0) continue;
+    ctx.globalAlpha = fade;
+    const bx = cx + dx * t * size;
+    const by = cy + dy * t * size;
+    ctx.beginPath();
+    ctx.moveTo(bx - dx * size * 0.09 + px * size * 0.14, by - dy * size * 0.09 + py * size * 0.14);
+    ctx.lineTo(bx + dx * size * 0.07, by + dy * size * 0.07);
+    ctx.lineTo(bx - dx * size * 0.09 - px * size * 0.14, by - dy * size * 0.09 - py * size * 0.14);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
 }
 
 // ---------- pipes & elevador de carga (raised deck) ----------
@@ -682,7 +781,7 @@ interface PipeConn { dx: number; dy: number; kind: PipeConnKind }
 
 type PipePath =
   | { kind: "line"; x1: number; y1: number; x2: number; y2: number }
-  | { kind: "arc"; cx: number; cy: number; r: number; a0: number; a1: number; ccw: boolean };
+  | { kind: "quad"; x1: number; y1: number; cx: number; cy: number; x2: number; y2: number };
 
 function strokePipePaths(
   ctx: CanvasRenderingContext2D,
@@ -707,7 +806,8 @@ function strokePipePaths(
       ctx.moveTo(path.x1 + ox, path.y1 + oy);
       ctx.lineTo(path.x2 + ox, path.y2 + oy);
     } else {
-      ctx.arc(path.cx + ox, path.cy + oy, path.r, path.a0, path.a1, path.ccw);
+      ctx.moveTo(path.x1 + ox, path.y1 + oy);
+      ctx.quadraticCurveTo(path.cx + ox, path.cy + oy, path.x2 + ox, path.y2 + oy);
     }
   }
   ctx.stroke();
@@ -871,16 +971,19 @@ function drawPipeCellShape(
     (dirs[0]?.dx ?? 0) * (dirs[1]?.dx ?? 0) + (dirs[0]?.dy ?? 0) * (dirs[1]?.dy ?? 0) === 0;
   const paths: PipePath[] = [];
   if (isCurve) {
+    // bézier elbow, same bend as the belts: edge centre to edge centre
+    // with the control at the cell centre, tangent to both straights
     const d0 = dirs[0] ?? { dx: 1, dy: 0 };
     const d1 = dirs[1] ?? { dx: 0, dy: 1 };
-    const ccx = cx + (d0.dx + d1.dx) * cell * 0.5;
-    const ccy = cy + (d0.dy + d1.dy) * cell * 0.5;
-    const a0 = Math.atan2(cy + d0.dy * cell * 0.5 - ccy, cx + d0.dx * cell * 0.5 - ccx);
-    const a1 = Math.atan2(cy + d1.dy * cell * 0.5 - ccy, cx + d1.dx * cell * 0.5 - ccx);
-    let delta = a1 - a0;
-    while (delta > Math.PI) delta -= Math.PI * 2;
-    while (delta < -Math.PI) delta += Math.PI * 2;
-    paths.push({ kind: "arc", cx: ccx, cy: ccy, r: cell * 0.5, a0, a1, ccw: delta < 0 });
+    paths.push({
+      kind: "quad",
+      x1: cx + d0.dx * cell * 0.54,
+      y1: cy + d0.dy * cell * 0.54,
+      cx,
+      cy,
+      x2: cx + d1.dx * cell * 0.54,
+      y2: cy + d1.dy * cell * 0.54,
+    });
   } else if (dirs.length === 0) {
     paths.push({ kind: "line", x1: cx - cell * 0.3, y1: cy, x2: cx + cell * 0.3, y2: cy });
   } else {
@@ -3262,9 +3365,14 @@ export function drawWorld(
   if (opts.beltPreview && opts.beltPreview.some((b) => b.elev !== true)) {
     const groundPreview = opts.beltPreview.filter((b) => b.elev !== true);
     if (beltDetail) {
+      // preview cells see each other (and the placed belts), so a
+      // traced curve/junction previews with the same clean union
+      // shape it will have once placed
+      const previewMap = new Map(beltMap);
+      for (const belt of groundPreview) previewMap.set(nkey(belt.x, belt.y), belt);
       for (const belt of groundPreview) {
         const p = worldToScreen(s, w, h, belt.x, belt.y);
-        drawBeltShape(ctx, beltMap, belt, p.x, p.y, cell, opts.time, true);
+        drawBeltShape(ctx, previewMap, belt, p.x, p.y, cell, opts.time, true);
       }
     } else {
       ctx.strokeStyle = "rgba(255,201,60,0.9)";
@@ -3298,15 +3406,28 @@ export function drawWorld(
       if (!belt) continue;
       const pos = beltItemPos(map, belt, it.t);
       const p = worldToScreen(s, w, h, pos.x, pos.y);
-      const lift = elev ? cell * 0.1 : 0;
+      // deck lift ramps in/out where the span meets the ground, so an
+      // item climbing onto (or descending from) the elevador glides
+      // instead of popping up a step at the cell boundary
+      let lift = 0;
+      if (elev) {
+        const [bdx, bdy] = DIR_VEC[belt.dir] ?? [1, 0];
+        const behind = deckBeltMap.has(nkey(it.x - bdx, it.y - bdy));
+        const ahead = deckBeltMap.has(nkey(it.x + bdx, it.y + bdy));
+        const rampIn = behind ? 1 : Math.min(1, it.t * 2);
+        const rampOut = ahead ? 1 : Math.min(1, (1 - it.t) * 2);
+        lift = cell * 0.1 * Math.min(rampIn, rampOut);
+      }
       if (elev && beltDetail) {
         ctx.fillStyle = "rgba(0,0,0,0.3)";
         ctx.beginPath();
-        ctx.ellipse(p.x + cell * 0.06, p.y + cell * 0.3, cell * 0.24, cell * 0.09, 0, 0, Math.PI * 2);
+        ctx.ellipse(p.x + cell * 0.06, p.y + cell * 0.26, cell * 0.2, cell * 0.08, 0, 0, Math.PI * 2);
         ctx.fill();
       }
       if (beltDetail) {
-        drawItemShape(ctx, it.item, p.x, p.y - lift, cell * 0.62);
+        // sized to the track (0.72 cell wide) and to the queue spacing
+        // (0.45 cell), so items ride centred without overlapping
+        drawItemShape(ctx, it.item, p.x, p.y - lift, cell * 0.52);
       } else {
         const d = Math.max(2, cell * 0.36);
         ctx.fillStyle = ITEM_COLOR[it.item];
@@ -3497,8 +3618,11 @@ export function drawWorld(
       ctx.translate(0, -cell * 0.1);
       drawBeltShape(ctx, deckBeltMap, belt, p.x, p.y, cell, beltTime, false);
       ctx.restore();
+      // pale deck edge rails only on straight spans: on a deck curve
+      // or junction a straight rail would slice across the bend
       const px = -bdy;
       const py = bdx;
+      if (beltCurve(deckBeltMap, belt)) continue;
       ctx.strokeStyle = "rgba(220,232,242,0.85)";
       ctx.lineWidth = Math.max(1.4, cell * 0.045);
       ctx.lineCap = "round";
