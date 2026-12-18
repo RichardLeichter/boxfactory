@@ -1054,7 +1054,7 @@ function drawBuilding(
   const cy = y + size / 2 - size * 0.05;
   const active =
     powered &&
-    (b.state === "trabalhando" || b.state === "minerando" || b.state === "gerando energia" ||
+    (b.state === "trabalhando" || b.state === "minerando" || b.state.startsWith("gerando energia") ||
       b.state === "repartindo" || b.state === "juntando" || b.state === "bombeando petróleo" ||
       b.state === "refinando" || b.state === "bombeando água");
 
@@ -1739,6 +1739,20 @@ function drawBuilding(
     ctx.moveTo(bx - size * 0.1, by + size * 0.1);
     ctx.lineTo(bx + size * 0.1, by - size * 0.1);
     ctx.stroke();
+  } else if (b.state.includes("do tipo)")) {
+    // amber badge with %: generating at reduced yield (4th+ of its type)
+    ctx.fillStyle = "#f0a832";
+    ctx.beginPath();
+    ctx.arc(x + size * 0.85, y + size * 0.15, size * 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,0.45)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "#fff";
+    ctx.font = `bold ${Math.max(9, size * 0.19)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("%", x + size * 0.85, y + size * 0.16);
   } else if (b.state.startsWith("sem ")) {
     ctx.fillStyle = "#e5484d";
     ctx.beginPath();
@@ -2326,8 +2340,9 @@ export function drawWorld(
       ctx.fillRect(p.x + 0.5, p.y + 0.5, Math.max(1.5, wpx - 1), Math.max(1.5, wpx - 1));
       ctx.fillStyle = st.top;
       ctx.fillRect(p.x + wpx * 0.22, p.y + wpx * 0.22, Math.max(1, wpx * 0.56), Math.max(1, wpx * 0.56));
-      const working = b.state === "trabalhando" || b.state === "minerando" || b.state === "gerando energia" || b.state === "refinando" || b.state.startsWith("bombeando");
-      ctx.fillStyle = b.state === "sem ligação" ? "#f08c2e" : b.state.startsWith("sem ") ? "#e5484d" : working ? "#8fe388" : "rgba(255,255,255,0.55)";
+      const working = b.state === "trabalhando" || b.state === "minerando" || b.state.startsWith("gerando energia") || b.state === "refinando" || b.state.startsWith("bombeando");
+      const reduced = b.state.includes("do tipo)");
+      ctx.fillStyle = b.state === "sem ligação" || reduced ? "#f08c2e" : b.state.startsWith("sem ") ? "#e5484d" : working ? "#8fe388" : "rgba(255,255,255,0.55)";
       ctx.fillRect(p.x + wpx * 0.38, p.y + wpx * 0.38, Math.max(1.2, wpx * 0.24), Math.max(1.2, wpx * 0.24));
       if (b.id === opts.selectedId) {
         ctx.strokeStyle = "#ffc93c";

@@ -1,15 +1,15 @@
 {
   "game": "BoxFactory",
-  "version": "v10-missao-legivel-geradores-corrigidos",
+  "version": "v11-rendimento-decrescente-bomba-lago",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
   "originalFiles": 21,
   "binaryAssets": 0,
   "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css verbatim (sha256 do manifesto; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage com 6 slots, slot 1 = chave antiga, listSlots com worldSeed e creative, bootstrap Vite, safe-area).",
   "originalSha256": {
-    "client/src/App.tsx": "f8be495145b12e95bec764d1f67343c3d20694a7cdf35888fb0634d5be9a513d",
-    "client/src/game.ts": "89ae8cfb71016ba5c626a4f0b283a0293b8b2f582305ced5a428d5c8b76a76bc",
-    "client/src/sim.ts": "9963ea889370b137e2260ded3c6d54a073ba830ec818bb1fe898b61816086215",
-    "client/src/render.ts": "f8c4973c3f58252f0c127d3db1292497ead8d31007f71c9ec2a6fd245ccd084f",
+    "client/src/App.tsx": "a0a6e6b9df5201dcdc383e7c82ce7966a5b1981b5ae61d40a1b7a2f8b437d484",
+    "client/src/game.ts": "5512ce9af52b21940653a39e4d4b8e18d8f74b3d0eb8141a314bfbd38e62099e",
+    "client/src/sim.ts": "58e6c5a91e6fd8a1eb16a17ed0ad90d48a1cfb9109c566b1369dc3d46cdf18ed",
+    "client/src/render.ts": "d4b4a1d207452c974758c6cc2aab594b11058028700faf0ecaf1b341ef3e0966",
     "client/src/audio.ts": "1cf7316c52c42e4f60311ee3fabf8e67867bdc35fb56ad83fa1bb97007e5f7cc",
     "client/src/theme.css": "d53e0fbea80c2a5cc0c8920dc9d68bad0e02ec60b7ccb7fe30700ae3233d0985",
     "client/src/gamepad.ts": "457340b7c0784c7a2de14b573cbb7e6cec4319171c434247e563a577379160a2"

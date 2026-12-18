@@ -31,12 +31,14 @@ import {
   firstItem,
   fluidGeneratorAtSource,
   fluidSourcePurity,
+  generatorYieldMap,
   key,
   makeRobot,
   nodePurity,
   robotLimit,
   setWorldSeed,
   solarFactor,
+  yieldPercentText,
   storageCapacity,
   storageChargeMw,
   terrainAt,
@@ -46,6 +48,7 @@ import {
   type BuildingKind,
   type Dir,
   type GameState,
+  type GeneratorYield,
   type ItemId,
   type Recipe,
   type Robot,
@@ -140,11 +143,23 @@ function tryPush(s: GameState, ev: SimEvents, idx: Index, b: Building): void {
   }
 }
 
-function tickGenerator(b: Building, dt: number): void {
+/** "gerando energia", with the reduced yield spelled out from the 4th
+ *  generator of a type on: "gerando energia · 50% (4º do tipo)". */
+function generatingState(y: GeneratorYield | undefined): string {
+  return y && y.multiplier < 1
+    ? `gerando energia · ${yieldPercentText(y.multiplier)} (${y.rank}º do tipo)`
+    : "gerando energia";
+}
+
+function tickGenerator(b: Building, dt: number, y?: GeneratorYield): void {
   let burnTime = b.kind === "voidGenerator" ? VOID_BURN_SECONDS : b.kind === "fusionReactor" ? 45 : b.kind === "fuelGenerator" ? 20 : BURN_TIME;
+  // Diminishing returns: a reduced generator burns proportionally
+  // slower (burnLeft is full-yield seconds; it drains at the yield
+  // rate), so fuel is never wasted — energy per fuel is unchanged.
+  const mult = y?.multiplier ?? 1;
   if (b.burnLeft > 0) {
-    b.burnLeft = Math.max(0, b.burnLeft - dt);
-    b.state = "gerando energia";
+    b.burnLeft = Math.max(0, b.burnLeft - dt * mult);
+    b.state = generatingState(y);
   }
   if (b.burnLeft <= 0) {
     if (b.fuel > 0) {
@@ -155,7 +170,7 @@ function tickGenerator(b: Building, dt: number): void {
         burnTime = 60;
       }
       b.burnLeft = burnTime;
-      b.state = "gerando energia";
+      b.state = generatingState(y);
     } else {
       b.state = b.kind === "voidGenerator" ? "sem antimatéria" : b.kind === "fusionReactor" ? "sem cristal de energia" : b.kind === "fuelGenerator" ? "sem combustível" : "sem carvão";
     }
@@ -343,8 +358,15 @@ function tickExtractor(s: GameState, idx: Index, b: Building, dt: number, factor
     if (move > 0) { b.oil -= move; t.oil += move; t.fluid = fluid; }
   }
   if (factor <= 0) { b.state = noPower; return; }
-  if (b.oil >= 20) { b.state = fluid === "water" ? "sem saída p/ água" : "sem saída p/ petróleo"; return; }
-  b.state = factor < 1 ? "sobrecarga: lenta" : fluid === "water" ? "bombeando água" : "bombeando petróleo";
+  // No pipe/tank touching it: say so at once instead of "bombeando"
+  // while the buffer silently fills and nothing ever leaves (the
+  // in-lake pump trap). It still captures into its buffer meanwhile.
+  if (!targets.length || b.oil >= 20) {
+    b.state = fluid === "water" ? "sem saída p/ água" : "sem saída p/ petróleo";
+  } else {
+    b.state = factor < 1 ? "sobrecarga: lenta" : fluid === "water" ? "bombeando água" : "bombeando petróleo";
+  }
+  if (b.oil >= 20) return;
   b.progress += dt * factor * fluidSourcePurity(b.x, b.y, fluid) * extractorSpeed(b.level);
   if (b.progress >= 2) {
     b.progress -= 2;
@@ -434,7 +456,7 @@ function tickPipes(s: GameState, idx: Index, dt: number, near: (x: number, y: nu
  *  generation. Standing in/on the shore of their lake (or on/beside the
  *  classic well) they drink straight from the source — no pump or pipe
  *  needed; anywhere else they pull from adjacent pipes or a tank. */
-function tickFluidGenerator(s: GameState, idx: Index, b: Building, dt: number): void {
+function tickFluidGenerator(s: GameState, idx: Index, b: Building, dt: number, y?: GeneratorYield): void {
   const fluid: Fluid = b.kind === "hydroGenerator" ? "water" : "oil";
   if (b.oil < 6 && fluidGeneratorAtSource(b)) {
     b.oil = Math.min(6, b.oil + 8 * dt + 0.5);
@@ -447,14 +469,14 @@ function tickFluidGenerator(s: GameState, idx: Index, b: Building, dt: number): 
     }
   }
   if (b.burnLeft > 0) {
-    b.burnLeft = Math.max(0, b.burnLeft - dt);
-    b.state = "gerando energia";
+    b.burnLeft = Math.max(0, b.burnLeft - dt * (y?.multiplier ?? 1));
+    b.state = generatingState(y);
   }
   if (b.burnLeft <= 0) {
     if (b.oil >= 2) {
       b.oil -= 2;
       b.burnLeft = 10;
-      b.state = "gerando energia";
+      b.state = generatingState(y);
     } else {
       b.state = fluid === "water" ? "sem água" : "sem petróleo";
     }
@@ -464,7 +486,7 @@ function tickFluidGenerator(s: GameState, idx: Index, b: Building, dt: number): 
 /** Nuclear reactor (N5): uranium cell + cooling water -> 250 MW + waste.
  *  Waste lands in the output buffer; if it cannot leave, the next cycle
  *  simply waits — logistics, never punishment. */
-function tickNuclear(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number): void {
+function tickNuclear(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number, y?: GeneratorYield): void {
   tryPush(s, ev, idx, b);
   if (b.oil < 20) {
     for (const t of adjacentPipes(s, idx, b, "water")) {
@@ -474,8 +496,8 @@ function tickNuclear(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: n
     }
   }
   if (b.burnLeft > 0) {
-    b.burnLeft = Math.max(0, b.burnLeft - dt);
-    b.state = "gerando energia";
+    b.burnLeft = Math.max(0, b.burnLeft - dt * (y?.multiplier ?? 1));
+    b.state = generatingState(y);
     if (b.burnLeft <= 0) {
       b.output.nuclearWaste = (b.output.nuclearWaste ?? 0) + 1;
       countProduce(s, ev, "nuclearWaste");
@@ -492,7 +514,9 @@ function tickNuclear(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: n
   if (useIce) b.input.ice = (b.input.ice ?? 0) - 1;
   else b.oil -= 5;
   b.burnLeft = 60;
-  b.state = useIce ? "gerando energia · resfriado a gelo" : "gerando energia";
+  b.state = useIce
+    ? `gerando energia · resfriado a gelo${y && y.multiplier < 1 ? ` · ${yieldPercentText(y.multiplier)} (${y.rank}º do tipo)` : ""}`
+    : generatingState(y);
 }
 
 // ---------- cargo drones between pads (no collision, gentle flight) ----------
@@ -709,7 +733,7 @@ function tickSilo(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: numb
   }
 }
 
-function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number, factor: number, noPower = "sem energia"): void {
+function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number, factor: number, noPower = "sem energia", yields: Map<number, GeneratorYield> = new Map()): void {
   switch (b.kind) {
     case "miner": tickMiner(s, ev, idx, b, dt, factor, noPower); break;
     case "furnace": tickCrafter(s, ev, idx, b, dt, factor, FURNACE_RECIPES, noPower); break;
@@ -723,15 +747,18 @@ function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
     case "powerPole":
     case "bigPowerPole":
       break; // state (rede X · MW) is set from the network pass in tick()
-    case "nuclearReactor": tickNuclear(s, ev, idx, b, dt); break;
+    case "nuclearReactor": tickNuclear(s, ev, idx, b, dt, yields.get(b.id)); break;
     case "accumulator":
     case "batteryBank":
     case "batteryBank2":
       b.state = `carga ${Math.floor(b.charge)}/${storageCapacity(b.kind)}`;
       break;
     case "solarPanel": {
-      const mw = SOLAR_PEAK_MW * solarFactor(s);
-      b.state = mw < 0.5 ? "noite: sem geração" : `gerando ${Math.round(mw)} MW de sol`;
+      const y = yields.get(b.id);
+      const mw = SOLAR_PEAK_MW * solarFactor(s) * (y?.multiplier ?? 1);
+      b.state = mw < 0.5
+        ? "noite: sem geração"
+        : `gerando ${Math.round(mw)} MW de sol${y && y.multiplier < 1 ? ` · ${yieldPercentText(y.multiplier)} (${y.rank}º do tipo)` : ""}`;
       break;
     }
     case "storageTerminal": b.state = "armazenando"; break;
@@ -750,7 +777,7 @@ function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
     case "extractor":
     case "waterPump": tickExtractor(s, idx, b, dt, factor, noPower); break;
     case "hydroGenerator":
-    case "oilGenerator": tickFluidGenerator(s, idx, b, dt); break;
+    case "oilGenerator": tickFluidGenerator(s, idx, b, dt, yields.get(b.id)); break;
     case "refinery": tickRefinery(s, ev, idx, b, dt, factor, noPower); break;
     case "tank": b.state = `${b.fluid === "water" ? "água" : "petróleo"} ${Math.floor(b.oil)}/${TANK_CAPACITY}`; break;
     case "bigTank": b.state = `${b.fluid === "water" ? "água" : "petróleo"} ${Math.floor(b.oil)}/${BIG_TANK_CAPACITY}`; break;
@@ -1304,8 +1331,11 @@ export function tick(s: GameState, ev: SimEvents, dt: number): void {
   } else {
     s.dayTime = (s.dayTime + dt / DAY_LENGTH) % 1;
   }
+  // diminishing returns per type (4th = 50%, 5th = 25%, …), decided
+  // before any generator burns so reduced units consume proportionally
+  const yields = generatorYieldMap(s);
   for (const b of s.buildings) {
-    if (b.kind === "generator" || b.kind === "fuelGenerator" || b.kind === "fusionReactor" || b.kind === "voidGenerator") tickGenerator(b, dt);
+    if (b.kind === "generator" || b.kind === "fuelGenerator" || b.kind === "fusionReactor" || b.kind === "voidGenerator") tickGenerator(b, dt, yields.get(b.id));
   }
   // separate wired networks: each balances on its own (overload, if any,
   // slows only that network); unconnected machines simply don't run
@@ -1359,7 +1389,7 @@ export function tick(s: GameState, ev: SimEvents, dt: number): void {
 
   const tickOne = (b: Building, stepDt: number) => {
     const bp = powerOf(b);
-    tickBuilding(s, ev, idx, b, stepDt, bp.factor, bp.connected ? "sem energia" : "sem ligação");
+    tickBuilding(s, ev, idx, b, stepDt, bp.factor, bp.connected ? "sem energia" : "sem ligação", yields);
   };
   for (const b of s.buildings) if (near(b.x, b.y)) tickOne(b, dt);
   tickPipes(s, idx, dt, near);

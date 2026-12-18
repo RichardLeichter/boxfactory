@@ -67,6 +67,9 @@ import {
   fluidGeneratorAtSource,
   generatorMw,
   generatorOutputMw,
+  generatorYieldMultiplier,
+  isGeneratorKind,
+  yieldPercentText,
   canRelocateBuilding,
   cableAtCell,
   cableCost,
@@ -1369,14 +1372,14 @@ export function App() {
         if (s.statsHistory.length > 144) s.statsHistory.splice(0, s.statsHistory.length - 144);
       }
       const active = s.buildings.filter(
-        (b) => b.state === "trabalhando" || b.state === "minerando" || b.state === "gerando energia",
+        (b) => b.state === "trabalhando" || b.state === "minerando" || b.state.startsWith("gerando energia"),
       ).length;
       gameAudio.setHum(active, powerInfo(s).factor);
       // positional machine/train/weather sound: near = audible, far = silent
       gameAudio.updateAmbient({
         machines: s.buildings
           .filter((b) =>
-            b.state === "trabalhando" || b.state === "minerando" || b.state === "gerando energia" ||
+            b.state === "trabalhando" || b.state === "minerando" || b.state.startsWith("gerando energia") ||
             b.state === "refinando" || b.state === "bombeando petróleo" || b.state === "bombeando água" ||
             b.burnLeft > 0)
           .map((b) => ({ kind: b.kind, dist: Math.hypot(b.x + 0.5 - s.camera.x, b.y + 0.5 - s.camera.y) })),
@@ -2074,6 +2077,15 @@ export function App() {
     const b = makeBuilding(s.nextId++, t, x, y, dirRef.current);
     s.buildings.push(b);
     finishUndo(`colocação: ${BUILDING_LABEL[t]}`, before);
+    if (isGeneratorKind(t)) {
+      const count = s.buildings.filter((o) => o.kind === t).length;
+      if (count > 3) {
+        showToast(
+          `⚡ É o ${count}º gerador deste tipo: rende ${yieldPercentText(generatorYieldMultiplier(count))} (os 3 primeiros rendem 100%; cada extra, metade do anterior).`,
+          4200,
+        );
+      }
+    }
     if (t === "assembler" || t === "advancedAssembler" || t === "particleAccelerator" || t === "nuclearReactor" || t === "fusionReactor" || t === "voidGenerator") gameAudio.advanced();
     else gameAudio.place();
     refreshGhost();
@@ -4317,7 +4329,9 @@ export function App() {
               return null;
             })()}
             {(selected.kind === "hydroGenerator" || selected.kind === "generator" || selected.kind === "oilGenerator" || selected.kind === "fuelGenerator" || selected.kind === "nuclearReactor" || selected.kind === "fusionReactor" || selected.kind === "voidGenerator") && (() => {
-              const out = generatorOutputMw(s, selected);
+              const y = power.yieldByGenerator.get(selected.id);
+              const mult = y?.multiplier ?? 1;
+              const out = generatorOutputMw(s, selected) * mult;
               const max = generatorMw(selected.kind);
               const atSource = fluidGeneratorAtSource(selected);
               const reason =
@@ -4326,11 +4340,16 @@ export function App() {
                 : selected.kind === "generator" ? "sem combustível (carvão) — a mineradora tira do nó e ele chega por esteira, pelo baú (robô leva) ou pelo botão + abaixo"
                 : selected.kind === "fuelGenerator" ? "sem combustível refinado — entregue por esteira, pelo baú (robô leva) ou pelo botão + abaixo"
                 : selected.state;
+              const yieldNote = y && mult < 1
+                ? ` · rendimento ${yieldPercentText(mult)} — é o ${y.rank}º deste tipo (os 3 primeiros geram 100%; cada extra gera metade do anterior e consome na mesma proporção)`
+                : y && y.total > 3
+                  ? ` · rendimento 100% (${y.rank}º de ${y.total} deste tipo)`
+                  : "";
               return (
-                <p className={`mt-1.5 font-mono text-[12.5px] font-bold ${out > 0 ? "text-[#8fe388]" : "text-[#ff8589]"}`}>
+                <p className={`mt-1.5 font-mono text-[12.5px] font-bold ${out > 0 ? (mult < 1 ? "text-[#ffd970]" : "text-[#8fe388]") : "text-[#ff8589]"}`}>
                   {out > 0
-                    ? `⚡ Gerando agora: ${Math.round(out)} MW${atSource ? (selected.kind === "hydroGenerator" ? " · captando direto da água" : " · captando direto do petróleo") : ""}`
-                    : `Parado: 0 de ${max} MW · ${reason}`}
+                    ? `⚡ Gerando agora: ${Math.round(out * 10) / 10} MW${mult < 1 ? ` de ${max} MW` : ""}${atSource ? (selected.kind === "hydroGenerator" ? " · captando direto da água" : " · captando direto do petróleo") : ""}${yieldNote}`
+                    : `Parado: 0 de ${Math.round(max * mult * 10) / 10} MW · ${reason}${yieldNote}`}
                 </p>
               );
             })()}
@@ -4414,7 +4433,31 @@ export function App() {
                 </div>
               </div>
             )}
-            {(selected.kind === "extractor" || selected.kind === "waterPump" || selected.kind === "tank" || selected.kind === "hydroGenerator" || selected.kind === "oilGenerator" || selected.kind === "nuclearReactor") && (
+            {(selected.kind === "extractor" || selected.kind === "waterPump") && (() => {
+              const fluidLabel = selected.kind === "waterPump" ? "água" : "petróleo";
+              const hasOutlet = DIR_VEC.some(([dx, dy]) =>
+                pipeAt(s, selected.x + dx, selected.y + dy) ||
+                s.buildings.some((o) => (o.kind === "tank" || o.kind === "bigTank") &&
+                  selected.x + dx >= o.x && selected.x + dx < o.x + buildingSize(o.kind) &&
+                  selected.y + dy >= o.y && selected.y + dy < o.y + buildingSize(o.kind)));
+              const bp = power.byBuilding.get(selected.id);
+              const status =
+                bp && !bp.connected
+                  ? "⚠ Sem ligação: coloque um poste perto e ligue um cabo dele até um gerador."
+                  : bp && bp.factor <= 0
+                    ? "⚠ Sem energia na rede: o gerador está parado ou falta geração."
+                    : !hasOutlet
+                      ? `⚠ Captando ${fluidLabel} para o reservatório, mas sem saída: encoste um cano nela (o cano pode passar sobre o lago) até um tanque ou máquina.`
+                      : selected.oil >= 20
+                        ? `⚠ Reservatório cheio: a saída está entupida — confira o cano/tanque de destino.`
+                        : `💧 Captando ${fluidLabel} do lago e empurrando pelo cano.`;
+              return (
+                <p className={`mt-1.5 font-mono text-[12.5px] font-bold ${status.startsWith("💧") ? "text-[#8fe388]" : "text-[#ffd970]"}`}>
+                  {status} Reservatório: {selected.oil.toFixed(1)}/20.
+                </p>
+              );
+            })()}
+            {(selected.kind === "tank" || selected.kind === "hydroGenerator" || selected.kind === "oilGenerator" || selected.kind === "nuclearReactor") && (
               <p className="mt-1.5 font-mono text-[12.5px]">
                 {selected.kind === "tank"
                   ? `${selected.fluid === "water" ? "Água" : "Petróleo"} guardado: ${Math.floor(selected.oil)}/200`
@@ -4483,18 +4526,23 @@ export function App() {
                 </p>
               </div>
             )}
-            {selected.kind === "solarPanel" && (
-              <div className="mt-2">
-                <div className="h-2.5 overflow-hidden rounded bg-black/50" aria-label="Geração solar atual">
-                  <div className="h-full bg-[#ffd94a] transition-all" style={{ width: `${Math.round(solarFactor(s) * 100)}%` }} />
+            {selected.kind === "solarPanel" && (() => {
+              const y = power.yieldByGenerator.get(selected.id);
+              const mult = y?.multiplier ?? 1;
+              return (
+                <div className="mt-2">
+                  <div className="h-2.5 overflow-hidden rounded bg-black/50" aria-label="Geração solar atual">
+                    <div className="h-full bg-[#ffd94a] transition-all" style={{ width: `${Math.round(solarFactor(s) * mult * 100)}%` }} />
+                  </div>
+                  <p className="mt-1 font-mono text-[12.5px] text-white/75">
+                    Gerando agora: {Math.round(SOLAR_PEAK_MW * solarFactor(s) * mult * 10) / 10} MW de {Math.round(SOLAR_PEAK_MW * mult * 10) / 10} MW (pico ao meio-dia)
+                    {y && mult < 1 ? ` · rendimento ${yieldPercentText(mult)} — é o ${y.rank}º painel (os 3 primeiros geram 100%; cada extra, metade do anterior)` : ""}
+                    {night ? " · noite: volta ao amanhecer" : s.weatherOn && s.weather.kind === "rain" ? " · chuva reduz um pouco" : ""}
+                    {" "}· baterias guardam o excedente para a noite
+                  </p>
                 </div>
-                <p className="mt-1 font-mono text-[12.5px] text-white/75">
-                  Gerando agora: {Math.round(SOLAR_PEAK_MW * solarFactor(s))} MW de {SOLAR_PEAK_MW} MW (pico ao meio-dia)
-                  {night ? " · noite: volta ao amanhecer" : s.weatherOn && s.weather.kind === "rain" ? " · chuva reduz um pouco" : ""}
-                  {" "}· baterias guardam o excedente para a noite
-                </p>
-              </div>
-            )}
+              );
+            })()}
             {selected.kind === "particleAccelerator" && (
               <p className="mt-1.5 font-mono text-[12.5px] text-[#e8b8f0]">
                 Consome {ACCELERATOR_MW} MW · 1 antimatéria a cada 24s · cada célula = Gerador do vazio a 1.500 MW por 60s
@@ -5508,7 +5556,7 @@ export function App() {
                         {net.overloaded ? <span className="font-bold text-[#ff8589]"> · sobrecarregada (lenta)</span> : net.demand > 0 && net.capacity > 0 ? <span className="text-[#8fe388]"> · ok</span> : null}
                       </p>
                       <p className="font-mono text-[12px] text-white/65">
-                        {net.machineIds.length} máquina(s) · {net.generatorIds.length} gerador(es) · {net.poleIds.length} poste(s)
+                        {net.machineIds.length} máquina(s) · {net.generatorIds.length} gerador(es){net.reducedGeneratorIds.length ? ` (${net.reducedGeneratorIds.length} com rendimento reduzido)` : ""} · {net.poleIds.length} poste(s)
                         {net.solarMw > 0.5 ? ` · ☀ solar ${Math.round(net.solarMw)} MW agora` : ""}
                         {net.storageIds.length ? ` · ${net.storageIds.length} bateria(s), ${Math.floor(net.storageCharge)} guardado${net.discharge > 0 ? `, fornecendo ${Math.round(net.discharge)} MW` : ""}` : ""}
                       </p>
@@ -5521,6 +5569,26 @@ export function App() {
                     </div>
                   ))}
                 </div>
+                {report.generatorCap.length > 0 && (
+                  <div className="mt-2 rounded-lg bg-black/25 px-3 py-2.5">
+                    <p className="text-[13px] font-bold text-white/85">Geração por tipo</p>
+                    <ul className="mt-1 space-y-0.5 font-mono text-[12.5px] text-white/70">
+                      {report.generatorCap.map((g) => (
+                        <li key={g.kind}>
+                          {BUILDING_LABEL[g.kind]}: {g.generating} de {g.total} gerando · {Math.round(g.mw * 10) / 10} MW
+                          {g.diminishing
+                            ? <span className="font-bold text-[#ffd970]"> · {g.reduced} com rendimento reduzido (4º = 50%, 5º = 25%, 6º = 12,5%…)</span>
+                            : g.total > 3
+                              ? " · extras rendem metade do anterior quando gerarem"
+                              : ""}
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-1 text-[12px] leading-snug text-white/55">
+                      Os 3 primeiros de cada tipo geram 100% (somando todas as redes); cada extra gera metade do anterior e consome na mesma proporção. Baterias são armazenamento e não têm redução.
+                    </p>
+                  </div>
+                )}
                 {report.unconnectedMachines > 0 && (
                   <p className="mt-1.5 text-[13px] font-bold text-[#f5a54a]">
                     {report.unconnectedMachines} máquina(s) sem ligação — fora do raio de qualquer poste.
@@ -5644,6 +5712,15 @@ export function App() {
                 <li><b>7 · Vazio</b> — 1.500 MW · o <b>acelerador de partículas</b> consome 180 MW e transforma matéria exótica + cristal + lente em antimatéria (1 a cada 24s); cada célula gera 1.500 MW por 60s no Gerador do vazio, e o Núcleo junta antimatéria, computador quântico e estrutura de aço</li>
               </ul>
               <p className="mt-1.5">
+                <b>Rendimento decrescente:</b> os <b>3 primeiros geradores de cada tipo</b> no mundo todo
+                (somando todas as redes) geram <b>100%</b>; o <b>4º gera 50%</b>, o <b>5º 25%</b>, o
+                <b> 6º 12,5%</b>… cada extra metade do anterior, consumindo combustível na mesma
+                proporção (sem desperdício). Vale para todos os tipos — água, carvão, óleo, solar,
+                combustível, nuclear, fusão e vazio. Para gerar muito mais, o caminho é subir de
+                nível e usar o próximo tipo. <b>Baterias</b> são armazenamento, não geração: não têm
+                redução e várias somam.
+              </p>
+              <p className="mt-1.5">
                 Painel solar + bateria é a dupla calma: o painel sobra de dia, a bateria devolve à noite
                 (N1 no nível 4, N2 no 5, N3 no 6 — cada uma guarda o dobro da anterior).
                 O <b>gelo</b> dos depósitos congelados (mundos novos, bem longe) vai por esteira ao reator:
@@ -5671,7 +5748,7 @@ export function App() {
               <ul className="mt-1.5 list-disc space-y-1 pl-5">
                 <li><b>Esteiras</b> levam itens; versões mais rápidas vêm nos níveis. Se a frente encher, o item desvia pelo ramo do lado.</li>
                 <li><b>Divisor</b> reparte 1→3; <b>Misturador</b> junta 3→1.</li>
-                <li><b>Canos</b> levam água ou petróleo (nunca misturam) para tanques e refinaria. A <b>bomba</b> fica na margem do lago azul e o <b>extrator</b> na margem do lago preto de petróleo.</li>
+                <li><b>Canos</b> levam água ou petróleo (nunca misturam) para tanques e refinaria — e podem passar <b>sobre o lago</b>. A <b>bomba</b> fica na margem ou dentro do lago azul e o <b>extrator</b> na margem ou dentro do lago preto de petróleo; encoste um cano neles até um tanque ou máquina.</li>
                 <li><b>Drone</b> voa com itens entre duas estações de drone.</li>
                 <li><b>Trem</b> (nível 4) leva até 50 itens entre estações ligadas por trilho.</li>
               </ul>
@@ -5733,16 +5810,14 @@ export function App() {
           </p>
           <p className="mt-1 font-mono text-[12.5px] leading-relaxed text-white/65">
             {([
-              ["hydroGenerator", "água", 15], ["generator", "carvão", 30], ["oilGenerator", "óleo", 50], ["solarPanel", "solar", 0],
-              ["fuelGenerator", "combustível", 90], ["nuclearReactor", "nuclear", 250],
-              ["fusionReactor", "fusão", 600], ["voidGenerator", "vazio", 1500],
+              ["hydroGenerator", "água"], ["generator", "carvão"], ["oilGenerator", "óleo"], ["solarPanel", "solar"],
+              ["fuelGenerator", "combustível"], ["nuclearReactor", "nuclear"],
+              ["fusionReactor", "fusão"], ["voidGenerator", "vazio"],
             ] as const)
-              .map(([kind, label, mw]) => {
-                if (kind === "solarPanel") {
-                  return power.solarMw > 0.5 ? `solar ${Math.round(power.solarMw)} MW` : null;
-                }
-                const n = s.buildings.filter((b) => b.kind === kind && b.burnLeft > 0).length;
-                return n > 0 ? `${label} ${n * mw} MW` : null;
+              .map(([kind, label]) => {
+                const g = power.generatorCap.find((c) => c.kind === kind);
+                if (!g || g.mw <= 0.05) return null;
+                return `${label} ${Math.round(g.mw * 10) / 10} MW${g.diminishing ? ` (${g.reduced} reduzido${g.reduced > 1 ? "s" : ""})` : ""}`;
               })
               .filter(Boolean)
               .join(" · ") || "nenhum gerador ligado"}

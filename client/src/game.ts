@@ -365,31 +365,31 @@ export const BUILDING_DESC: Record<BuildingKind, string> = {
   miner: "Coloque sobre um nó de minério e empurra pela saída (seta). N1: 1 item a cada 2s, 5 MW. Melhore no painel: N2 no nível 3 (2× rápido, 9 MW) e N3 no nível 5 (3,5× rápido, 14 MW) — no mesmo lugar, sem perder nada. Nós puros rendem ainda mais.",
   furnace: "Funde minério (ferro, cobre, ouro, titânio) em lingote, pó de minério em lingote de ferro e areia em vidro (3s). Entrada por qualquer lado, saída pela seta. Consome 8 MW.",
   constructor: "Fabrica a receita escolhida no painel: placa, fio, parafuso, estrutura, cristal, circuito, combustível sólido, tecido, ácido, lente, ímã e parafuso de titânio. Saída pela seta. Consome 8 MW.",
-  generator: "Nível 2 de energia: queima carvão de verdade (1 a cada 8s; combustível sólido vale por 3) e gera 30 MW para a rede ligada a ele por cabos. A mineradora tira o carvão do nó e ele chega por esteira, pelo baú (o robô ajudante leva) ou pelo painel — sem carvão entregue, não gera. Ligue um cabo dele até um poste perto das máquinas.",
+  generator: "Nível 2 de energia: queima carvão de verdade (1 a cada 8s; combustível sólido vale por 3) e gera 30 MW para a rede ligada a ele por cabos. A mineradora tira o carvão do nó e ele chega por esteira, pelo baú (o robô ajudante leva) ou pelo painel — sem carvão entregue, não gera. Ligue um cabo dele até um poste perto das máquinas. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
   chest: "Armazena tudo que chega por esteira. O estoque do baú também paga construções.",
   splitter: "Recebe por trás (lado oposto à seta) e reparte igualmente entre frente, esquerda e direita. Ligue esteiras nas 3 saídas.",
   merger: "Recebe por trás, esquerda e direita, e junta tudo numa saída só (a seta).",
   extractor: "Coloque sobre ou na margem de um lago de petróleo (mancha preta brilhante). Bombeia petróleo para canos ou tanques vizinhos. N1: 10 MW; N2 no nível 3 (2× rápido, 16 MW) e N3 no nível 5 (3,5× rápido, 24 MW), melhorando no painel. A bomba d'água acompanha os mesmos níveis.",
   tank: "Guarda até 200 de petróleo. Ligue canos nele para encher e esvaziar.",
   refinery: "Transforma petróleo em plástico, borracha, combustível ou polímero (escolha no painel). Petróleo entra por cano/tanque vizinho, produto sai pela seta. Consome 12 MW.",
-  fuelGenerator: "Nível 4 de energia: queima combustível refinado entregue a ele (1 a cada 20s) e gera 90 MW para a rede de cabos ligada a ele. Recebe por esteira, pelo baú (robô ajudante) ou pelo painel — sem combustível, não gera.",
+  fuelGenerator: "Nível 4 de energia: queima combustível refinado entregue a ele (1 a cada 20s) e gera 90 MW para a rede de cabos ligada a ele. Recebe por esteira, pelo baú (robô ajudante) ou pelo painel — sem combustível, não gera. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
   dronePad: "Drone de carga: itens que chegam por esteira voam até outra estação de drone (até 10 por viagem) e saem pela seta dela. Precisa de 2 estações. Consome 8 MW.",
   delivery: "Entregue os pedidos do painel de Entregas por esteira ou pelo estoque. Sem prazo e sem falha: só recompensa.",
   lamp: "Poste de luz decorativo. Acende sozinho à noite e deixa a base linda.",
   fence: "Cerca decorativa para desenhar caminhos e cercar a fábrica.",
   sign: "Placa decorativa para marcar áreas da fábrica.",
   waterPump: "Coloque na margem ou dentro de um lago de água (azul). Bombeia água para canos ou tanques vizinhos. Consome 3 MW. Energia nível 1: a mais simples.",
-  hydroGenerator: "Nível 1 de energia: na margem ou dentro do lago azul — ou sobre/na margem do poço de água — capta a água direto e gera 15 MW para a rede de cabos ligada a ele. Longe da água, recebe por cano/tanque vizinho (bomba d'água). Ligue um cabo dele até um poste.",
-  oilGenerator: "Nível 3 de energia: na margem ou dentro do lago de petróleo — ou sobre/na margem do poço — capta o petróleo direto e gera 50 MW para a rede de cabos ligada a ele. Longe do lago, queima petróleo cru vindo por cano/tanque (extrator). Acima dele, combustível refinado (90 MW), nuclear, fusão e o vazio.",
+  hydroGenerator: "Nível 1 de energia: na margem ou dentro do lago azul — ou sobre/na margem do poço de água — capta a água direto e gera 15 MW para a rede de cabos ligada a ele. Longe da água, recebe por cano/tanque vizinho (bomba d'água). Ligue um cabo dele até um poste. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
+  oilGenerator: "Nível 3 de energia: na margem ou dentro do lago de petróleo — ou sobre/na margem do poço — capta o petróleo direto e gera 50 MW para a rede de cabos ligada a ele. Longe do lago, queima petróleo cru vindo por cano/tanque (extrator). Acima dele, combustível refinado (90 MW), nuclear, fusão e o vazio. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
   assembler: "Montadora (N5): receitas de 3 ingredientes — liga de titânio, célula de urânio, bateria, fibra de carbono, chip de memória, estrutura de aço e computador quântico. Escolha a receita no painel. Consome 20 MW.",
   advancedAssembler: "Montadora avançada (N7): monta o Núcleo da Fábrica (antimatéria do acelerador de partículas + computador quântico + estrutura de aço), o item final. Consome 35 MW.",
-  nuclearReactor: "Nível 5 de energia: queima 1 célula de urânio por 60s e gera 250 MW para a rede de cabos ligada a ele. Precisa de água de resfriamento por cano/tanque vizinho e deixa 1 resíduo nuclear na saída — leve o resíduo ao Depósito de resíduo. Sem punição, só logística.",
-  fusionReactor: "Nível 6 de energia: queima 1 cristal de energia por 45s e gera 600 MW para a rede de cabos ligada a ele, sem resíduo. Cristais ficam em nós ciano longe da base (neve/pedra). Recebe cristal por esteira ou pelo painel.",
-  voidGenerator: "Nível 7 de energia, o último reator: queima 1 célula de antimatéria (feita no acelerador de partículas) por 60s e gera 1.500 MW para a rede de cabos ligada a ele — energia para a fábrica inteira e sobra. Recebe por esteira ou pelo painel.",
-  accumulator: "Bateria N3, a maior (pesquisa Fusão, nível 6): ligue com cabo na rede, guarda energia quando sobra (até 1.000) e devolve até 120 MW quando aquela rede aperta. Segura os picos da fábrica grande, sem travar nada.",
-  solarPanel: "Pesquisa Energia solar (nível 3): gera até 25 MW no pico do meio-dia, cai no entardecer e zera à noite; chuva reduz um pouco. Sem combustível — ligue um cabo dele até um poste e combine com baterias para a noite.",
-  batteryBank: "Bateria N1 (pesquisa Baterias, nível 4): guarda até 300 de energia excedente (do painel solar de dia ou de qualquer gerador) e devolve até 30 MW quando a rede aperta, como à noite. Ligue com cabo na rede; várias somam. N2 (nível 5) e N3 (nível 6) guardam mais.",
-  batteryBank2: "Bateria N2 (pesquisa Baterias nível 2, nível 5): guarda até 600 de energia excedente e devolve até 60 MW quando a rede aperta — o dobro da N1, com carga mais rápida. Ligue com cabo; várias somam.",
+  nuclearReactor: "Nível 5 de energia: queima 1 célula de urânio por 60s e gera 250 MW para a rede de cabos ligada a ele. Precisa de água de resfriamento por cano/tanque vizinho e deixa 1 resíduo nuclear na saída — leve o resíduo ao Depósito de resíduo. Sem punição, só logística. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
+  fusionReactor: "Nível 6 de energia: queima 1 cristal de energia por 45s e gera 600 MW para a rede de cabos ligada a ele, sem resíduo. Cristais ficam em nós ciano longe da base (neve/pedra). Recebe cristal por esteira ou pelo painel. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
+  voidGenerator: "Nível 7 de energia, o último reator: queima 1 célula de antimatéria (feita no acelerador de partículas) por 60s e gera 1.500 MW para a rede de cabos ligada a ele — energia para a fábrica inteira e sobra. Recebe por esteira ou pelo painel. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
+  accumulator: "Bateria N3, a maior (pesquisa Fusão, nível 6): ligue com cabo na rede, guarda energia quando sobra (até 1.000) e devolve até 120 MW quando aquela rede aperta. Segura os picos da fábrica grande, sem travar nada. Bateria é armazenamento, não geração: não entra no rendimento decrescente dos geradores.",
+  solarPanel: "Pesquisa Energia solar (nível 3): gera até 25 MW no pico do meio-dia, cai no entardecer e zera à noite; chuva reduz um pouco. Sem combustível — ligue um cabo dele até um poste e combine com baterias para a noite. Rendimento decrescente: os 3 primeiros painéis no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… — para gerar muito mais, combine com os outros tipos de energia.",
+  batteryBank: "Bateria N1 (pesquisa Baterias, nível 4): guarda até 300 de energia excedente (do painel solar de dia ou de qualquer gerador) e devolve até 30 MW quando a rede aperta, como à noite. Ligue com cabo na rede; várias somam. N2 (nível 5) e N3 (nível 6) guardam mais. Bateria é armazenamento, não geração: não entra no rendimento decrescente dos geradores.",
+  batteryBank2: "Bateria N2 (pesquisa Baterias nível 2, nível 5): guarda até 600 de energia excedente e devolve até 60 MW quando a rede aperta — o dobro da N1, com carga mais rápida. Ligue com cabo; várias somam. Bateria é armazenamento, não geração: não entra no rendimento decrescente dos geradores.",
   storageTerminal: "Armazém central: guarda tudo que chega por esteira e o estoque paga construções e pesquisas, como um baú gigante organizado.",
   wasteStorage: "Guarda até 500 resíduos nucleares com segurança. Só logística calma: resíduo não machuca ninguém, só precisa de lugar.",
   powerPole: "Poste de energia: máquinas dentro do raio dele (círculo ao posicionar/selecionar) funcionam se o poste estiver ligado por cabos a um gerador. Cabo: arraste de um poste/gerador a outro, alcance de 8 células, 1 fio por célula.",
@@ -564,10 +564,138 @@ export function solarFactor(s: GameState): number {
   else if (s.weatherOn && s.weather.kind === "wind") f *= 1 - 0.05 * Math.min(1, s.weather.intensity);
   return f;
 }
-/** MW this generator is actually feeding its network right now. */
+/** MW this generator would feed its network right now at full yield,
+ *  before the diminishing-returns rule below scales it. */
 export function generatorOutputMw(s: GameState, b: Building): number {
   if (b.kind === "solarPanel") return SOLAR_PEAK_MW * solarFactor(s);
   return generatorGenerating(b) ? generatorMw(b.kind) : 0;
+}
+
+/** Diminishing returns per generator type (Richard's rule, anti-rush):
+ *  the first 3 generators of the SAME type in the whole world (summing
+ *  every network — splitting into separate grids does not bypass it)
+ *  generate 100%; the 4th generates half (50%), the 5th a quarter
+ *  (25%), the 6th 12.5%, and so on — each extra one half of the
+ *  previous, so a type asymptotes below 4 full generators however many
+ *  are built. Generating much more means doing the whole process and
+ *  climbing to the next energy type; different types always sum at
+ *  their own yields. Fuel/fluid consumption scales with the yield (the
+ *  burn cycle stretches by the same factor), so a reduced generator
+ *  wastes nothing — it just burns slower. Batteries are storage, not
+ *  generation — energy they return was generated under this rule — so
+ *  they are NOT reduced and several sum. */
+export const GENERATOR_FULL_YIELD_COUNT = 3;
+
+/** Yield multiplier for the n-th generator of a type (1-based rank). */
+export function generatorYieldMultiplier(rank: number): number {
+  return rank <= GENERATOR_FULL_YIELD_COUNT
+    ? 1
+    : Math.pow(0.5, rank - GENERATOR_FULL_YIELD_COUNT);
+}
+
+/** "50%", "25%", "12,5%", "6,25%"… for panel/report text. */
+export function yieldPercentText(multiplier: number): string {
+  const pct = multiplier * 100;
+  const text = pct >= 1 ? String(Math.round(pct * 100) / 100) : String(Math.round(pct * 1000) / 1000);
+  return `${text.replace(".", ",")}%`;
+}
+
+export interface GeneratorYield {
+  /** 1 = full; 0.5 / 0.25 / 0.125… for the 4th / 5th / 6th of the type */
+  multiplier: number;
+  /** 1-based position among generators of this type in the world */
+  rank: number;
+  /** how many generators of this type exist in the world */
+  total: number;
+}
+
+export interface GeneratorCapEntry {
+  b: Building;
+  /** MW it would generate now at full yield (0 unfuelled / solar night) */
+  output: number;
+  /** its network has a pole, so its energy can reach machines */
+  hasPole: boolean;
+}
+
+/** Yield of every generator, ranked within its type. Ranking:
+ *  generating first (an unfuelled unit never pushes a fuelled one into
+ *  reduced yield), then wired to a pole (an unconnected generator never
+ *  steals a full-yield slot from a connected one), then oldest first —
+ *  stable and predictable. When a full-yield unit stops (out of fuel,
+ *  demolished), the next one is promoted automatically. */
+export function generatorYields(entries: GeneratorCapEntry[]): Map<number, GeneratorYield> {
+  const byKind = new Map<BuildingKind, GeneratorCapEntry[]>();
+  for (const e of entries) {
+    const arr = byKind.get(e.b.kind);
+    if (arr) arr.push(e);
+    else byKind.set(e.b.kind, [e]);
+  }
+  const yields = new Map<number, GeneratorYield>();
+  for (const arr of byKind.values()) {
+    const ranked = [...arr].sort(
+      (a, b2) =>
+        b2.output - a.output ||
+        Number(b2.hasPole) - Number(a.hasPole) ||
+        a.b.id - b2.b.id,
+    );
+    ranked.forEach((e, i) => {
+      const rank = i + 1;
+      yields.set(e.b.id, { multiplier: generatorYieldMultiplier(rank), rank, total: arr.length });
+    });
+  }
+  return yields;
+}
+
+/** Yield of every generator in the world, without the full network
+ *  pass (the sim needs this before ticking generators so reduced units
+ *  burn proportionally slower). Cable graph only: nodes + union-find. */
+export function generatorYieldMap(s: GameState): Map<number, GeneratorYield> {
+  setWorldSeed(s.worldSeed, s.iceWorld); // lake/well checks read this world
+  const nodes = s.buildings.filter((b) => isPowerNode(b.kind));
+  const nodeIndex = new Map<number, number>();
+  nodes.forEach((b, i) => nodeIndex.set(b.id, i));
+  const parent = nodes.map((_, i) => i);
+  const find = (i: number): number => {
+    let root = i;
+    while ((parent[root] ?? root) !== root) root = parent[root] ?? root;
+    let cur = i;
+    while ((parent[cur] ?? cur) !== root) {
+      const next = parent[cur] ?? cur;
+      parent[cur] = root;
+      cur = next;
+    }
+    return root;
+  };
+  for (const cable of s.cables) {
+    const ai = nodeIndex.get(cable.a);
+    const bi = nodeIndex.get(cable.b);
+    if (ai === undefined || bi === undefined) continue;
+    const ra = find(ai);
+    const rb = find(bi);
+    if (ra !== rb) parent[ra] = rb;
+  }
+  const groupHasPole = new Map<number, boolean>();
+  nodes.forEach((b, i) => {
+    if (b.kind === "powerPole" || b.kind === "bigPowerPole") groupHasPole.set(find(i), true);
+  });
+  const entries: GeneratorCapEntry[] = [];
+  nodes.forEach((b, i) => {
+    if (!isGeneratorKind(b.kind)) return;
+    entries.push({ b, output: generatorOutputMw(s, b), hasPole: groupHasPole.get(find(i)) ?? false });
+  });
+  return generatorYields(entries);
+}
+
+/** Per-type generation with diminishing returns, for the panel/report:
+ *  how many of the type exist, how many are generating now, how many of
+ *  those at reduced yield, and the real (scaled) MW. */
+export interface GeneratorCapInfo {
+  kind: BuildingKind;
+  total: number;
+  generating: number;
+  reduced: number;
+  mw: number;
+  diminishing: boolean;
 }
 
 /** Extraction tiers (miner / oil extractor / water pump), upgraded in
@@ -2182,7 +2310,11 @@ export function canPlaceBelt(s: GameState, x: number, y: number): boolean {
 export function canPlacePipe(s: GameState, x: number, y: number): boolean {
   if (!inGrid(x, y) || buildingAt(s, x, y) || beltAt(s, x, y) || railAt(s, x, y)) return false;
   const t = terrainAt(x, y);
-  return t !== "tree" && t !== "water" && t !== "oilLake" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+  // Pipes may run over a lake (water/oil): a pump/extractor standing
+  // inside the lake — a placement the game itself invites — must be able
+  // to reach the shore, or it fills its buffer and can never deliver.
+  // Classic wells and ore nodes stay blocked (nothing to pipe over).
+  return t !== "tree" && oreAt(x, y) === null && t !== "oil" && t !== "waterWell";
 }
 
 export function canPlaceRail(s: GameState, x: number, y: number): boolean {
@@ -2577,6 +2709,8 @@ export interface PowerNetwork {
   nodeIds: number[];
   poleIds: number[];
   generatorIds: number[];
+  /** generators in this network generating at reduced yield (4th+ of type) */
+  reducedGeneratorIds: number[];
   accumulatorIds: number[];
   /** battery banks (N4) in this network */
   batteryIds: number[];
@@ -2615,6 +2749,12 @@ export interface PowerNetworks {
   storageCharge: number;
   solarMw: number;
   unconnectedMachines: number;
+  /** generators generating at reduced yield (4th+ of their type) */
+  reducedGeneratorIds: number[];
+  /** yield (multiplier/rank) of every generator, for panel/report */
+  yieldByGenerator: Map<number, GeneratorYield>;
+  /** per-type generation with diminishing returns, for panel/report */
+  generatorCap: GeneratorCapInfo[];
 }
 
 export function computePowerNetworks(s: GameState): PowerNetworks {
@@ -2653,6 +2793,39 @@ export function computePowerNetworks(s: GameState): PowerNetworks {
   const sortedGroups = [...groups.values()].sort(
     (g1, g2) => Math.min(...g1.map((b) => b.id)) - Math.min(...g2.map((b) => b.id)),
   );
+  // Diminishing returns per type across the WHOLE world (all networks
+  // summed): the 4th generator of a type contributes half its MW here
+  // and burns proportionally slower in the sim, the 5th a quarter, …
+  const capEntries: GeneratorCapEntry[] = [];
+  for (const group of sortedGroups) {
+    const hasPole = group.some((b) => b.kind === "powerPole" || b.kind === "bigPowerPole");
+    for (const b of group) {
+      if (isGeneratorKind(b.kind)) capEntries.push({ b, output: generatorOutputMw(s, b), hasPole });
+    }
+  }
+  const yieldByGenerator = generatorYields(capEntries);
+  const reducedIds = new Set(
+    capEntries
+      .filter((e) => e.output > 0 && (yieldByGenerator.get(e.b.id)?.multiplier ?? 1) < 1)
+      .map((e) => e.b.id),
+  );
+  const generatorCap: GeneratorCapInfo[] = GENERATOR_KINDS.flatMap((kind) => {
+    const ofKind = capEntries.filter((e) => e.b.kind === kind);
+    if (!ofKind.length) return [];
+    const generating = ofKind.filter((e) => e.output > 0);
+    const reduced = generating.filter((e) => reducedIds.has(e.b.id)).length;
+    return [{
+      kind,
+      total: ofKind.length,
+      generating: generating.length,
+      reduced,
+      mw: generating.reduce(
+        (sum, e) => sum + e.output * (yieldByGenerator.get(e.b.id)?.multiplier ?? 1),
+        0,
+      ),
+      diminishing: reduced > 0,
+    }];
+  });
   const networks: PowerNetwork[] = sortedGroups.map((group, i) => {
     let capacity = 0;
     let solarMw = 0;
@@ -2660,7 +2833,7 @@ export function computePowerNetworks(s: GameState): PowerNetworks {
     let storageCharge = 0;
     for (const b of group) {
       if (isGeneratorKind(b.kind)) {
-        const out = generatorOutputMw(s, b);
+        const out = generatorOutputMw(s, b) * (yieldByGenerator.get(b.id)?.multiplier ?? 1);
         capacity += out;
         if (b.kind === "solarPanel") solarMw += out;
       }
@@ -2672,6 +2845,7 @@ export function computePowerNetworks(s: GameState): PowerNetworks {
       nodeIds: group.map((b) => b.id),
       poleIds: group.filter((b) => b.kind === "powerPole" || b.kind === "bigPowerPole").map((b) => b.id),
       generatorIds: group.filter((b) => isGeneratorKind(b.kind)).map((b) => b.id),
+      reducedGeneratorIds: group.filter((b) => reducedIds.has(b.id)).map((b) => b.id),
       accumulatorIds: group.filter((b) => b.kind === "accumulator").map((b) => b.id),
       batteryIds: group.filter((b) => b.kind === "batteryBank" || b.kind === "batteryBank2").map((b) => b.id),
       storageIds: group.filter((b) => isStorageKind(b.kind)).map((b) => b.id),
@@ -2785,6 +2959,9 @@ export function computePowerNetworks(s: GameState): PowerNetworks {
     storageCharge,
     solarMw,
     unconnectedMachines,
+    reducedGeneratorIds: [...reducedIds],
+    yieldByGenerator,
+    generatorCap,
   };
 }
 
@@ -2803,6 +2980,12 @@ export interface PowerInfo {
   networks: PowerNetwork[];
   byBuilding: Map<number, BuildingPower>;
   unconnectedMachines: number;
+  /** generators generating at reduced yield (4th+ of their type) */
+  reducedGeneratorIds: number[];
+  /** yield (multiplier/rank) of every generator, for panel/report */
+  yieldByGenerator: Map<number, GeneratorYield>;
+  /** per-type generation with diminishing returns, for panel/report */
+  generatorCap: GeneratorCapInfo[];
 }
 
 /** Aggregate view (HUD totals, stats) over the separate networks. */
@@ -2819,6 +3002,9 @@ export function powerInfo(s: GameState): PowerInfo {
     networks: nets.networks,
     byBuilding: nets.byBuilding,
     unconnectedMachines: nets.unconnectedMachines,
+    reducedGeneratorIds: nets.reducedGeneratorIds,
+    yieldByGenerator: nets.yieldByGenerator,
+    generatorCap: nets.generatorCap,
   };
 }
 
@@ -3210,6 +3396,8 @@ export interface FactoryReport {
   demand: number;
   unconnectedMachines: number;
   issues: ReportIssue[];
+  /** per-type generation with diminishing returns */
+  generatorCap: GeneratorCapInfo[];
 }
 
 export function factoryReport(s: GameState): FactoryReport {
@@ -3220,7 +3408,18 @@ export function factoryReport(s: GameState): FactoryReport {
     if (g) g.buildings.push(b);
     else groups.set(id, { label, suggestion, buildings: [b] });
   };
+  const reducedSet = new Set(nets.reducedGeneratorIds);
   for (const b of s.buildings) {
+    if (reducedSet.has(b.id)) {
+      const y = nets.yieldByGenerator.get(b.id);
+      add(
+        "reducedYield",
+        "Gerador com rendimento reduzido",
+        `Os 3 primeiros geradores de cada tipo geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… (consumo na mesma proporção, sem desperdício)${y ? ` — este é o ${y.rank}º do tipo, rendendo ${yieldPercentText(y.multiplier)}` : ""}. Para gerar muito mais, combine outro tipo de energia ou suba de nível.`,
+        b,
+      );
+      continue;
+    }
     const demand = consumerDemand(b);
     const bp = nets.byBuilding.get(b.id);
     if (demand > 0 && bp && !bp.connected) {
@@ -3272,7 +3471,7 @@ export function factoryReport(s: GameState): FactoryReport {
       buildingId: null,
     });
   }
-  const order = ["unconnected", "noPower", "hungry", "overload", "outputFull", "blocked", "noInput", "beltSaturated"];
+  const order = ["unconnected", "noPower", "hungry", "reducedYield", "overload", "outputFull", "blocked", "noInput", "beltSaturated"];
   issues.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   return {
     networks: nets.networks,
@@ -3280,6 +3479,7 @@ export function factoryReport(s: GameState): FactoryReport {
     demand: nets.demand,
     unconnectedMachines: nets.unconnectedMachines,
     issues,
+    generatorCap: nets.generatorCap,
   };
 }
 
