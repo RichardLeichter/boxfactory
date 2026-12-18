@@ -3,36 +3,36 @@
 // Only visible cells are drawn, so the bigger biome map stays light.
 
 import {
-  BIG_TANK_CAPACITY,
-  DIR_VEC,
-  GRID_H,
-  GRID_W,
-  ITEM_COLOR,
-  SILO_CAPACITY,
-  biomeAt,
-  buildingCenter,
-  buildingSize,
-  computePowerNetworks,
-  darknessAt,
-  droneChannelColor,
-  droneChannelOf,
-  getIceWorld,
-  getWorldSeed,
-  hash,
-  isPowerNode,
-  lakeDirAt,
-  poleRadius,
-  setWorldSeed,
-  solarFactor,
-  storageCapacity,
-  terrainAt,
-  type Belt,
-  type Building,
-  type BuildingKind,
-  type Dir,
-  type GameState,
-  type ItemId,
-  type Train,
+BIG_TANK_CAPACITY,
+DIR_VEC,
+GRID_H,
+GRID_W,
+ITEM_COLOR,
+SILO_CAPACITY,
+biomeAt,
+buildingCenter,
+buildingSize,
+computePowerNetworks,
+darknessAt,
+droneChannelColor,
+droneChannelOf,
+getIceWorld,
+getWorldSeed,
+hash,
+isPowerNode,
+lakeDirAt,
+poleRadius,
+setWorldSeed,
+solarFactor,
+storageCapacity,
+terrainAt,
+type Belt,
+type Building,
+type BuildingKind,
+type Dir,
+type GameState,
+type ItemId,
+type Train,
 } from "./game";
 
 export interface Ghost {
@@ -58,6 +58,7 @@ export interface BlueprintPreview {
   buildings: Array<{ dx: number; dy: number; kind: BuildingKind; dir: Dir }>;
   belts: Array<{ dx: number; dy: number; dir: Dir; tier: 1 | 2 | 3 | 4; elev?: boolean }>;
   pipes?: Array<{ dx: number; dy: number; elev?: boolean; dir?: Dir }>;
+  rails?: Array<{ dx: number; dy: number }>;
   floors?: Array<{ dx: number; dy: number }>;
   cables?: Array<{ ax: number; ay: number; bx: number; by: number }>;
   /** legacy flag, always false now: pasting lands directly on release */
@@ -97,6 +98,9 @@ export interface DrawOpts {
   /** Building whose long-press options are open: ring + gold output arrow
       so Girar shows the current direction in the world, not just the menu. */
   optionsId: number | null;
+  /** discreet bottleneck badges (saída cheia, esperando, sobrecarga);
+   *  absent = on, like the world default */
+  showBottlenecks?: boolean;
 }
 
 /** Below this cell size the world draws simplified (LOD) so zooming far
@@ -187,6 +191,8 @@ const TERRAIN_BASE: Record<string, string[]> = {
   ice: ["#cfeef8", "#bfe4f2", "#dff5fb"],
   sandNode: ["#e9d08a", "#e3c878", "#f0da9a"],
   sulfur: ["#8a7a4a", "#7d6e42"],
+  bauxite: ["#9a6a52", "#8e5f49"],
+  lithium: ["#cfc49a", "#c2b58a"],
   tree: ["#4f9c34", "#57a639"],
 };
 
@@ -367,7 +373,41 @@ function drawTerrainCell(
     }
     speckle(ctx, x, y, size, gx, gy, ["#fff6d8", "#d4b45e"], 6);
   }
-  if (t === "sulfur") {
+  if (t === "bauxite") {
+    // reddish aluminium ore: rusty lumps with pale speckles
+    ctx.fillStyle = "#8e4630";
+    for (let i = 0; i < 5; i++) {
+      const ox = x + size * (0.22 + hash(gx * 3 + i, gy) * 0.56);
+      const oy = y + size * (0.24 + hash(gx, gy * 3 + i) * 0.52);
+      const r = size * (0.11 + hash(gx + i, gy + i) * 0.08);
+      ctx.beginPath();
+      ctx.arc(ox, oy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#d98a63";
+      ctx.beginPath();
+      ctx.arc(ox - r * 0.3, oy - r * 0.3, r * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#8e4630";
+    }
+  } else if (t === "lithium") {
+    // pale yellow-white lithium crystals
+    for (let i = 0; i < 4; i++) {
+      const ox = x + size * (0.24 + hash(gx * 5 + i, gy) * 0.52);
+      const oy = y + size * (0.26 + hash(gx, gy * 5 + i) * 0.48);
+      const r = size * (0.1 + hash(gx + i * 2, gy + i) * 0.07);
+      ctx.fillStyle = "#efe6b8";
+      ctx.beginPath();
+      ctx.moveTo(ox, oy - r * 1.3);
+      ctx.lineTo(ox + r, oy);
+      ctx.lineTo(ox, oy + r * 1.3);
+      ctx.lineTo(ox - r, oy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "#b3a05e";
+      ctx.lineWidth = Math.max(1, size * 0.03);
+      ctx.stroke();
+    }
+  } else if (t === "sulfur") {
     // sulfur deposit: bright yellow crystals on dull rock
     for (let i = 0; i < 6; i++) {
       const hx = 0.16 + hash(gx * 7 + i, gy * 3) * 0.64;
@@ -1822,6 +1862,128 @@ export function drawItemShape(
       ctx.quadraticCurveTo(cx - u * 0.16, cy + u * 0.02, cx, cy - u * 0.18);
       ctx.fill();
     }
+  } else if (item === "gear") {
+    // toothed gear
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const a2 = a + Math.PI / 8;
+      ctx.lineTo(cx + Math.cos(a) * u * 0.38, cy + Math.sin(a) * u * 0.38);
+      ctx.lineTo(cx + Math.cos(a2) * u * 0.29, cy + Math.sin(a2) * u * 0.29);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#2b2f36";
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 0.13, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (item === "electricMotor") {
+    ctx.fillRect(cx - u * 0.36, cy - u * 0.26, u * 0.56, u * 0.52);
+    ctx.strokeRect(cx - u * 0.36, cy - u * 0.26, u * 0.56, u * 0.52);
+    ctx.strokeStyle = "#e8b23a";
+    ctx.lineWidth = Math.max(1.5, u * 0.06);
+    for (const f of [-0.14, 0, 0.14]) {
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 0.3, cy + u * f);
+      ctx.lineTo(cx + u * 0.14, cy + u * f);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#d8d8de";
+    ctx.fillRect(cx + u * 0.2, cy - u * 0.07, u * 0.2, u * 0.14);
+    ctx.strokeStyle = "rgba(0,0,0,0.45)";
+    ctx.lineWidth = Math.max(1, u * 0.04);
+    ctx.strokeRect(cx + u * 0.2, cy - u * 0.07, u * 0.2, u * 0.14);
+  } else if (item === "microprocessor" || item === "moduleOverclock" || item === "moduleEfficiency") {
+    // chip / module card: pins + glyph (bolt = overclock, leaf-ish arc = efficiency)
+    ctx.fillRect(cx - u * 0.34, cy - u * 0.3, u * 0.68, u * 0.6);
+    ctx.strokeRect(cx - u * 0.34, cy - u * 0.3, u * 0.68, u * 0.6);
+    ctx.strokeStyle = "#ffd94a";
+    ctx.lineWidth = Math.max(1.5, u * 0.05);
+    for (const ox of [-0.2, 0, 0.2]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + ox * u, cy - u * 0.42);
+      ctx.lineTo(cx + ox * u, cy - u * 0.3);
+      ctx.moveTo(cx + ox * u, cy + u * 0.3);
+      ctx.lineTo(cx + ox * u, cy + u * 0.42);
+      ctx.stroke();
+    }
+    if (item === "moduleOverclock") {
+      ctx.fillStyle = "#fff3c4";
+      ctx.beginPath();
+      ctx.moveTo(cx + u * 0.06, cy - u * 0.2);
+      ctx.lineTo(cx - u * 0.12, cy + u * 0.03);
+      ctx.lineTo(cx - u * 0.01, cy + u * 0.03);
+      ctx.lineTo(cx - u * 0.06, cy + u * 0.2);
+      ctx.lineTo(cx + u * 0.12, cy - u * 0.03);
+      ctx.lineTo(cx + u * 0.01, cy - u * 0.03);
+      ctx.closePath();
+      ctx.fill();
+    } else if (item === "moduleEfficiency") {
+      ctx.strokeStyle = "#eaffea";
+      ctx.lineWidth = Math.max(2, u * 0.07);
+      ctx.beginPath();
+      ctx.arc(cx, cy, u * 0.16, Math.PI * 0.15, Math.PI * 1.55);
+      ctx.stroke();
+      ctx.fillStyle = "#eaffea";
+      ctx.beginPath();
+      ctx.arc(cx + u * 0.13, cy - u * 0.13, u * 0.06, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = "#123524";
+      ctx.fillRect(cx - u * 0.15, cy - u * 0.13, u * 0.3, u * 0.26);
+    }
+  } else if (item === "compositeArmor") {
+    // shield plate
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 0.4);
+    ctx.lineTo(cx + u * 0.32, cy - u * 0.24);
+    ctx.lineTo(cx + u * 0.32, cy + u * 0.08);
+    ctx.quadraticCurveTo(cx + u * 0.3, cy + u * 0.3, cx, cy + u * 0.42);
+    ctx.quadraticCurveTo(cx - u * 0.3, cy + u * 0.3, cx - u * 0.32, cy + u * 0.08);
+    ctx.lineTo(cx - u * 0.32, cy - u * 0.24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,0.75)";
+    ctx.lineWidth = Math.max(1.5, u * 0.05);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 0.3);
+    ctx.lineTo(cx, cy + u * 0.3);
+    ctx.stroke();
+  } else if (item === "reprocessedIsotope") {
+    // glowing capsule with atom rings
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "#eaffea";
+    ctx.lineWidth = Math.max(1.2, u * 0.045);
+    for (const rot of [0, Math.PI / 3, (2 * Math.PI) / 3]) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, u * 0.24, u * 0.1, rot, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 0.06, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (item === "silicon" || item === "aluminumIngot") {
+    // wafer / light ingot slab with sheen
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.34, cy + u * 0.22);
+    ctx.lineTo(cx - u * 0.2, cy - u * 0.24);
+    ctx.lineTo(cx + u * 0.34, cy - u * 0.24);
+    ctx.lineTo(cx + u * 0.2, cy + u * 0.22);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,0.8)";
+    ctx.lineWidth = Math.max(1.2, u * 0.045);
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.16, cy + u * 0.1);
+    ctx.lineTo(cx + u * 0.04, cy - u * 0.16);
+    ctx.stroke();
   } else {
     // copper wire / cable coil (cable is thicker and darker)
     ctx.lineWidth = Math.max(2, u * (item === "cable" ? 0.17 : 0.11));
@@ -1983,6 +2145,7 @@ function drawBuilding(
   powered: boolean,
   selected: boolean,
   sun = 0.7,
+  showBottlenecks = true,
 ) {
   const st = BUILDING_STYLE[b.kind];
   if (b.kind === "powerPole" || b.kind === "bigPowerPole") {
@@ -2755,6 +2918,21 @@ function drawBuilding(
     ctx.fillText(b.level === 3 ? "III" : "II", x + size * 0.81, y + size * 0.81);
   }
 
+  if (b.module) {
+    // module chip, top-left: orange bolt = overclock, green arc = efficiency
+    const bx = x + size * 0.15;
+    const by = y + size * 0.15;
+    ctx.fillStyle = b.module === "overclock" ? "#e8762e" : "#3f9e4d";
+    ctx.fillRect(bx - size * 0.11, by - size * 0.11, size * 0.22, size * 0.22);
+    ctx.strokeStyle = "rgba(0,0,0,0.55)";
+    ctx.lineWidth = Math.max(1, size * 0.03);
+    ctx.strokeRect(bx - size * 0.11, by - size * 0.11, size * 0.22, size * 0.22);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `bold ${Math.max(8, size * 0.15)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(b.module === "overclock" ? "»" : "−", bx, by + size * 0.01);
+  }
   if (b.state === "sem ligação") {
     // amber badge with a crossed bolt: no pole/cable reaching this machine
     const bx = x + size * 0.85;
@@ -2801,6 +2979,26 @@ function drawBuilding(
     ctx.beginPath();
     ctx.arc(x + size * 0.85, y + size * 0.15, size * 0.14, 0, Math.PI * 2);
     ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = `bold ${Math.max(9, size * 0.2)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("!", x + size * 0.85, y + size * 0.16);
+  } else if (
+    showBottlenecks &&
+    (b.state === "saída cheia" || b.state === "resíduo aguardando saída" ||
+      b.state === "saídas bloqueadas" || b.state === "saída bloqueada" ||
+      b.state === "esperando ingredientes" || b.state === "sobrecarga: lenta")
+  ) {
+    // amber badge: the line is stuck here (full/blocked output, starved
+    // or slowed by overload) — discreet, one small dot per machine
+    ctx.fillStyle = "#f0a832";
+    ctx.beginPath();
+    ctx.arc(x + size * 0.85, y + size * 0.15, size * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,0.45)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
     ctx.fillStyle = "#fff";
     ctx.font = `bold ${Math.max(9, size * 0.2)}px Verdana, sans-serif`;
     ctx.textAlign = "center";
@@ -4020,7 +4218,10 @@ export function drawWorld(
       }
       const working = b.state === "trabalhando" || b.state === "minerando" || b.state.startsWith("gerando energia") || b.state === "refinando" || b.state.startsWith("bombeando");
       const reduced = b.state.includes("do tipo)");
-      const dot = b.state === "sem ligação" || reduced ? "#f08c2e" : b.state.startsWith("sem ") ? "#e5484d" : working ? "#8fe388" : "rgba(255,255,255,0.55)";
+      const stuck = opts.showBottlenecks !== false &&
+        (b.state.includes("cheia") || b.state.includes("bloquead") ||
+          b.state === "esperando ingredientes" || b.state === "sobrecarga: lenta");
+      const dot = b.state === "sem ligação" || reduced || stuck ? "#f08c2e" : b.state.startsWith("sem ") ? "#e5484d" : working ? "#8fe388" : "rgba(255,255,255,0.55)";
       addRect(dot, p.x + wpx * 0.38, p.y + wpx * 0.38, Math.max(1.2, wpx * 0.24), Math.max(1.2, wpx * 0.24));
       if (b.kind === "dronePad") {
         // pair colour dot so A/B pads read even at whole-map zoom
@@ -4065,7 +4266,7 @@ export function drawWorld(
       if (lifted) ctx.globalAlpha = 0.45;
       const bp = nets?.byBuilding.get(b.id);
       const powered = bp ? bp.factor > 0 : b.burnLeft > 0;
-      drawBuilding(ctx, b, p.x, p.y, cell * footprint, opts.time, powered, b.id === opts.selectedId, solarFactor(s));
+      drawBuilding(ctx, b, p.x, p.y, cell * footprint, opts.time, powered, b.id === opts.selectedId, solarFactor(s), opts.showBottlenecks !== false);
       if (lifted) {
         ctx.globalAlpha = 1;
         ctx.strokeStyle = "rgba(255,217,112,0.9)";
@@ -4721,6 +4922,9 @@ export function drawWorld(
           dir: pp.dir ?? 0, time: opts.time, wx, wy, flowSign: 1,
         });
       }
+    }
+    if (bp.rails?.length) {
+      drawRails(bp.rails.map((r) => ({ x: bp.x + r.dx, y: bp.y + r.dy })), true);
     }
     for (const b of bp.buildings) {
       const bpPos = worldToScreen(s, w, h, bp.x + b.dx, bp.y + b.dy);

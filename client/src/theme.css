@@ -303,6 +303,23 @@ html[data-tab-hidden="1"] .logo-furnace-glow {
   .hotbar-anim { animation: none; }
 }
 
+/* Inventário criativo: grade rolável limpa, barra fina e discreta */
+.creative-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+  overscroll-behavior: contain;
+}
+.creative-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.creative-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.25);
+  border-radius: 3px;
+}
+.creative-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 /* Controle: botão focado na navegação por D-pad/analógico nos menus */
 .pad-focus {
   outline: 3px solid #ffc93c !important;

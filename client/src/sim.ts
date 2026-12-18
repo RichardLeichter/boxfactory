@@ -2,63 +2,64 @@
 // Per-tick lookup maps keep hundreds of belts/items cheap on a phone.
 
 import {
-  SOLAR_PEAK_MW,
-  BIG_TANK_CAPACITY,
-  ROBOT_HOME,
-  SILO_CAPACITY,
-  STATION_CAPACITY,
-  TRAIN_CAPACITY,
-  ACCELERATOR_RECIPES,
-  ADVANCED_RECIPES,
-  ARC_FURNACE_RECIPES,
-  ASSEMBLER_RECIPES,
-  CONSTRUCTOR_RECIPES,
-  CRUSHER_RECIPES,
-  DIR_VEC,
-  FURNACE_RECIPES,
-  PIPE_CAPACITY,
-  REFINERY_RECIPES,
-  TANK_CAPACITY,
-  VOID_BURN_SECONDS,
-  accepts,
-  buildingById,
-  buildingCells,
-  buildingCenter,
-  computePowerNetworks,
-  countDelivery,
-  droneChannelOf,
-  extractorSpeed,
-  deliver,
-  firstItem,
-  fluidGeneratorAtSource,
-  fluidSourcePurity,
-  generatorYieldMap,
-  getIceWorld,
-  getWorldSeed,
-  makeRobot,
-  minerIntervalFor,
-  returnToCentral,
-  nodePurity,
-  robotLimit,
-  setWorldSeed,
-  solarFactor,
-  takeFromCentralNetwork,
-  yieldPercentText,
-  chargeStorageUnits,
-  dischargeStorageUnits,
-  storageCapacity,
-  terrainAt,
-  totalOf,
-  type Belt,
-  type Building,
-  type BuildingKind,
-  type Dir,
-  type GameState,
-  type GeneratorYield,
-  type ItemId,
-  type Recipe,
-  type Robot,
-  type Train,
+SOLAR_PEAK_MW,
+BIG_TANK_CAPACITY,
+ROBOT_HOME,
+SILO_CAPACITY,
+STATION_CAPACITY,
+TRAIN_CAPACITY,
+ACCELERATOR_RECIPES,
+ADVANCED_RECIPES,
+ARC_FURNACE_RECIPES,
+ASSEMBLER_RECIPES,
+CONSTRUCTOR_RECIPES,
+CRUSHER_RECIPES,
+DIR_VEC,
+FURNACE_RECIPES,
+PIPE_CAPACITY,
+REFINERY_RECIPES,
+TANK_CAPACITY,
+VOID_BURN_SECONDS,
+accepts,
+buildingById,
+buildingCells,
+buildingCenter,
+computePowerNetworks,
+countDelivery,
+droneChannelOf,
+extractorSpeed,
+deliver,
+firstItem,
+fluidGeneratorAtSource,
+fluidSourcePurity,
+generatorYieldMap,
+getIceWorld,
+getWorldSeed,
+makeRobot,
+minerIntervalFor,
+moduleSpeedFactor,
+returnToCentral,
+nodePurity,
+robotLimit,
+setWorldSeed,
+solarFactor,
+takeFromCentralNetwork,
+yieldPercentText,
+chargeStorageUnits,
+dischargeStorageUnits,
+storageCapacity,
+terrainAt,
+totalOf,
+type Belt,
+type Building,
+type BuildingKind,
+type Dir,
+type GameState,
+type GeneratorYield,
+type ItemId,
+type Recipe,
+type Robot,
+type Train,
 } from "./game";
 
 export interface SimEvents {
@@ -73,7 +74,13 @@ export interface SimEvents {
 // miner seconds-per-item come from minerIntervalFor (game.ts): common
 // ores 2s, higher-level nodes progressively slower
 const BURN_TIME = 8;
-export const BELT_SPEED: Record<1 | 2 | 3 | 4, number> = { 1: 1.4, 2: 2.8, 3: 4.2, 4: 6.3 }; // cells/s
+/** Belt throughput in items/s, by tier. Saturated items ride with an
+ *  effective ~0.56-cell spacing (entry busy until t>=0.55, spawned at
+ *  t=0.05, 0.45 in-cell gap), so cell speed = rate x ~0.56 gives a
+ *  saturated throughput of 1 / 2.5 / 5 / 10 items/s (verified
+ *  headless with a warmed-up saturated line). */
+export const BELT_RATE: Record<1 | 2 | 3 | 4, number> = { 1: 1, 2: 2.5, 3: 5, 4: 10 };
+export const BELT_SPEED: Record<1 | 2 | 3 | 4, number> = { 1: 0.56, 2: 1.4, 3: 2.8, 4: 6 }; // cells/s
 /** Buildings farther than this from the camera simulate in 0.5s batches. */
 export const NEAR_RADIUS = 42;
 const DAY_LENGTH = 240; // seconds per full day/night cycle
@@ -227,7 +234,7 @@ function tickMiner(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: num
   }
   b.state = factor < 1 ? "sobrecarga: lenta" : "minerando";
   const interval = minerIntervalFor(b.resource);
-  b.progress += dt * factor * nodePurity(b.x, b.y) * extractorSpeed(b.level);
+  b.progress += dt * factor * nodePurity(b.x, b.y) * extractorSpeed(b.level) * moduleSpeedFactor(b);
   if (b.progress >= interval) {
     b.progress -= interval;
     b.output[b.resource] = (b.output[b.resource] ?? 0) + 1;
@@ -238,7 +245,10 @@ function tickMiner(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: num
 
 function pickRecipe(b: Building, recipes: Recipe[]): Recipe | null {
   if (b.recipe) {
-    return recipes.find((r) => r.out === b.recipe) ?? null;
+    const variants = recipes.filter((r) => r.out === b.recipe);
+    return variants.find((r) =>
+      Object.entries(r.inputs).every(([k, v]) => (b.input[k as ItemId] ?? 0) >= (v ?? 0)),
+    ) ?? variants[0] ?? null;
   }
   // automatic: first recipe whose inputs are all present
   for (const r of recipes) {
@@ -277,28 +287,43 @@ function tickCrafter(
       b.state = noPower;
       return;
     }
+    // accelerator exception: below 100% supply it does not even start
+    // (ingredients stay in the buffer, nothing is consumed or lost)
+    if (b.kind === "particleAccelerator" && factor < 1) {
+      b.state = "aguardando 100% de energia";
+      return;
+    }
     for (const [k, v] of Object.entries(recipe.inputs)) {
       b.input[k as ItemId] = (b.input[k as ItemId] ?? 0) - (v ?? 0);
     }
     b.crafting = recipe.out;
+    b.craftingRecipeId = recipe.id ?? recipe.out;
     b.progress = 0;
   }
   if (factor <= 0) {
     b.state = noPower;
     return;
   }
-  const recipe = recipes.find((r) => r.out === b.crafting);
+  if (b.kind === "particleAccelerator" && factor < 1) {
+    // brownout pauses the collision: progress and ingredients preserved
+    b.state = "aguardando 100% de energia";
+    return;
+  }
+  const recipe = recipes.find((r) => (r.id ?? r.out) === b.craftingRecipeId)
+    ?? recipes.find((r) => r.out === b.crafting);
   if (!recipe) {
     b.crafting = null;
+    b.craftingRecipeId = null;
     b.progress = 0;
     return;
   }
   b.state = factor < 1 ? "sobrecarga: lenta" : "trabalhando";
-  b.progress += dt * factor * (b.level === 2 ? 2 : 1);
+  b.progress += dt * factor * (b.level === 2 ? 2 : 1) * moduleSpeedFactor(b);
   if (b.progress >= recipe.time) {
     b.output[recipe.out] = (b.output[recipe.out] ?? 0) + recipe.n;
     countProduce(s, ev, recipe.out, recipe.n);
     b.crafting = null;
+    b.craftingRecipeId = null;
     b.progress = 0;
     tryPush(s, ev, idx, b);
   }
@@ -414,7 +439,7 @@ function tickExtractor(s: GameState, idx: Index, b: Building, dt: number, factor
     b.state = factor < 1 ? "sobrecarga: lenta" : fluid === "water" ? "bombeando água" : "bombeando petróleo";
   }
   if (b.oil >= 20) return;
-  b.progress += dt * factor * fluidSourcePurity(b.x, b.y, fluid) * extractorSpeed(b.level);
+  b.progress += dt * factor * fluidSourcePurity(b.x, b.y, fluid) * extractorSpeed(b.level) * moduleSpeedFactor(b);
   if (b.progress >= 2) {
     b.progress -= 2;
     b.oil = Math.min(20, b.oil + 1);
@@ -425,29 +450,53 @@ function tickRefinery(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
   tryPush(s, ev, idx, b);
   const recipe = REFINERY_RECIPES.find((r) => r.out === (b.recipe ?? "plastic")) ?? REFINERY_RECIPES[0]!;
   if (!b.crafting) {
-    // pull oil from neighbouring pipes/tanks into the intake buffer
+    // switching product with the wrong fluid buffered: drain it back
+    // into neighbouring pipes/tanks first, never mix or delete it
+    if (b.fluid && b.fluid !== recipe.fluid && b.oil > 0.001) {
+      for (const t of adjacentPipes(s, idx, b, b.fluid)) {
+        if (b.oil <= 0.001) break;
+        const move = Math.min(b.oil, oilCapOf(t) - t.oil, 8 * dt + 0.5);
+        if (move > 0) { b.oil -= move; t.oil += move; t.fluid = b.fluid; }
+      }
+      if (b.oil > 0.001) { b.state = "esvaziando fluido anterior"; return; }
+    }
+    b.fluid = recipe.fluid;
+    // pull fluid from neighbouring pipes/tanks into the intake buffer
     if (b.oil < recipe.oil) {
-      for (const t of adjacentPipes(s, idx, b, "oil")) {
+      for (const t of adjacentPipes(s, idx, b, recipe.fluid)) {
         if (b.oil >= recipe.oil) break;
         const move = Math.min(t.oil, recipe.oil - b.oil, 8 * dt + 0.5);
         if (move > 0) { t.oil -= move; b.oil += move; if (t.oil <= 0.001) t.fluid = null; }
       }
     }
-    if (b.oil < recipe.oil) { b.state = "sem petróleo"; return; }
+    if (b.oil < recipe.oil) { b.state = recipe.fluid === "water" ? "sem água" : "sem petróleo"; return; }
+    const itemInputs = Object.entries(recipe.inputs ?? {});
+    if (itemInputs.some(([k, v]) => (b.input[k as ItemId] ?? 0) < (v ?? 0))) {
+      b.state = "esperando ingredientes";
+      return;
+    }
     if (factor <= 0) { b.state = noPower; return; }
     if (totalOf(b.output) >= 20) { b.state = "saída cheia"; return; }
     b.oil -= recipe.oil;
+    for (const [k, v] of itemInputs) b.input[k as ItemId] = (b.input[k as ItemId] ?? 0) - (v ?? 0);
     b.crafting = recipe.out;
+    b.craftingRecipeId = recipe.out;
     b.progress = 0;
   }
   if (factor <= 0) { b.state = noPower; return; }
   const cur = REFINERY_RECIPES.find((r) => r.out === b.crafting) ?? recipe;
   b.state = factor < 1 ? "sobrecarga: lenta" : "refinando";
-  b.progress += dt * factor;
+  b.progress += dt * factor * (b.level === 2 ? 2 : 1) * moduleSpeedFactor(b);
   if (b.progress >= cur.time) {
     b.output[cur.out] = (b.output[cur.out] ?? 0) + cur.n;
     countProduce(s, ev, cur.out, cur.n);
+    if (cur.byproduct) {
+      const bn = cur.byproductN ?? 1;
+      b.output[cur.byproduct] = (b.output[cur.byproduct] ?? 0) + bn;
+      countProduce(s, ev, cur.byproduct, bn);
+    }
     b.crafting = null;
+    b.craftingRecipeId = null;
     b.progress = 0;
     tryPush(s, ev, idx, b);
   }

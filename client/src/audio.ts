@@ -52,6 +52,132 @@ const MACHINE_VOICE: Record<string, { voice: string; radius: number; base: numbe
   particleAccelerator: { voice: "reactor", radius: 12, base: 0.030 },
 };
 
+
+/** Soundtrack context: what the world is doing right now, so the
+ *  rotation can lean toward a fitting track without being predictable. */
+export interface MusicContext {
+  night: boolean;
+  rain: boolean;
+  level: number;
+}
+
+export interface MusicTrack {
+  id: string;
+  name: string;
+  /** seconds per bar (tempo) */
+  barDur: number;
+  /** pad chords as MIDI notes, one per bar, cycling */
+  chords: number[][];
+  /** pentatonic pluck notes (MIDI) */
+  scale: number[];
+  pattern: number[];
+  /** pluck steps (in 1.2s units) on even / odd bars — density */
+  stepsEven: number[];
+  stepsOdd: number[];
+  padGain: number;
+  pluckGain: number;
+  pluckType: OscillatorType;
+  /** soft echo after each pluck (rain drops) */
+  echo?: boolean;
+  /** pad detune in cents for a shimmering double voice */
+  detune?: number;
+}
+
+/** Six calm procedural tracks. "Tarde produtiva" is the original
+ *  soundtrack; the others vary key, tempo, density and timbre. */
+export const MUSIC_TRACKS: MusicTrack[] = [
+  {
+    id: "manha", name: "Manhã na fábrica", barDur: 4.4,
+    chords: [[48, 55, 59, 64], [45, 52, 55, 60], [41, 48, 52, 57], [43, 50, 55, 59]],
+    scale: [72, 74, 76, 79, 81], pattern: [0, 2, 4, 3, 1, 4, 2, 0],
+    stepsEven: [0, 2], stepsOdd: [1, 3],
+    padGain: 0.019, pluckGain: 0.013, pluckType: "triangle",
+  },
+  {
+    id: "tarde", name: "Tarde produtiva", barDur: 4.8,
+    chords: [[45, 48, 52, 55], [41, 45, 48, 52], [48, 52, 55, 59], [43, 47, 50, 52]],
+    scale: [69, 72, 74, 76, 79], pattern: [0, 2, 4, 3, 1, 4, 2, 0],
+    stepsEven: [0, 2], stepsOdd: [1, 3],
+    padGain: 0.020, pluckGain: 0.013, pluckType: "triangle",
+  },
+  {
+    id: "entardecer", name: "Entardecer dourado", barDur: 5.2,
+    chords: [[50, 54, 57, 61], [47, 50, 54, 57], [43, 47, 50, 54], [45, 49, 52, 54]],
+    scale: [66, 69, 71, 74, 76], pattern: [4, 2, 0, 1, 3, 2, 4, 1],
+    stepsEven: [0, 2], stepsOdd: [1, 3],
+    padGain: 0.020, pluckGain: 0.012, pluckType: "sine",
+  },
+  {
+    id: "noite", name: "Noite tranquila", barDur: 6.0,
+    chords: [[40, 47, 52, 54], [43, 48, 52, 59], [45, 48, 52, 55], [47, 50, 54, 57]],
+    scale: [64, 67, 69, 71, 74], pattern: [0, 2, 1, 3, 2, 4, 1, 0],
+    stepsEven: [1], stepsOdd: [2],
+    padGain: 0.016, pluckGain: 0.011, pluckType: "sine",
+  },
+  {
+    id: "chuva", name: "Chuva leve", barDur: 5.0,
+    chords: [[41, 45, 48, 52], [45, 48, 52, 55], [50, 53, 57, 60], [48, 52, 55, 59]],
+    scale: [65, 67, 69, 72, 74], pattern: [2, 0, 3, 1, 4, 2, 1, 3],
+    stepsEven: [0, 1, 3], stepsOdd: [1, 2],
+    padGain: 0.017, pluckGain: 0.011, pluckType: "sine", echo: true,
+  },
+  {
+    id: "vazio", name: "Tema do vazio", barDur: 6.4,
+    chords: [[33, 45, 52, 59], [41, 48, 52, 59], [36, 48, 55, 62], [43, 50, 57, 59]],
+    scale: [76, 79, 81, 84], pattern: [0, 2, 1, 3, 2, 0, 3, 1],
+    stepsEven: [2], stepsOdd: [],
+    padGain: 0.018, pluckGain: 0.010, pluckType: "sine", detune: 5,
+  },
+];
+
+export function musicTrack(id: string): MusicTrack {
+  return MUSIC_TRACKS.find((t) => t.id === id) ?? MUSIC_TRACKS[1]!;
+}
+
+/** How strongly each track fits the moment. Day leans bright, night
+ *  leans quiet, rain calls its own track, the endgame hears the void —
+ *  but every track keeps a chance, so rotation never feels scripted. */
+export function trackWeights(ctx: MusicContext): Record<string, number> {
+  return {
+    manha: ctx.night ? 0.35 : 1.5,
+    tarde: ctx.night ? 0.6 : 1.4,
+    entardecer: ctx.night ? 0.8 : 1.1,
+    noite: ctx.night ? 3 : 0.45,
+    chuva: ctx.rain ? 3.5 : 0.7,
+    vazio: (ctx.level >= 6 ? 2.2 : 0.35) * (ctx.night ? 1.5 : 1),
+  };
+}
+
+/** Weighted pick of the next track — never the one already playing,
+ *  so the same track never repeats back to back. Pure/testable. */
+export function pickNextTrack(
+  currentId: string,
+  ctx: MusicContext,
+  rng: () => number = Math.random,
+): string {
+  const weights = trackWeights(ctx);
+  const pool = MUSIC_TRACKS.filter((t) => t.id !== currentId);
+  const total = pool.reduce((n, t) => n + (weights[t.id] ?? 1), 0);
+  let roll = rng() * total;
+  for (const t of pool) {
+    roll -= weights[t.id] ?? 1;
+    if (roll <= 0) return t.id;
+  }
+  return pool[pool.length - 1]!.id;
+}
+
+/** Mode "auto" rotates; a track id pins that favorite. Unknown modes
+ *  (old saves) fall back to auto. */
+export function resolveNextTrack(
+  mode: string,
+  currentId: string,
+  ctx: MusicContext,
+  rng: () => number = Math.random,
+): string {
+  if (MUSIC_TRACKS.some((t) => t.id === mode)) return mode;
+  return pickNextTrack(currentId, ctx, rng);
+}
+
 class GameAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -64,6 +190,22 @@ class GameAudio {
   private voices = new Map<string, { gain: GainNode; lfoDepth?: GainNode; lfo?: OscillatorNode }>();
   enabled = true;
   volume = 0.7;
+  /** calm procedural soundtrack: soft pads + sparse plucks, own gain */
+  musicOn = true;
+  musicVolume = 0.35;
+  private musicGain: GainNode | null = null;
+  private musicTimer: number | null = null;
+  private nextBarAt = 0;
+  /** "auto" rotates through MUSIC_TRACKS; a track id pins a favorite */
+  musicMode = "auto";
+  private musicCtx: MusicContext = { night: false, rain: false, level: 1 };
+  private currentTrackId = "";
+  private pendingTrackId: string | null = null;
+  private barInTrack = 0;
+  private barsLeft = 0;
+  /** per-track gain so a switch can crossfade old notes out, new in */
+  private trackGain: GainNode | null = null;
+  onTrackChange: ((id: string, name: string) => void) | null = null;
 
   /** Call from any pointer/key handler; safe to call repeatedly. */
   unlock() {
@@ -110,6 +252,17 @@ class GameAudio {
       this.humOsc.start();
       humOsc2.start();
       this.buildAmbient();
+      this.musicGain = this.ctx.createGain();
+      this.musicGain.gain.value = this.musicOn ? this.musicVolume * 0.5 : 0;
+      const musicFilter = this.ctx.createBiquadFilter();
+      musicFilter.type = "lowpass";
+      musicFilter.frequency.value = 2400;
+      this.musicGain.connect(musicFilter);
+      musicFilter.connect(this.master);
+      this.trackGain = this.ctx.createGain();
+      this.trackGain.gain.value = 1;
+      this.trackGain.connect(this.musicGain);
+      this.startMusic();
     } catch {
       this.ctx = null;
     }
@@ -272,6 +425,162 @@ class GameAudio {
     if (this.ctx && this.master && this.enabled) {
       this.master.gain.setTargetAtTime(this.volume * 0.42, this.ctx.currentTime, 0.05);
     }
+  }
+
+  /** Soundtrack toggle + its own volume (master mute/volume still rule
+   *  everything). Starts only once the context exists — i.e. after the
+   *  first touch, per autoplay rules. `mode` is "auto" (rotation) or a
+   *  favorite track id; choosing a favorite crossfades to it at once. */
+  setMusic(on: boolean, volume: number, mode = "auto") {
+    this.musicOn = on;
+    this.musicVolume = Math.min(1, Math.max(0, volume));
+    const modeChanged = mode !== this.musicMode;
+    this.musicMode = mode;
+    if (this.ctx && this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(
+        on ? this.musicVolume * 0.5 : 0, this.ctx.currentTime, 0.6,
+      );
+      if (on) this.startMusic();
+      if (on && modeChanged && MUSIC_TRACKS.some((t) => t.id === mode) && mode !== this.currentTrackId) {
+        this.skipTo(mode);
+      }
+    }
+  }
+
+  /** World context for the rotation weights (called with the ambient
+   *  update, a few times a second). */
+  setMusicContext(ctx: MusicContext) {
+    this.musicCtx = ctx;
+  }
+
+  currentTrack(): MusicTrack {
+    return musicTrack(this.pendingTrackId ?? this.currentTrackId);
+  }
+
+  /** Manual skip: crossfade to another track right away (never the
+   *  same one). Returns the incoming track's name for the toast. */
+  skipTrack(): string {
+    const next = pickNextTrack(this.currentTrackId, this.musicCtx);
+    this.skipTo(next);
+    return musicTrack(next).name;
+  }
+
+  private skipTo(id: string) {
+    this.pendingTrackId = id;
+    this.barsLeft = 0;
+    if (this.ctx) {
+      // pull the next bar close; already-scheduled notes of the old
+      // track fade out under the crossfade instead of cutting off
+      this.nextBarAt = Math.min(this.nextBarAt, this.ctx.currentTime + 0.25);
+      if (this.musicOn && this.enabled) this.startMusic();
+    }
+  }
+
+  private startMusic() {
+    if (!this.ctx || !this.musicGain || this.musicTimer !== null) return;
+    if (!this.currentTrackId) {
+      this.currentTrackId = this.pendingTrackId
+        ?? resolveNextTrack(this.musicMode, "", this.musicCtx);
+      this.pendingTrackId = null;
+      this.barsLeft = 8;
+      this.onTrackChange?.(this.currentTrackId, musicTrack(this.currentTrackId).name);
+    }
+    this.nextBarAt = this.ctx.currentTime + 0.4;
+    const tickMusic = () => {
+      if (!this.ctx || !this.musicGain) return;
+      // schedule ~1 bar ahead; when off, keep the clock honest so
+      // turning it back on never bursts a backlog of notes
+      while (this.nextBarAt < this.ctx.currentTime + 5) {
+        if (this.musicOn && this.enabled) this.scheduleNextBar();
+        else this.nextBarAt += musicTrack(this.currentTrackId).barDur;
+      }
+    };
+    tickMusic();
+    this.musicTimer = window.setInterval(tickMusic, 900);
+  }
+
+  /** Bars per play before rotating (~35–50s depending on the track). */
+  private static BARS_PER_TRACK = 8;
+
+  private scheduleNextBar() {
+    if (this.barsLeft <= 0) this.switchTrackAt(this.nextBarAt);
+    const track = musicTrack(this.currentTrackId);
+    this.scheduleBar(track, this.barInTrack, this.nextBarAt);
+    this.nextBarAt += track.barDur;
+    this.barInTrack += 1;
+    this.barsLeft -= 1;
+  }
+
+  /** Move to the next track at time `at` with a ~3s crossfade: the old
+   *  track's gain ramps down (its last pads ring out), the new one
+   *  ramps up. A pinned favorite just keeps looping, no fade. */
+  private switchTrackAt(at: number) {
+    const next = this.pendingTrackId
+      ?? resolveNextTrack(this.musicMode, this.currentTrackId, this.musicCtx);
+    this.pendingTrackId = null;
+    this.barsLeft = GameAudio.BARS_PER_TRACK;
+    if (next === this.currentTrackId) return;
+    this.currentTrackId = next;
+    this.barInTrack = 0;
+    if (this.ctx && this.musicGain && this.trackGain) {
+      const old = this.trackGain;
+      const fresh = this.ctx.createGain();
+      fresh.gain.setValueAtTime(0.0001, at);
+      fresh.gain.exponentialRampToValueAtTime(1, at + 3.2);
+      fresh.connect(this.musicGain);
+      old.gain.cancelScheduledValues(at);
+      old.gain.setValueAtTime(Math.max(old.gain.value, 0.0001), at);
+      old.gain.exponentialRampToValueAtTime(0.0001, at + 3.2);
+      window.setTimeout(() => old.disconnect(), 4500);
+      this.trackGain = fresh;
+    }
+    // announce when the fade actually starts, not when scheduled
+    const delay = this.ctx ? Math.max(0, (at - this.ctx.currentTime) * 1000) : 0;
+    window.setTimeout(() => {
+      if (this.currentTrackId === next) this.onTrackChange?.(next, musicTrack(next).name);
+    }, delay);
+  }
+
+  /** One slow bar of a track: warm pad chord + sparse pentatonic
+   *  plucks, all very quiet under the factory. */
+  private scheduleBar(track: MusicTrack, bar: number, at: number) {
+    const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
+    const chord = track.chords[bar % track.chords.length] ?? track.chords[0]!;
+    for (const midi of chord) {
+      this.musicNote(mtof(midi), at, track.barDur + 0.8, track.padGain, "sine", 1.4);
+      if (track.detune) {
+        this.musicNote(mtof(midi), at, track.barDur + 0.8, track.padGain * 0.55, "sine", 1.8, track.detune);
+      }
+    }
+    const steps = bar % 2 === 0 ? track.stepsEven : track.stepsOdd;
+    for (const step of steps) {
+      const idx = track.pattern[(bar * 2 + step) % track.pattern.length] ?? 0;
+      const midi = track.scale[idx % track.scale.length] ?? 69;
+      const when = at + step * 1.2 + 0.6;
+      this.musicNote(mtof(midi), when, 1.8, track.pluckGain, track.pluckType, 0.03);
+      if (track.echo) {
+        this.musicNote(mtof(midi), when + 0.38, 1.4, track.pluckGain * 0.45, "sine", 0.03);
+      }
+    }
+  }
+
+  private musicNote(
+    freq: number, at: number, dur: number, gain: number,
+    type: OscillatorType, attack: number, detuneCents = 0,
+  ) {
+    if (!this.ctx || !this.trackGain) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.value = freq;
+    if (detuneCents) osc.detune.value = detuneCents;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(gain, at + attack);
+    g.gain.setTargetAtTime(0.0001, at + Math.max(attack, dur - 1.2), 0.5);
+    osc.connect(g);
+    g.connect(this.trackGain);
+    osc.start(at);
+    osc.stop(at + dur + 0.5);
   }
 
   /** activeMachines 0..many, powered 0..1 */
