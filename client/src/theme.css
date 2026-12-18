@@ -270,3 +270,18 @@ html[data-tab-hidden="1"] .logo-furnace-glow {
   outline: 3px solid #ffc93c !important;
   outline-offset: 2px;
 }
+
+/* Escala suave da interface em telas maiores (tablet/PC/TV): textos e
+   caixas um pouco maiores, proporcional, sem exagero. Só superfícies de
+   interface levam .ui-scale (HUD, missão, hotbar, painéis, menus, tela
+   inicial); o canvas do mapa fica de fora para o toque/clique continuar
+   exato em qualquer tela. Celular (<768px) não muda nada. */
+@media (min-width: 768px) {
+  .ui-scale { zoom: 1.06; }
+}
+@media (min-width: 1100px) {
+  .ui-scale { zoom: 1.12; }
+}
+@media (min-width: 1700px) {
+  .ui-scale { zoom: 1.2; }
+}

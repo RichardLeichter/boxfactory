@@ -1,7 +1,7 @@
 // Service worker da versão pública: HTML sempre da rede primeiro (versão
 // nova nunca fica presa em cache velho); assets com hash ficam em cache
 // para abrir offline depois da primeira visita.
-const VERSION = "boxfactory-v9-solar-itens-final";
+const VERSION = "boxfactory-v10-missao-geradores";
 const CACHE = `boxfactory-${VERSION}`;
 
 self.addEventListener("install", (event) => {

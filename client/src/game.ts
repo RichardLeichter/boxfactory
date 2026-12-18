@@ -365,22 +365,22 @@ export const BUILDING_DESC: Record<BuildingKind, string> = {
   miner: "Coloque sobre um nó de minério e empurra pela saída (seta). N1: 1 item a cada 2s, 5 MW. Melhore no painel: N2 no nível 3 (2× rápido, 9 MW) e N3 no nível 5 (3,5× rápido, 14 MW) — no mesmo lugar, sem perder nada. Nós puros rendem ainda mais.",
   furnace: "Funde minério (ferro, cobre, ouro, titânio) em lingote, pó de minério em lingote de ferro e areia em vidro (3s). Entrada por qualquer lado, saída pela seta. Consome 8 MW.",
   constructor: "Fabrica a receita escolhida no painel: placa, fio, parafuso, estrutura, cristal, circuito, combustível sólido, tecido, ácido, lente, ímã e parafuso de titânio. Saída pela seta. Consome 8 MW.",
-  generator: "Nível 2 de energia: queima carvão (1 a cada 8s; combustível sólido vale por 3) e gera 30 MW para a rede ligada a ele por cabos. Ligue um cabo dele até um poste perto das máquinas. Recebe carvão por esteira, pelo painel ou pelo robô ajudante.",
+  generator: "Nível 2 de energia: queima carvão de verdade (1 a cada 8s; combustível sólido vale por 3) e gera 30 MW para a rede ligada a ele por cabos. A mineradora tira o carvão do nó e ele chega por esteira, pelo baú (o robô ajudante leva) ou pelo painel — sem carvão entregue, não gera. Ligue um cabo dele até um poste perto das máquinas.",
   chest: "Armazena tudo que chega por esteira. O estoque do baú também paga construções.",
   splitter: "Recebe por trás (lado oposto à seta) e reparte igualmente entre frente, esquerda e direita. Ligue esteiras nas 3 saídas.",
   merger: "Recebe por trás, esquerda e direita, e junta tudo numa saída só (a seta).",
   extractor: "Coloque sobre ou na margem de um lago de petróleo (mancha preta brilhante). Bombeia petróleo para canos ou tanques vizinhos. N1: 10 MW; N2 no nível 3 (2× rápido, 16 MW) e N3 no nível 5 (3,5× rápido, 24 MW), melhorando no painel. A bomba d'água acompanha os mesmos níveis.",
   tank: "Guarda até 200 de petróleo. Ligue canos nele para encher e esvaziar.",
   refinery: "Transforma petróleo em plástico, borracha, combustível ou polímero (escolha no painel). Petróleo entra por cano/tanque vizinho, produto sai pela seta. Consome 12 MW.",
-  fuelGenerator: "Nível 4 de energia: queima combustível refinado (1 a cada 20s) e gera 90 MW para a rede de cabos ligada a ele. Recebe por esteira ou pelo painel.",
+  fuelGenerator: "Nível 4 de energia: queima combustível refinado entregue a ele (1 a cada 20s) e gera 90 MW para a rede de cabos ligada a ele. Recebe por esteira, pelo baú (robô ajudante) ou pelo painel — sem combustível, não gera.",
   dronePad: "Drone de carga: itens que chegam por esteira voam até outra estação de drone (até 10 por viagem) e saem pela seta dela. Precisa de 2 estações. Consome 8 MW.",
   delivery: "Entregue os pedidos do painel de Entregas por esteira ou pelo estoque. Sem prazo e sem falha: só recompensa.",
   lamp: "Poste de luz decorativo. Acende sozinho à noite e deixa a base linda.",
   fence: "Cerca decorativa para desenhar caminhos e cercar a fábrica.",
   sign: "Placa decorativa para marcar áreas da fábrica.",
   waterPump: "Coloque na margem ou dentro de um lago de água (azul). Bombeia água para canos ou tanques vizinhos. Consome 3 MW. Energia nível 1: a mais simples.",
-  hydroGenerator: "Nível 1 de energia: recebe água por cano/tanque vizinho e gera 15 MW para a rede de cabos ligada a ele. Fraco, mas nunca falta água no lago. Pode ficar na margem do lago ou longe, recebendo por cano. Ligue um cabo dele até um poste.",
-  oilGenerator: "Nível 3 de energia: queima petróleo cru vindo por cano/tanque e gera 50 MW para a rede de cabos ligada a ele. Acima dele, combustível refinado (90 MW), nuclear, fusão e o vazio.",
+  hydroGenerator: "Nível 1 de energia: na margem ou dentro do lago azul — ou sobre/na margem do poço de água — capta a água direto e gera 15 MW para a rede de cabos ligada a ele. Longe da água, recebe por cano/tanque vizinho (bomba d'água). Ligue um cabo dele até um poste.",
+  oilGenerator: "Nível 3 de energia: na margem ou dentro do lago de petróleo — ou sobre/na margem do poço — capta o petróleo direto e gera 50 MW para a rede de cabos ligada a ele. Longe do lago, queima petróleo cru vindo por cano/tanque (extrator). Acima dele, combustível refinado (90 MW), nuclear, fusão e o vazio.",
   assembler: "Montadora (N5): receitas de 3 ingredientes — liga de titânio, célula de urânio, bateria, fibra de carbono, chip de memória, estrutura de aço e computador quântico. Escolha a receita no painel. Consome 20 MW.",
   advancedAssembler: "Montadora avançada (N7): monta o Núcleo da Fábrica (antimatéria do acelerador de partículas + computador quântico + estrutura de aço), o item final. Consome 35 MW.",
   nuclearReactor: "Nível 5 de energia: queima 1 célula de urânio por 60s e gera 250 MW para a rede de cabos ligada a ele. Precisa de água de resfriamento por cano/tanque vizinho e deixa 1 resíduo nuclear na saída — leve o resíduo ao Depósito de resíduo. Sem punição, só logística.",
@@ -544,12 +544,14 @@ export function generatorMw(kind: BuildingKind): number {
   }
 }
 /** A generator counts as generating while burning, or with fuel ready to
- *  burn next tick (keeps HUD/report stable between burn cycles/paused). */
+ *  burn next tick (keeps HUD/report stable between burn cycles/paused).
+ *  A hydro/oil generator standing at its lake or well is always fed. */
 export function generatorGenerating(b: Building): boolean {
   if (b.kind === "solarPanel") return true; // output shaped by the sun, below
   if (b.burnLeft > 0) return true;
-  if (b.kind === "hydroGenerator" || b.kind === "oilGenerator") return b.oil >= 2;
-  if (b.kind === "nuclearReactor") return b.fuel > 0 && b.oil >= 5;
+  if (b.kind === "hydroGenerator" || b.kind === "oilGenerator")
+    return b.oil >= 2 || fluidGeneratorAtSource(b);
+  if (b.kind === "nuclearReactor") return b.fuel > 0 && (b.oil >= 5 || (b.input.ice ?? 0) > 0);
   return isGeneratorKind(b.kind) && b.fuel > 0;
 }
 
@@ -1520,6 +1522,17 @@ export function canExtractOilAt(x: number, y: number): boolean {
   const t = terrainAt(x, y);
   return t === "oil" || t === "oilLake" || adjacentToTerrain(x, y, "oilLake");
 }
+/** A hydro/oil generator drinking straight from its source: inside or on
+ *  the shore of its lake, or on/beside its classic well. Standing there
+ *  it generates on its own — pipes are only for building far from the
+ *  water/oil (pump/extractor + tank). */
+export function fluidGeneratorAtSource(b: Building): boolean {
+  if (b.kind === "hydroGenerator")
+    return canPumpWaterAt(b.x, b.y) || adjacentToTerrain(b.x, b.y, "waterWell");
+  if (b.kind === "oilGenerator")
+    return canExtractOilAt(b.x, b.y) || adjacentToTerrain(b.x, b.y, "oil");
+  return false;
+}
 /** Direction from a shore building toward its lake (for the intake pipe),
  *  or null when it stands in the lake / has no lake neighbour. */
 export function lakeDirAt(x: number, y: number, kind: "water" | "oilLake"): Dir | null {
@@ -1684,11 +1697,11 @@ export interface ResearchDef {
   level: number;
 }
 export const RESEARCH: ResearchDef[] = [
-  { id: "water", level: 1, name: "Energia a água (N1)", desc: "Bomba d'água na margem do lago azul + canos + gerador a água de 15 MW, ligado por cabo a um poste perto das máquinas. O primeiro degrau da escada: água 15 → carvão 30 → óleo 50 → combustível 90 → nuclear 250 → fusão 600 → vazio 1.500.", cost: { ironPlate: 10 }, requires: null },
+  { id: "water", level: 1, name: "Energia a água (N1)", desc: "Gerador a água de 15 MW na margem ou dentro do lago azul (ou no poço de água), gerando direto da água e ligado por cabo a um poste perto das máquinas; longe da água, bomba d'água + canos levam até ele. O primeiro degrau da escada: água 15 → carvão 30 (nível 2) → óleo 50 → combustível 90 → nuclear 250 → fusão 600 → vazio 1.500.", cost: { ironPlate: 10 }, requires: null },
   { id: "decor", level: 1, name: "Decoração", desc: "Piso de fábrica, cerca e placa para deixar a base bonita. O poste de luz vem com o vidro, no nível 3.", cost: { ironPlate: 10 }, requires: null },
   { id: "crushing", level: 2, name: "Trituração e pó de minério", desc: "Triturador: 2 minérios de ferro viram 3 pós, e cada pó vira 1 lingote na fornalha — a mesma mina rende 50% mais. Também libera o combustível sólido (2 carvões prensados valem por 3 no gerador). O pó depois vira aço na fornalha de arco (nível 4).", cost: { ironPlate: 20, copperWire: 10 }, requires: null },
   { id: "drone", level: 2, name: "Drone de carga", desc: "Estações de drone levam até 10 itens voando entre dois pontos — longe sem esteira infinita.", cost: { ironPlate: 40, copperWire: 20 }, requires: null },
-  { id: "oil", level: 3, name: "Petróleo e canos", desc: "Extrator na margem de um lago de petróleo, refinaria (plástico, borracha e combustível), gerador a óleo de 50 MW (N3).", cost: { ironPlate: 30, copperWire: 30 }, requires: null },
+  { id: "oil", level: 3, name: "Petróleo e canos", desc: "Extrator na margem de um lago de petróleo, refinaria (plástico, borracha e combustível) e gerador a óleo de 50 MW (N3) — na margem ou dentro do lago ele capta direto; longe, recebe por cano do extrator.", cost: { ironPlate: 30, copperWire: 30 }, requires: null },
   { id: "bigStorage", level: 3, name: "Armazenamento grande", desc: "Silo grande 2×2 (5.000 itens, devolve pela seta de saída) e tanque grande 2×2 (2.000 de água ou petróleo). Para a fábrica crescer sem baú espalhado por todo lado.", cost: { ironPlate: 60, copperWire: 30 }, requires: null },
   { id: "electronics", level: 3, name: "Eletrônica", desc: "Circuito simples na construtora (placa + fio + plástico) e cristal de quartzo.", cost: { plastic: 6, copperWire: 10 }, requires: "oil" },
   { id: "glass", level: 3, name: "Areia e vidro", desc: "Minerar areia nos depósitos claros (deserto e longe da base) e fundir vidro na fornalha (2 areias → 1 vidro). Vidro entra no painel solar e no poste de luz; temperado na fornalha de arco (nível 6), ele fecha a estrutura de aço do fim do jogo.", cost: { ironPlate: 20, copperWire: 10 }, requires: "electronics" },
@@ -1804,10 +1817,25 @@ export function tryAdvanceLevel(s: GameState): "advanced" | "core" | "no-termina
   return "advanced";
 }
 
-/** Tools unlocked by progression level 2 itself (no research). */
+/** Tools unlocked by progression level itself (no research). The coal
+ *  generator is the level-2 energy tier: at level 1 the water generator
+ *  is the power source, so coal cannot be built before level 2. */
 export function levelGate(tool: string): number | null {
-  if (tool === "belt2" || tool === "splitter" || tool === "merger" || tool === "storageTerminal") return 2;
+  if (tool === "belt2" || tool === "splitter" || tool === "merger" || tool === "storageTerminal" || tool === "generator") return 2;
   return null;
+}
+
+/** Whether a NEW building of this kind may be built right now (level +
+ *  research gates; creative/free mode unlock everything). Buildings that
+ *  already stand are never re-checked — relocating one stays allowed. */
+export function buildingUnlocked(s: GameState, kind: BuildingKind): boolean {
+  if (s.creative || s.freeMode) return true;
+  const lvl = levelGate(kind);
+  if (lvl !== null && s.level < lvl) return false;
+  const gate = researchGate(kind);
+  if (!gate) return true;
+  if (gate === "fluids") return hasResearch(s, "water") || hasResearch(s, "oil");
+  return hasResearch(s, gate);
 }
 
 // ---------- delivery orders (calm goals, no timer, no failure) ----------
@@ -2031,6 +2059,10 @@ export function canPlaceBuilding(
       and an existing miner is not re-checked against research gates */
   ignoreId?: number,
 ): boolean {
+  // new constructions respect the level/research gates (coal generator
+  // only from level 2, oil generator with its research, …); moving a
+  // building that already stands (ignoreId) is never re-gated
+  if (ignoreId === undefined && !buildingUnlocked(s, kind)) return false;
   const size = buildingSize(kind);
   for (let dy = 0; dy < size; dy++) {
     for (let dx = 0; dx < size; dx++) {
@@ -2040,9 +2072,9 @@ export function canPlaceBuilding(
       if (!inGrid(cx, cy) || (occupant && occupant.id !== ignoreId) || beltAt(s, cx, cy) || pipeAt(s, cx, cy) || railAt(s, cx, cy)) return false;
       const t = terrainAt(cx, cy);
       if (t === "tree") return false;
-      // lakes: only the machines that drink from them may stand in the water
+      // lakes: only the machines that drink from them may stand in them
       if (t === "water" && kind !== "waterPump" && kind !== "hydroGenerator") return false;
-      if (t === "oilLake" && kind !== "extractor") return false;
+      if (t === "oilLake" && kind !== "extractor" && kind !== "oilGenerator") return false;
     }
   }
   if (kind === "miner") {
@@ -2056,7 +2088,11 @@ export function canPlaceBuilding(
   if (kind === "waterPump") return oreAt(x, y) === null && canPumpWaterAt(x, y);
   for (let dy = 0; dy < size; dy++) {
     for (let dx = 0; dx < size; dx++) {
-      if (oreAt(x + dx, y + dy) !== null || isOilAt(x + dx, y + dy) || isWaterWellAt(x + dx, y + dy)) return false;
+      if (oreAt(x + dx, y + dy) !== null) return false;
+      // classic wells: the generator that drinks from the well may stand
+      // on it, exactly like the pump/extractor
+      if (isOilAt(x + dx, y + dy) && kind !== "oilGenerator") return false;
+      if (isWaterWellAt(x + dx, y + dy) && kind !== "hydroGenerator") return false;
     }
   }
   return true;
@@ -2472,8 +2508,9 @@ export function canPasteBlueprint(
     if (!canPlaceBuilding(s, b.kind, x, y)) {
       return {
         ok: false,
-        reason:
-          b.kind === "miner"
+        reason: !buildingUnlocked(s, b.kind)
+          ? `O blueprint tem ${BUILDING_LABEL[b.kind]}, ainda bloqueado neste nível/pesquisa.`
+          : b.kind === "miner"
             ? "A mineradora do blueprint precisa cair sobre um nó de minério livre."
             : "Algum bloco do blueprint está ocupado ou bloqueado.",
       };
@@ -2581,6 +2618,7 @@ export interface PowerNetworks {
 }
 
 export function computePowerNetworks(s: GameState): PowerNetworks {
+  setWorldSeed(s.worldSeed, s.iceWorld); // lake/well checks read this world
   const nodes = s.buildings.filter((b) => isPowerNode(b.kind));
   const nodeIndex = new Map<number, number>();
   nodes.forEach((b, i) => nodeIndex.set(b.id, i));
@@ -3263,7 +3301,7 @@ export const MISSIONS: Mission[] = [
   },
   {
     title: "Ligue o gerador com poste e cabo",
-    hint: "Aba Energia: coloque um Gerador e um Poste perto da mineradora, arraste um Cabo do gerador até o poste e insira carvão no gerador. Máquina dentro do raio do poste ligado funciona; fora dele, mostra “sem ligação”.",
+    hint: "Energia do nível 1 é a água: pesquise Energia a água (Extra → Progresso), coloque o Gerador a água na margem ou dentro do lago azul (ou no poço de água) — ele gera direto da água — e ligue um Cabo dele até um Poste perto da mineradora. Máquina dentro do raio do poste ligado funciona; fora dele, mostra “sem ligação”. O gerador a carvão libera no nível 2.",
     reward: { ironPlate: 10, copperWire: 15 },
     check: (s) => computePowerNetworks(s).networks.some((net) => net.capacity > 0 && net.machineIds.length > 0),
   },
@@ -3287,7 +3325,7 @@ export const MISSIONS: Mission[] = [
   },
   {
     title: "Expanda: 50 itens armazenados",
-    hint: "Hora de crescer: mine cobre e carvão, faça fios, alimente o gerador por esteira. Um Divisor reparte uma linha em até três!",
+    hint: "Hora de crescer: mine cobre e carvão e faça fios. No nível 2 o gerador a carvão libera — aí a mineradora tira o carvão e ele chega ao gerador por esteira ou pelo baú. Um Divisor reparte uma linha em até três!",
     reward: { ironPlate: 20, copperWire: 15 },
     check: (s) => s.storedTotal >= 50,
   },
@@ -3329,7 +3367,7 @@ export const MISSIONS: Mission[] = [
   },
   {
     title: "Energia nível 1: gerador a água",
-    hint: "Pesquise Energia a água, coloque a Bomba na margem do lago azul perto da base, arraste canos até o Gerador a água (15 MW) e ligue um cabo dele até um poste. A escada: água → carvão → óleo → combustível refinado.",
+    hint: "Pesquise Energia a água e coloque o Gerador a água (15 MW) na margem ou dentro do lago azul perto da base (ou no poço): ele capta direto da água. Ligue um cabo dele até um poste. Longe da água, bomba + canos levam até ele. A escada: água → carvão (nível 2) → óleo → combustível refinado.",
     reward: { ironPlate: 15, copperWire: 15 },
     check: (s) => s.buildings.some((b) => b.kind === "hydroGenerator" && b.burnLeft > 0),
   },

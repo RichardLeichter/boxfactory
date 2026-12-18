@@ -64,6 +64,9 @@ import {
   extractorMw,
   extractorSpeed,
   extractorTierUnlockLevel,
+  fluidGeneratorAtSource,
+  generatorMw,
+  generatorOutputMw,
   canRelocateBuilding,
   cableAtCell,
   cableCost,
@@ -167,7 +170,7 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   constructor: { label: "Construtora", short: "Constr.", tip: "Fabrica a receita escolhida no painel dela: placa, fio, parafuso e mais." },
   crusher: { label: "Triturador (N2)", short: "Tritur.", tip: "2 minérios de ferro viram 3 pós — cada pó vira 1 lingote na fornalha: a mesma mina rende 50% mais. Pesquisa Trituração (nível 2)." },
   arcFurnace: { label: "Fornalha de arco (N4)", short: "Arco", tip: "Pó de minério + carvão viram aço; no nível 6 também tempera vidro. Pesquisa Aço (nível 4)." },
-  generator: { label: "Gerador a carvão", short: "Gerador", tip: "Queima carvão e gera 30 MW para a rede ligada a ele por cabos. Ligue um cabo dele até um poste perto das máquinas." },
+  generator: { label: "Gerador a carvão (N2)", short: "Gerador", tip: "Nível 2: queima carvão entregue a ele (esteira, baú via robô ou painel) e gera 30 MW. Sem carvão, não gera. Ligue um cabo dele até um poste." },
   powerPole: { label: "Poste de energia", short: "Poste", tip: "Máquinas dentro do raio do poste funcionam se ele estiver ligado por cabo a um gerador. O círculo mostra o raio ao posicionar." },
   bigPowerPole: { label: "Poste grande de energia", short: "Poste+", tip: "Raio de cobertura e alcance de cabo bem maiores (14 células). Para ligar áreas distantes com poucos postes." },
   cable: { label: "Cabo de energia", short: "Cabo", tip: "Arraste de um poste/gerador a outro (ou toque nos dois; D-pad: ✓ nos dois). Alcance 8 células no poste comum, 14 no grande." },
@@ -198,12 +201,12 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   pipe: { label: "Cano", short: "Cano", tip: "Arraste traçando o caminho. Leva água ou petróleo (não mistura). Ligue bomba/extrator, tanque e geradores/refinaria." },
   floor: { label: "Piso de fábrica", short: "Piso", tip: "Arraste para pintar o chão da base. Fica embaixo de máquinas e esteiras." },
   waterPump: { label: "Bomba d'água", short: "Bomba", tip: "Na margem ou dentro de um lago de água (azul). Energia N1 começa aqui." },
-  hydroGenerator: { label: "Gerador a água (N1)", short: "Água", tip: "15 MW recebendo água por cano — pode ficar na margem do lago. Ligue um cabo dele até um poste." },
-  oilGenerator: { label: "Gerador a óleo (N3)", short: "Óleo", tip: "50 MW queimando petróleo cru vindo por cano." },
+  hydroGenerator: { label: "Gerador a água (N1)", short: "Água", tip: "15 MW na margem ou dentro do lago azul (ou no poço), gerando direto da água. Longe, recebe por cano. Ligue um cabo dele até um poste." },
+  oilGenerator: { label: "Gerador a óleo (N3)", short: "Óleo", tip: "50 MW na margem ou dentro do lago de petróleo (ou no poço), captando direto. Longe, petróleo cru por cano." },
   extractor: { label: "Extrator de petróleo", short: "Extrat.", tip: "Sobre ou na margem de um lago de petróleo (mancha preta). N1 10 MW; melhore no painel: N2 no nível 3 (2×), N3 no nível 5 (3,5×). Bomba d'água acompanha." },
   tank: { label: "Tanque", short: "Tanque", tip: "Guarda 200 de água ou petróleo. Ligue canos nele." },
   refinery: { label: "Refinaria", short: "Refin.", tip: "Petróleo vira plástico, borracha ou combustível. Escolha no painel dela." },
-  fuelGenerator: { label: "Gerador a combustível (N4)", short: "Comb.", tip: "90 MW queimando combustível refinado da refinaria." },
+  fuelGenerator: { label: "Gerador a combustível (N4)", short: "Comb.", tip: "90 MW queimando combustível refinado entregue por esteira, baú ou painel. Sem combustível, não gera." },
   dronePad: { label: "Estação de drone", short: "Drone", tip: "Itens que chegam voam até outra estação (10 por viagem; 20 na N2 rápida) e saem pela seta dela." },
   delivery: { label: "Terminal de entregas", short: "Entrega", tip: "Entregue os pedidos por esteira ou pelo painel. Sem prazo, só recompensa." },
   lamp: { label: "Poste de luz", short: "Poste", tip: "Acende sozinho à noite." },
@@ -2032,6 +2035,12 @@ export function App() {
     const t = toolRef.current;
     const s = gameRef.current;
     if (!isBuildingTool(t)) return false;
+    const lock = toolLock(s, t);
+    if (lock) {
+      gameAudio.error();
+      showToast(`🔒 ${BUILDING_LABEL[t]} libera com ${lock}.`);
+      return false;
+    }
     if (buildingAt(s, x, y)) {
       gameAudio.error();
       showToast("Lugar ocupado — arraste o fantasma para uma área livre e confirme.");
@@ -2045,9 +2054,9 @@ export function App() {
       else if (t === "miner" && !oreHere) showToast("Mineradora vai sobre um nó de minério.");
       else if (t === "extractor" && !canExtractOilAt(x, y)) showToast("Extrator vai sobre ou na margem de um lago de petróleo (mancha preta).");
       else if (t === "waterPump" && !canPumpWaterAt(x, y)) showToast("Bomba vai na margem ou dentro de um lago de água (azul).");
-      else if (terrainAt(x, y) === "oilLake") showToast("Lago de petróleo: só extrator, na margem ou dentro dele.");
-      else if (isOilAt(x, y)) showToast("Poço de petróleo: só extrator.");
-      else if (isWaterWellAt(x, y)) showToast("Poço de água: só bomba d'água.");
+      else if (terrainAt(x, y) === "oilLake") showToast("Lago de petróleo: só extrator e gerador a óleo, na margem ou dentro dele.");
+      else if (isOilAt(x, y)) showToast("Poço de petróleo: só extrator e gerador a óleo.");
+      else if (isWaterWellAt(x, y)) showToast("Poço de água: só bomba d'água e gerador a água.");
       else if (oreHere) showToast("Nó de minério: só mineradora.");
       else if (terrainAt(x, y) === "tree") showToast("Árvore no caminho.");
       else if (terrainAt(x, y) === "water") showToast("No lago só bomba e gerador a água.");
@@ -2185,10 +2194,10 @@ export function App() {
       else if (beltAt(s, x, y) || pipeAt(s, x, y)) showToast("Esteira/cano no caminho — eles ficam onde estão; escolha outra célula.");
       else if (terrainAt(x, y) === "tree") showToast("Árvore no caminho.");
       else if (terrainAt(x, y) === "water") showToast("No lago só bomba e gerador a água.");
-      else if (terrainAt(x, y) === "oilLake") showToast("Lago de petróleo: só extrator.");
+      else if (terrainAt(x, y) === "oilLake") showToast("Lago de petróleo: só extrator e gerador a óleo.");
       else if (oreAt(x, y)) showToast("Nó de minério: só mineradora.");
-      else if (isOilAt(x, y)) showToast("Poço de petróleo: só extrator.");
-      else if (isWaterWellAt(x, y)) showToast("Poço de água: só bomba d'água.");
+      else if (isOilAt(x, y)) showToast("Poço de petróleo: só extrator e gerador a óleo.");
+      else if (isWaterWellAt(x, y)) showToast("Poço de água: só bomba d'água e gerador a água.");
       else showToast("Não cabe aí — o fantasma vermelho mostra onde não dá.");
       refreshGhost();
       return false;
@@ -3988,8 +3997,10 @@ export function App() {
       <div aria-hidden="true" style={{ height: "env(safe-area-inset-top, 0px)", background: "#1c1f24", flexShrink: 0 }} />
 
       {/* HUD: energy + stock + mission only; everything else on demand.
-          Hidden while the map is maximised (the map takes the screen). */}
-      <header className={`z-10 px-2 pt-1.5 ${s.mapMaximized ? "hidden" : ""}`}>
+          Hidden while the map is maximised (the map takes the screen).
+          ui-scale: gentle interface scaling on larger screens (theme.css);
+          the map canvas stays unscaled so touch/pointer mapping is exact. */}
+      <header className={`ui-scale z-10 mx-auto w-full max-w-[1060px] px-2 pt-1.5 ${s.mapMaximized ? "hidden" : ""}`}>
         <div className="flex items-center gap-2">
           <div
             className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-md border px-2 py-1 ${overload ? "border-[#e5484d] bg-[#3a2226]" : "border-black/60 bg-[#2b2f36]"}`}
@@ -4039,29 +4050,36 @@ export function App() {
           </button>
         </div>
 
-        <div className="mt-1.5 flex items-stretch gap-1.5">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-black/60 bg-[#2b2f36]/95 px-2 py-1" role="status" aria-label={mission ? `Missão atual: ${mission.title}` : "Todas as missões cumpridas"}>
-            <span className="shrink-0 rounded bg-[#c9a227] px-1 py-px font-mono text-[10px] font-bold text-black">
-              {mission ? `${s.missionIndex + 1}/${MISSIONS.length}` : "★"}
-            </span>
-            <div className="min-w-0">
-              <p className="truncate text-[11px] font-bold leading-tight">
-                {mission ? mission.title : "Fábrica completa — continue expandindo!"}
-              </p>
-              <p className="hidden truncate text-[10.5px] leading-tight text-white/60 sm:block">
-                {mission ? mission.hint : "Explore os biomas, cole blueprints e veja a fábrica acesa à noite."}
-              </p>
-            </div>
-          </div>
-          <div
-            className="flex shrink-0 items-center gap-1.5 rounded-md border border-black/60 bg-[#2b2f36]/95 px-1.5 py-1 font-mono text-[10px] leading-none text-white/70"
-            role="status"
-            aria-label={`Nível ${s.level} de 7, ${levelDef(s.level).name}. Estoque para construir: ${availableOf(s, "ironPlate")} placas, ${availableOf(s, "copperWire")} fios, ${availableOf(s, "coal")} carvão`}
-          >
-            <span className="rounded bg-[#c9a227] px-1 py-px font-bold text-black">Nv {s.level}</span>
-            <span><b className="text-[12px] text-white">{availableOf(s, "ironPlate")}</b> pl.</span>
-            <span><b className="text-[12px] text-white">{availableOf(s, "copperWire")}</b> fio</span>
-            <span><b className="text-[12px] text-white">{availableOf(s, "coal")}</b> carv.</span>
+        {/* Stock row, then the mission on its own full-width line below the
+            HUD box: complete objective + hint, wrapping instead of being
+            cut with ellipsis, so the player can always read what to do. */}
+        <div
+          className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-black/60 bg-[#2b2f36]/95 px-2 py-1 font-mono text-[10.5px] leading-none text-white/70"
+          role="status"
+          aria-label={`Nível ${s.level} de 7, ${levelDef(s.level).name}. Estoque para construir: ${availableOf(s, "ironPlate")} placas, ${availableOf(s, "copperWire")} fios, ${availableOf(s, "coal")} carvão`}
+        >
+          <span className="rounded bg-[#c9a227] px-1.5 py-0.5 font-bold text-black">Nv {s.level}</span>
+          <span className="flex items-center gap-2.5">
+            <span><b className="text-[12.5px] text-white">{availableOf(s, "ironPlate")}</b> pl.</span>
+            <span><b className="text-[12.5px] text-white">{availableOf(s, "copperWire")}</b> fio</span>
+            <span><b className="text-[12.5px] text-white">{availableOf(s, "coal")}</b> carv.</span>
+          </span>
+        </div>
+        <div
+          className="mt-1.5 flex items-start gap-2 rounded-md border border-black/60 bg-[#2b2f36]/95 px-2.5 py-1.5"
+          role="status"
+          aria-label={mission ? `Missão atual: ${mission.title}. ${mission.hint}` : "Todas as missões cumpridas"}
+        >
+          <span className="mt-px shrink-0 rounded bg-[#c9a227] px-1.5 py-0.5 font-mono text-[11px] font-bold text-black">
+            {mission ? `${s.missionIndex + 1}/${MISSIONS.length}` : "★"}
+          </span>
+          <div className="min-w-0">
+            <p className="text-[13px] font-bold leading-snug">
+              {mission ? mission.title : "Fábrica completa — continue expandindo!"}
+            </p>
+            <p className="mt-0.5 text-[11.5px] leading-snug text-white/65">
+              {mission ? mission.hint : "Explore os biomas, cole blueprints e veja a fábrica acesa à noite."}
+            </p>
           </div>
         </div>
       </header>
@@ -4088,7 +4106,7 @@ export function App() {
             Carregando seu mundo…
           </div>
         )}
-        <div className={`absolute left-2 top-2 flex-col gap-1.5 ${s.mapMaximized ? "hidden" : "flex"}`}>
+        <div className={`ui-scale absolute left-2 top-2 flex-col gap-1.5 ${s.mapMaximized ? "hidden" : "flex"}`}>
           <button type="button" aria-label="Aproximar zoom" onClick={() => zoomBy(1.25)} className="zoom-btn">+</button>
           <button type="button" aria-label="Afastar zoom" onClick={() => zoomBy(0.8)} className="zoom-btn">−</button>
           <button
@@ -4138,7 +4156,7 @@ export function App() {
         )}
 
         <div
-          className={`absolute right-2 top-2 rounded-lg border-2 border-black/65 bg-[#2b2f36]/92 px-2 py-1 text-[11px] font-bold shadow-lg ${s.mapMaximized ? "hidden" : ""}`}
+          className={`ui-scale absolute right-2 top-2 rounded-lg border-2 border-black/65 bg-[#2b2f36]/92 px-2 py-1 text-[11px] font-bold shadow-lg ${s.mapMaximized ? "hidden" : ""}`}
           role="status"
           aria-label={`${night ? "Noite" : "Dia"} · ${biome} · nível ${s.level}, ${levelDef(s.level).name}${s.weatherOn && s.weather.kind === "rain" ? " · chuva leve" : s.weatherOn && s.weather.kind === "wind" ? " · vento" : ""}${s.creative ? " · modo criativo ativo" : ""}`}
         >
@@ -4153,7 +4171,7 @@ export function App() {
             type="button"
             aria-label={tool === "blueprintPaste" ? "Girar blueprint" : `Girar saída, atualmente para ${DIR_NAMES[dir]}`}
             onClick={rotateCurrent}
-            className="absolute bottom-3 right-2 flex items-center gap-1.5 rounded-lg border-2 border-black/70 bg-[#2b2f36] px-3 py-2 text-sm font-bold shadow-lg active:bg-[#3a3f47]"
+            className="ui-scale absolute bottom-3 right-2 flex items-center gap-1.5 rounded-lg border-2 border-black/70 bg-[#2b2f36] px-3 py-2 text-sm font-bold shadow-lg active:bg-[#3a3f47]"
           >
             <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
               <path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4" />
@@ -4164,7 +4182,7 @@ export function App() {
         )}
         {s.showDpad && !s.mapMaximized && !selected && (
           <div
-            className="absolute bottom-3 left-2 z-20 grid grid-cols-3 gap-1 opacity-95"
+            className="ui-scale absolute bottom-3 left-2 z-20 grid grid-cols-3 gap-1 opacity-95"
             role="group"
             aria-label="D-pad para posicionar: setas movem o cursor célula a célula, botão central confirma"
           >
@@ -4253,7 +4271,7 @@ export function App() {
         )}
 
         {selected && (
-          <section data-pad-scope aria-label={`Painel da ${BUILDING_LABEL[selected.kind]}`} className={`absolute inset-x-2 z-20 max-h-[52%] overflow-y-auto rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-3 shadow-xl ${s.mapMaximized ? "bottom-safe-offset-2" : "bottom-2"}`}>
+          <section data-pad-scope aria-label={`Painel da ${BUILDING_LABEL[selected.kind]}`} className={`ui-scale absolute inset-x-2 z-20 mx-auto max-h-[52%] max-w-[680px] overflow-y-auto rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-3 shadow-xl ${s.mapMaximized ? "bottom-safe-offset-2" : "bottom-2"}`}>
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-[16px] font-bold leading-tight">
@@ -4297,6 +4315,24 @@ export function App() {
                 );
               }
               return null;
+            })()}
+            {(selected.kind === "hydroGenerator" || selected.kind === "generator" || selected.kind === "oilGenerator" || selected.kind === "fuelGenerator" || selected.kind === "nuclearReactor" || selected.kind === "fusionReactor" || selected.kind === "voidGenerator") && (() => {
+              const out = generatorOutputMw(s, selected);
+              const max = generatorMw(selected.kind);
+              const atSource = fluidGeneratorAtSource(selected);
+              const reason =
+                selected.kind === "hydroGenerator" ? "sem água — coloque na margem/dentro do lago ou no poço, ou ligue canos de uma bomba"
+                : selected.kind === "oilGenerator" ? "sem petróleo — coloque na margem/dentro do lago ou no poço, ou ligue canos de um extrator"
+                : selected.kind === "generator" ? "sem combustível (carvão) — a mineradora tira do nó e ele chega por esteira, pelo baú (robô leva) ou pelo botão + abaixo"
+                : selected.kind === "fuelGenerator" ? "sem combustível refinado — entregue por esteira, pelo baú (robô leva) ou pelo botão + abaixo"
+                : selected.state;
+              return (
+                <p className={`mt-1.5 font-mono text-[12.5px] font-bold ${out > 0 ? "text-[#8fe388]" : "text-[#ff8589]"}`}>
+                  {out > 0
+                    ? `⚡ Gerando agora: ${Math.round(out)} MW${atSource ? (selected.kind === "hydroGenerator" ? " · captando direto da água" : " · captando direto do petróleo") : ""}`
+                    : `Parado: 0 de ${max} MW · ${reason}`}
+                </p>
+              );
             })()}
             {selected.kind === "silo" && (
               <p className="mt-1.5 font-mono text-[12.5px]">
@@ -4632,7 +4668,7 @@ export function App() {
         )}
 
         {!selected && selBelt && selectedBelt && (
-          <section data-pad-scope aria-label="Painel da esteira" className={`absolute inset-x-2 z-20 rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-3 shadow-xl ${s.mapMaximized ? "bottom-safe-offset-2" : "bottom-2"}`}>
+          <section data-pad-scope aria-label="Painel da esteira" className={`ui-scale absolute inset-x-2 z-20 mx-auto max-w-[680px] rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-3 shadow-xl ${s.mapMaximized ? "bottom-safe-offset-2" : "bottom-2"}`}>
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-[16px] font-bold leading-tight">
@@ -4891,7 +4927,7 @@ export function App() {
 
       {/* hotbar: clean category tabs; the centred ▼/▲ handle minimises the
           whole menu so the map gains the screen (state saved in the world) */}
-      <nav aria-label="Barra de ferramentas de construção" className={`z-10 px-2 pb-safe ${s.mapMaximized ? "hidden" : ""}`}>
+      <nav aria-label="Barra de ferramentas de construção" className={`ui-scale z-10 px-2 pb-safe ${s.mapMaximized ? "hidden" : ""}`}>
         {s.hotbarMinimized ? (
           <div className="hotbar-anim flex justify-center py-1">
             <button
@@ -4905,7 +4941,7 @@ export function App() {
             </button>
           </div>
         ) : (
-        <div className="hotbar-anim relative mx-auto max-w-xl rounded-xl border-2 border-black/70 bg-[#22262c]/97 px-1.5 pb-1.5 pt-[18px] shadow-xl">
+        <div className="hotbar-anim relative mx-auto max-w-xl rounded-xl border-2 border-black/70 bg-[#22262c]/97 px-1.5 pb-1.5 pt-[18px] shadow-xl lg:max-w-2xl">
           <button
             type="button"
             aria-label="Minimizar menu de máquinas"
@@ -5575,7 +5611,7 @@ export function App() {
                 <li>Coloque uma <b>Mineradora</b> sobre um nó de minério (ferro bege, cobre laranja, carvão preto).</li>
                 <li>Ligue uma <b>Esteira</b> da mineradora até uma <b>Fornalha</b> — ela transforma minério em lingote.</li>
                 <li>Leve o lingote até um <b>Baú</b> ou uma <b>Construtora</b> (placa, fio, parafuso…).</li>
-                <li>Dê energia: <b>Gerador</b> + <b>Poste</b> perto das máquinas, ligados por <b>Cabo</b>.</li>
+                <li>Dê energia: no nível 1, pesquise <b>Energia a água</b> e coloque o <b>Gerador a água</b> na margem ou dentro do lago azul (ou no poço) — ele gera direto da água. Ligue um <b>Cabo</b> dele até um <b>Poste</b> perto das máquinas. O gerador a carvão libera no nível 2 e só gera com carvão entregue (esteira ou baú).</li>
               </ol>
               <p className="mt-1.5">A seta amarela de cada máquina é a saída. Toque numa máquina para ver receita e estado.</p>
             </section>
@@ -5802,7 +5838,7 @@ export function App() {
             type="button"
             aria-label="Abrir configurações"
             onClick={() => { gameAudio.unlock(); gameAudio.select(); setTitlePanel("settings"); }}
-            className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-10 flex items-center gap-1.5 rounded-full border-2 border-black/65 bg-[#2b2f36]/95 px-3 py-1.5 text-[12.5px] font-bold text-white/90 shadow-[0_3px_0_rgba(0,0,0,0.55)] active:translate-y-0.5 active:shadow-none"
+            className="ui-scale absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-10 flex items-center gap-1.5 rounded-full border-2 border-black/65 bg-[#2b2f36]/95 px-3 py-1.5 text-[12.5px] font-bold text-white/90 shadow-[0_3px_0_rgba(0,0,0,0.55)] active:translate-y-0.5 active:shadow-none"
           >
             <span aria-hidden className="text-[15px] leading-none">⚙</span> Configurações
           </button>
@@ -5988,7 +6024,7 @@ export function App() {
             </svg>
           </div>
           {/* menu principal organizado */}
-          <nav aria-label="Menu principal" className="mb-auto mt-12 flex w-full max-w-[300px] flex-col gap-2.5">
+          <nav aria-label="Menu principal" className="ui-scale mb-auto mt-12 flex w-full max-w-[300px] flex-col gap-2.5">
             <div className="relative w-full">
               {/* robozinho ajudante andando sobre o botão principal (não bloqueia o toque) */}
               <div
@@ -6101,7 +6137,7 @@ export function App() {
           {/* painel: saves — vários mundos, um por slot */}
           {titlePanel === "saves" && (
             <div data-pad-scope className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Saves">
-              <div className="my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl">
+              <div className="ui-scale my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl lg:max-w-md">
                 <div className="flex items-center justify-between">
                   <h2 className="text-lg font-bold">💾 Mundos salvos</h2>
                   <button type="button" aria-label="Fechar saves" onClick={() => setTitlePanel(null)} className="hud-btn">✕</button>
@@ -6245,7 +6281,7 @@ export function App() {
           {/* painel: confirmar novo jogo */}
           {titlePanel === "confirmNew" && (
             <div data-pad-scope className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Confirmar novo jogo">
-              <div className="my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl">
+              <div className="ui-scale my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl lg:max-w-md">
                 <h2 className="text-lg font-bold">Começar um novo jogo?</h2>
                 <p className="mt-2 text-[14px] leading-relaxed text-white/85">
                   Seu mundo aberto (slot {currentSlot}, {s.creative ? "✦ criativo" : "🏭 normal"}, nível {s.level}, {s.buildings.length} construções) pode continuar salvo:
@@ -6296,7 +6332,7 @@ export function App() {
           {/* painel: novo mundo — escolha de modo (definitiva) + seed */}
           {titlePanel === "newWorld" && newWorldSlot !== null && (
             <div data-pad-scope className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Novo mundo: escolher modo e seed">
-              <div className="my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl">
+              <div className="ui-scale my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl lg:max-w-md">
                 <div className="flex items-center justify-between">
                   <h2 className="text-lg font-bold">🌱 Novo mundo</h2>
                   <button
@@ -6358,7 +6394,7 @@ export function App() {
           {/* painel: configurações */}
           {titlePanel === "settings" && (
             <div data-pad-scope className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Configurações">
-              <div className="my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl">
+              <div className="ui-scale my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl lg:max-w-md">
                 <div className="flex items-center justify-between">
                   <h2 className="text-lg font-bold">⚙ Configurações</h2>
                   <button type="button" aria-label="Fechar configurações" onClick={() => setTitlePanel(null)} className="hud-btn">✕</button>
@@ -6585,7 +6621,7 @@ function Overlay({
 }) {
   return (
     <div data-pad-scope className="fixed inset-0 z-30 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label={label}>
-      <div className="my-auto w-full max-w-md rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 shadow-2xl">
+      <div className="ui-scale my-auto w-full max-w-md rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 shadow-2xl lg:max-w-lg">
         {onClose && (
           <div className="mb-1 flex justify-end">
             <button type="button" aria-label={`Fechar ${label}`} onClick={onClose} className="hud-btn">✕</button>

@@ -29,6 +29,7 @@ import {
   extractorSpeed,
   deliver,
   firstItem,
+  fluidGeneratorAtSource,
   fluidSourcePurity,
   key,
   makeRobot,
@@ -429,10 +430,15 @@ function tickPipes(s: GameState, idx: Index, dt: number, near: (x: number, y: nu
   }
 }
 
-/** Fluid generators (N1 water / N3 crude oil): pull from adjacent pipes or
- *  tank into a small intake, burn 2 fluid per 10s of generation. */
+/** Fluid generators (N1 water / N3 crude oil): burn 2 fluid per 10s of
+ *  generation. Standing in/on the shore of their lake (or on/beside the
+ *  classic well) they drink straight from the source — no pump or pipe
+ *  needed; anywhere else they pull from adjacent pipes or a tank. */
 function tickFluidGenerator(s: GameState, idx: Index, b: Building, dt: number): void {
   const fluid: Fluid = b.kind === "hydroGenerator" ? "water" : "oil";
+  if (b.oil < 6 && fluidGeneratorAtSource(b)) {
+    b.oil = Math.min(6, b.oil + 8 * dt + 0.5);
+  }
   if (b.oil < 6) {
     for (const t of adjacentPipes(s, idx, b, fluid)) {
       if (b.oil >= 6) break;
@@ -767,7 +773,10 @@ function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
 // One robot from the start, +1 at level 3, +1 at level 6 (legacy research
 // robots are kept). Tasks, in order:
 //  1. a hungry generator (fuel <= 2) gets up to 5 fuel fetched from the
-//     nearest chest/silo/terminal holding it, or from the player's stock;
+//     nearest chest/silo/terminal holding it (the mined fuel has to be
+//     delivered to storage first — never straight from the player's
+//     personal stock, so a generator never runs "from nothing"; in a
+//     creative world the robot may fetch freely);
 //  2. a machine with a full-ish output (>= 8 items) is emptied (up to 10)
 //     into the nearest chest/silo/terminal, or back to the player's stock.
 // Movement is light A* on the grid (buildings/trees/water block, belts and
@@ -906,7 +915,7 @@ function robotFindTask(s: GameState, robot: Robot): void {
     const source = s.buildings
       .filter((b) => isRobotStorage(b) && (b.storage[fuel.item] ?? 0) > 0)
       .sort((a, b) => distTo(a) - distTo(b))[0];
-    const fromStock = (s.inventory[fuel.item] ?? 0) > 0 || s.creative;
+    const fromStock = s.creative; // normal worlds: fuel comes from a chest
     if (!source && !fromStock) continue;
     robot.task = "fuel";
     robot.carryItem = fuel.item;

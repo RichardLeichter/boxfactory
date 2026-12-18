@@ -1242,7 +1242,7 @@ function drawBuilding(
     ctx.arc(cx + Math.cos(rock) * size * 0.34, cy - size * 0.12 + Math.sin(rock) * size * 0.34, size * 0.11, 0, Math.PI * 2);
     ctx.fill();
   } else if (b.kind === "hydroGenerator" || b.kind === "oilGenerator") {
-    if (b.kind === "hydroGenerator") drawIntakePipe(ctx, b, x, y, size, time, "water");
+    drawIntakePipe(ctx, b, x, y, size, time, b.kind === "hydroGenerator" ? "water" : "oilLake");
     // turbine wheel (water = blue, oil = amber flame core)
     const a = b.burnLeft > 0 ? time * 4 : 0.5;
     ctx.strokeStyle = "#d8dee6";

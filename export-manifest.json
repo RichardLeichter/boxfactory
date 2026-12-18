@@ -1,17 +1,17 @@
 {
   "game": "BoxFactory",
-  "version": "v9-solar-baterias-gelo-itens-acelerador-final-modo-seed",
+  "version": "v10-missao-legivel-geradores-corrigidos",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
   "originalFiles": 21,
   "binaryAssets": 0,
   "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css verbatim (sha256 do manifesto; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage com 6 slots, slot 1 = chave antiga, listSlots com worldSeed e creative, bootstrap Vite, safe-area).",
   "originalSha256": {
-    "client/src/App.tsx": "f43a376a548a9a8e9250390f7a79506709fa9749dab3cbe07d3527257fc495d5",
-    "client/src/game.ts": "5821a7827d0b0b0f00100e49fa626ea4ef17b5482b44b75b8c8837a97d4416ac",
-    "client/src/sim.ts": "79554f53f63516f54e209204bca894161462f37cd7a2346540bea990d46ebfe2",
-    "client/src/render.ts": "d00d084fcbaf1634a6b9ef76d1e3303226a0aba93102abe4d60ce05d2144f875",
+    "client/src/App.tsx": "f8be495145b12e95bec764d1f67343c3d20694a7cdf35888fb0634d5be9a513d",
+    "client/src/game.ts": "89ae8cfb71016ba5c626a4f0b283a0293b8b2f582305ced5a428d5c8b76a76bc",
+    "client/src/sim.ts": "9963ea889370b137e2260ded3c6d54a073ba830ec818bb1fe898b61816086215",
+    "client/src/render.ts": "f8c4973c3f58252f0c127d3db1292497ead8d31007f71c9ec2a6fd245ccd084f",
     "client/src/audio.ts": "1cf7316c52c42e4f60311ee3fabf8e67867bdc35fb56ad83fa1bb97007e5f7cc",
-    "client/src/theme.css": "797d9f8510f257433fa7aac27e9b6fd32f90a9fc68d9a2683fdae5800e578705",
+    "client/src/theme.css": "d53e0fbea80c2a5cc0c8920dc9d68bad0e02ec60b7ccb7fe30700ae3233d0985",
     "client/src/gamepad.ts": "457340b7c0784c7a2de14b573cbb7e6cec4319171c434247e563a577379160a2"
   }
 }
