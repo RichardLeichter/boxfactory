@@ -1,7 +1,7 @@
 // Service worker da versão pública: HTML sempre da rede primeiro (versão
 // nova nunca fica presa em cache velho); assets com hash ficam em cache
 // para abrir offline depois da primeira visita.
-const VERSION = "boxfactory-v14-hotbar";
+const VERSION = "boxfactory-v15-slot8-editar";
 const CACHE = `boxfactory-${VERSION}`;
 
 self.addEventListener("install", (event) => {

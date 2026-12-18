@@ -460,7 +460,7 @@ const TUTORIAL = [
   },
   {
     title: "Construindo (com custo suave)",
-    body: "As ferramentas ficam em abas embaixo (Máquinas, Energia, Transporte, Fluidos, Avançado, Editar, Extra). Construir gasta itens do estoque; demolir (aba Editar) devolve 100%, então monte sem medo. Para colocar máquina: toque/arraste com o dedo (a máquina cai exatamente onde o dedo está), clique com o mouse ou ande com o D-pad/controle (D-pad da tela desligado por padrão para economizar tela; ligue nas Configurações) — ao soltar o dedo, clicar ou apertar A/✓, a máquina cai direto na célula apontada, sem botão de confirmar. Errou? ↩ Desfazer volta a última edição. A ferramenta continua selecionada para colocar várias seguidas. A seta amarela é a saída; gire com o botão Girar. Quer mudar uma já colocada de lugar? Na aba Editar, a ferramenta Mover levanta máquina ou baú e põe em outro lugar, grátis e sem perder o que está dentro — ou segure o dedo/mouse sobre a máquina e escolha Mover, Girar ou Deletar na abinha que abre. Mover é o único caso com confirmação: posicione o fantasma e toque no botão verde ✓ Soltar aqui (o ✕ devolve ao lugar original). O botão ▼ Minimizar menu troca as abas por uma barra rápida de slots quadrados com as máquinas que você escolher — 8 maiores no celular, 9 em telas maiores, com o botão ▲ quadrado no canto direito (toque para usar, segure um slot para trocar o que fica nele; teclas 1–9 e LB/RB no controle circulam pelos slots) — e o ▲ traz as abas de volta; o botão de expandir na coluna do zoom maximiza o mapa escondendo toda a interface, e o Restaurar no canto volta. No menu (☰) tem tela cheia, grade liga/desliga e o resto das configurações.",
+    body: "As ferramentas ficam em abas embaixo (Máquinas, Energia, Transporte, Fluidos, Avançado, Editar, Extra). Construir gasta itens do estoque; demolir (aba Editar) devolve 100%, então monte sem medo. Para colocar máquina: toque/arraste com o dedo (a máquina cai exatamente onde o dedo está), clique com o mouse ou ande com o D-pad/controle (D-pad da tela desligado por padrão para economizar tela; ligue nas Configurações) — ao soltar o dedo, clicar ou apertar A/✓, a máquina cai direto na célula apontada, sem botão de confirmar. Errou? ↩ Desfazer volta a última edição. A ferramenta continua selecionada para colocar várias seguidas. A seta amarela é a saída; gire com o botão Girar. Quer mudar uma já colocada de lugar? Na aba Editar, a ferramenta Mover levanta máquina ou baú e põe em outro lugar, grátis e sem perder o que está dentro — ou segure o dedo/mouse sobre a máquina e escolha Mover, Girar ou Deletar na abinha que abre. Mover é o único caso com confirmação: posicione o fantasma e toque no botão verde ✓ Soltar aqui (o ✕ devolve ao lugar original). O botão ▼ Minimizar menu troca as abas por uma barra rápida de slots quadrados com as máquinas que você escolher — no celular, 7 slots de máquina e o slot 8 vira o botão ✎ de editar os outros; em telas maiores, 9 slots, com o botão ▲ quadrado no canto direito (toque para usar, segure um slot para trocar o que fica nele; teclas 1–9 e LB/RB no controle circulam pelos slots) — e o ▲ traz as abas de volta; o botão de expandir na coluna do zoom maximiza o mapa escondendo toda a interface, e o Restaurar no canto volta. No menu (☰) tem tela cheia, grade liga/desliga e o resto das configurações.",
   },
   {
     title: "Esteiras, divisor e misturador",
@@ -690,10 +690,12 @@ export function App() {
   const quickLongPressRef = useRef<{ timer: number; fired: boolean } | null>(null);
   /** the "segure um slot" hint shows once per session, on first minimise */
   const quickHintShownRef = useRef(false);
-  /** phone-width screen (<640px): the minimised bar shows 8 bigger,
-      comfortable slots instead of 9 cramped ones; tablet/PC/TV keep 9.
-      The 9th slot stays saved in the world and returns on a bigger
-      screen — only how many are shown changes, never the choices. */
+  /** phone-width screen (<640px): the minimised bar shows 7 bigger,
+      comfortable tool slots and slot 8 becomes the ✎ button that opens
+      the editor to choose the other slots' machines; tablet/PC/TV keep
+      9 tool slots + ✎. Slots 8 and 9 stay saved in the world and return
+      as tools on a bigger screen — only the phone display changes,
+      never the choices. */
   const [phoneScreen, setPhoneScreen] = useState(
     () => typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches,
   );
@@ -708,7 +710,9 @@ export function App() {
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
-  const visibleQuickCount = phoneScreen ? 8 : 9;
+  /** tool slots shown in the minimised bar (the phone's 8th position is
+      the ✎ edit button, not a tool) */
+  const visibleQuickCount = phoneScreen ? 7 : 9;
   const [dir, setDirState] = useState<Dir>(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   /** two-tap confirmation for "despejar todos os baús na central" */
@@ -1583,8 +1587,11 @@ export function App() {
       const key = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && key === "z") { e.preventDefault(); undoLast(); }
       else if (/^[1-9]$/.test(key) && !showTitleRef.current && quickEditRef.current === null) {
-        // phone bar shows 8 slots: key 9 there would pick a hidden slot
-        if (Number(key) <= (phoneScreenRef.current ? 8 : 9)) selectQuickSlot(Number(key) - 1);
+        // phone bar: keys 1–7 pick a tool slot and key 8 is the ✎ edit
+        // button (key 9 would pick a slot hidden on the phone)
+        if (phoneScreenRef.current && key === "8") {
+          openQuickSlotEditor(Math.min(activeQuickSlotIndex(), 6));
+        } else if (Number(key) <= (phoneScreenRef.current ? 7 : 9)) selectQuickSlot(Number(key) - 1);
       }
       else if (key === "r") rotateCurrent();
       else if (key === "f") { e.preventDefault(); void toggleFullscreen(); }
@@ -3646,16 +3653,23 @@ export function App() {
     setUiTick((v) => v + 1);
     if (s.hotbarMinimized && !quickHintShownRef.current) {
       quickHintShownRef.current = true;
-      showToast("Barra rápida: toque num slot para usar; segure para trocar a máquina dele.", 3400);
+      showToast(
+        phoneScreenRef.current
+          ? "Barra rápida: toque num slot para usar; o slot 8 ✎ edita as máquinas da barra."
+          : "Barra rápida: toque num slot para usar; segure para trocar a máquina dele.",
+        3400,
+      );
     }
   };
 
   // ---- quick slots (hotbar minimizada, estilo Minecraft) ----
-  // Minimizado, o menu vira 9 slots quadrados com as máquinas/ferramentas
-  // que o jogador escolheu (save do mundo, `quickSlots`). Toque seleciona
-  // e constrói direto, igual à aba expandida; segurar (ou ✎, botão
-  // direito, Y no controle) abre o editor do slot. Teclas 1–9 e LB/RB
-  // (minimizado) circulam pelos slots sem expandir o menu.
+  // Minimizado, o menu vira slots quadrados com as máquinas/ferramentas
+  // que o jogador escolheu (save do mundo, `quickSlots`): 9 em telas
+  // maiores; no celular, 7 de ferramenta + o slot 8 como botão ✎ de
+  // editar os outros. Toque seleciona e constrói direto, igual à aba
+  // expandida; segurar (ou ✎, botão direito, Y no controle) abre o
+  // editor do slot. Teclas 1–9 e LB/RB (minimizado) circulam pelos
+  // slots visíveis sem expandir o menu.
   const activeQuickSlotIndex = (): number => {
     const slots = quickSlotsOf(gameRef.current);
     const cur = quickSlotIndexRef.current;
@@ -3671,23 +3685,28 @@ export function App() {
     const lock = toolLock(g, id);
     if (lock) {
       gameAudio.error();
-      showToast(`🔒 ${TOOL_META[id]?.label ?? id}: desbloqueie ${lock}. Segure o slot para trocar.`);
+      showToast(
+        `🔒 ${TOOL_META[id]?.label ?? id}: desbloqueie ${lock}. ${
+          phoneScreenRef.current ? "Toque no slot 8 ✎ para trocar." : "Segure o slot para trocar."
+        }`,
+      );
       return;
     }
     setTool(id as Tool);
     gameAudio.select();
   };
 
-  /** LB/RB with the menu minimized: walk the visible slots — 8 on the
-   *  phone, 9 on bigger screens (skipping locked ones, like the tab
-   *  cycling does), staying minimized. */
+  /** LB/RB with the menu minimized: walk the visible tool slots — 7 on
+   *  the phone (slot 8 there is the ✎ edit button, never a tool), 9 on
+   *  bigger screens (skipping locked ones, like the tab cycling does),
+   *  staying minimized. */
   const cycleQuickSlot = (dirSign: number) => {
     const g = gameRef.current;
     const slots = quickSlotsOf(g);
-    const count = phoneScreenRef.current ? 8 : 9;
+    const count = phoneScreenRef.current ? 7 : 9;
     let idx = activeQuickSlotIndex();
-    // current slot hidden on the phone (the 9th): start from the edge
-    // the cycle is heading to, so the next pick is a visible slot
+    // current slot hidden on the phone (the 8th/9th): start from the
+    // edge the cycle is heading to, so the next pick is a visible slot
     if (idx >= count) idx = dirSign > 0 ? -1 : count;
     for (let n = 0; n < count; n++) {
       idx = (idx + dirSign + count) % count;
@@ -4225,7 +4244,7 @@ export function App() {
         "Move o cursor de construção célula a célula. Vem desligado para economizar tela — ligue aqui ou na aba Extra se quiser.")}
       {settingRow("▼ Menu de máquinas", s.hotbarMinimized ? "minimizado" : "expandido", !s.hotbarMinimized,
         s.hotbarMinimized ? "Expandir menu de máquinas" : "Minimizar menu de máquinas", toggleHotbar,
-        "Minimizado, as abas viram a barra rápida de slots com as máquinas que você escolheu — 8 maiores no celular, 9 em telas maiores (segure um slot para trocar) — e o mapa ganha espaço; o ▲ quadrado no canto direito traz as abas de volta.")}
+        "Minimizado, as abas viram a barra rápida de slots com as máquinas que você escolheu — no celular, 7 slots e o slot 8 ✎ edita os outros; em telas maiores, 9 slots (segure um slot para trocar) — e o mapa ganha espaço; o ▲ quadrado no canto direito traz as abas de volta.")}
       {settingRow("★ Caixa de missão", s.missionMinimized ? "minimizada" : "expandida", !s.missionMinimized,
         s.missionMinimized ? "Maximizar caixa de missão: mostrar a dica completa" : "Minimizar caixa de missão: só passo e título", toggleMission,
         "Minimizada, sobra uma linha fina com o passo e o título da missão e o mapa ganha esse espaço — o botão ▲ Maximizar, na própria caixa, traz a dica completa de volta.")}
@@ -5630,20 +5649,23 @@ export function App() {
       <nav aria-label="Barra de ferramentas de construção" className={`ui-scale z-10 px-2 pb-safe ${s.mapMaximized ? "hidden" : ""}`}>
         {s.hotbarMinimized ? (
           /* minimizado: barra rápida de slots quadrados (estilo
-             Minecraft) com as máquinas que o jogador escolheu — 8
-             maiores e confortáveis no celular, 9 em telas maiores (o
-             9º continua salvo e volta na tela maior) — e o botão de
-             maximizar quadrado no canto direito, mesmo estilo de antes
-             (borda amarela, ▲), sem texto largo apertando os ícones.
-             Toque usa, segurar troca o slot (✎ só em telas maiores,
-             para não apertar a barra do celular). */
+             Minecraft) com as máquinas que o jogador escolheu — no
+             celular, 7 slots de ferramenta maiores e o slot 8 vira o
+             botão ✎ de editar os outros; em telas maiores, 9 slots +
+             ✎ ao lado (os slots 8 e 9 continuam salvos e voltam como
+             ferramenta na tela maior) — e o botão de maximizar
+             quadrado no canto direito, mesmo estilo de antes (borda
+             amarela, ▲), sem texto largo apertando os ícones. Toque
+             usa, segurar também troca o slot. */
           <div className="hotbar-anim mx-auto flex max-w-xl items-center gap-1 rounded-lg border-2 border-black/70 bg-[#22262c]/97 px-1 py-1 shadow-xl lg:max-w-2xl">
             <div className="grid min-w-0 flex-1 grid-cols-8 gap-[3px] sm:grid-cols-9" role="group" aria-label="Slots rápidos de construção">
               {(() => {
                 const slots = quickSlotsOf(s).slice(0, visibleQuickCount);
                 const activeIdx =
                   slots[quickSlotIndex] === tool ? quickSlotIndex : slots.indexOf(tool);
-                return slots.map((id, i) => {
+                return (
+                <>
+                {slots.map((id, i) => {
                 const lock = toolLock(s, id);
                 const cost = toolCost(id);
                 const label = TOOL_META[id]?.label ?? id;
@@ -5709,11 +5731,36 @@ export function App() {
                     ) : null}
                   </button>
                 );
-                });
+                })}
+                {/* celular: o slot 8 é o botão de editar as máquinas dos
+                    outros slots — mesmo quadrado dos slots, ✎ amarelo e
+                    "editar" embaixo para ler de primeira; abre o editor
+                    já no slot atual (ou no 1º) e lá o jogador toca no
+                    slot que quer trocar e escolhe a máquina */}
+                {phoneScreen && (
+                  <button
+                    type="button"
+                    title="8 · Editar slots"
+                    aria-label="Slot 8: editar slots rápidos, escolher a máquina de cada slot"
+                    onClick={() => openQuickSlotEditor(Math.min(activeQuickSlotIndex(), 6))}
+                    className="relative flex aspect-square min-h-9 min-w-0 select-none flex-col items-center justify-center rounded-[4px] border-2 border-black/70 bg-[#33383f] px-0 py-0.5 leading-none text-[#ffd970] shadow-[inset_0_2px_0_rgba(255,255,255,0.09),inset_0_-2px_0_rgba(0,0,0,0.5)] active:bg-[#3f454e]"
+                    style={{ touchAction: "manipulation", WebkitTouchCallout: "none" }}
+                  >
+                    <span aria-hidden className="absolute left-[3px] top-[2px] font-mono text-[8px] font-bold text-white/45">
+                      8
+                    </span>
+                    <span aria-hidden className="block text-[20px] font-bold leading-none">✎</span>
+                    <span aria-hidden className="max-w-full truncate px-0.5 text-[8px] font-bold leading-tight text-white/60">
+                      editar
+                    </span>
+                  </button>
+                )}
+                </>
+                );
               })()}
             </div>
-            {/* ✎ só em telas maiores: no celular ele apertava os slots;
-                lá o editor abre segurando o slot (dica ao minimizar) */}
+            {/* ✎ ao lado só em telas maiores: no celular ele é o próprio
+                slot 8 da barra, para não apertar os slots */}
             <button
               type="button"
               aria-label="Editar slots rápidos: escolher a máquina de cada slot"
@@ -5822,25 +5869,25 @@ export function App() {
               Slot {quickEditSlot + 1} · {TOOL_META[current]?.label ?? current}
             </h2>
             <p className="mt-1 text-[13px] leading-relaxed text-white/65">
-              Toque numa máquina ou ferramenta liberada para deixar neste slot da barra
-              minimizada. Segurar um slot na barra também abre aqui. As escolhas ficam
-              salvas neste mundo.
+              Toque no slot que quer trocar (linha abaixo) e depois numa máquina ou
+              ferramenta liberada para deixar nele. Segurar um slot na barra também
+              abre aqui. As escolhas ficam salvas neste mundo.
               {phoneScreen
-                ? " No celular a barra mostra os 8 primeiros slots, maiores para tocar; o slot 9 continua salvo aqui e aparece em telas maiores."
-                : " Em telas maiores a barra mostra os 9 slots; no celular, os 8 primeiros, maiores para tocar."}
+                ? " No celular a barra mostra os slots 1 a 7 e o slot 8 é o botão ✎ de editar; os slots 8 e 9 continuam salvos aqui e aparecem como máquina em telas maiores."
+                : " Em telas maiores a barra mostra os 9 slots; no celular, os slots 1 a 7, com o slot 8 virando o botão ✎ de editar."}
             </p>
             <div className="mt-3 grid grid-cols-9 gap-1" role="group" aria-label="Escolher qual slot editar">
               {slots.map((id, i) => (
                 <button
                   key={i}
                   type="button"
-                  aria-label={`Editar slot ${i + 1}: ${TOOL_META[id]?.label ?? id}`}
+                  aria-label={`Editar slot ${i + 1}: ${TOOL_META[id]?.label ?? id}${phoneScreen && i >= 7 ? ", aparece como máquina em telas maiores" : ""}`}
                   aria-pressed={i === quickEditSlot}
                   onClick={() => { setQuickEditSlot(i); gameAudio.select(); }}
                   className={`relative flex aspect-square min-h-9 min-w-0 flex-col items-center justify-center rounded-[4px] border-2 leading-none ${
                     i === quickEditSlot
                       ? "border-black bg-[#c9a227] text-black"
-                      : "border-black/70 bg-[#33383f] text-white/90 active:bg-[#3f454e]"
+                      : `border-black/70 bg-[#33383f] text-white/90 active:bg-[#3f454e]${phoneScreen && i >= 7 ? " opacity-55" : ""}`
                   }`}
                 >
                   <span aria-hidden className={`absolute left-[3px] top-[2px] font-mono text-[8px] font-bold ${i === quickEditSlot ? "text-black/60" : "text-white/45"}`}>
@@ -6638,7 +6685,7 @@ export function App() {
                 <li><b>Zoom total:</b> afastando até o mapa todo, o jogo para de desenhar a cena e mostra a <b>visão de números</b> (energia e itens por minuto, num card pequeno) sobre o mapa parado e levemente escurecido — a fábrica continua rodando e os números atualizam. Aproxime o zoom para voltar ao mapa e construir.</li>
                 <li><b>Mouse e teclado:</b> WASD/setas movem, R gira, Enter coloca direto (no Mover, confirma onde soltar), Esc cancela, espaço pausa, F tela cheia, <b>1–9</b> escolhem o slot rápido da barra minimizada (botão direito num slot troca a máquina dele).</li>
                 <li><b>D-pad da tela:</b> move o cursor célula a célula; o ✓ central coloca direto (no Mover, confirma onde soltar). Vem desligado para economizar tela — ligue nas <b>Configurações</b> ou na aba Extra.</li>
-                <li><b>Menu de máquinas e slots rápidos:</b> o botão <b>▼ Minimizar menu</b> troca as abas por uma <b>barra rápida de slots quadrados</b> (estilo Minecraft) com as máquinas e ferramentas que você escolher — <b>8 maiores no celular, 9 em telas maiores</b> (o 9º continua salvo e volta na tela maior): toque num slot para usar e construir direto, <b>segure</b> o slot para trocar o que fica nele — só entram ferramentas já liberadas, e as escolhas ficam salvas no mundo. O <b>▲ quadrado no canto direito</b> traz as abas de volta (tecla H, ou View no controle). Teclas <b>1–9</b> escolhem o slot; no controle, <b>LB/RB</b> circulam pelos slots com o menu minimizado e o <b>Y</b> edita o slot atual.</li>
+                <li><b>Menu de máquinas e slots rápidos:</b> o botão <b>▼ Minimizar menu</b> troca as abas por uma <b>barra rápida de slots quadrados</b> (estilo Minecraft) com as máquinas e ferramentas que você escolher — <b>no celular, 7 slots de máquina e o slot 8 vira o botão ✎ de editar os outros; em telas maiores, 9 slots</b> (os slots 8 e 9 continuam salvos e voltam na tela maior): toque num slot para usar e construir direto, toque no <b>slot 8 ✎</b> (ou <b>segure</b> um slot) para trocar o que fica em cada um — só entram ferramentas já liberadas, e as escolhas ficam salvas no mundo. O <b>▲ quadrado no canto direito</b> traz as abas de volta (tecla H, ou View no controle). Teclas <b>1–9</b> escolhem o slot; no controle, <b>LB/RB</b> circulam pelos slots com o menu minimizado e o <b>Y</b> edita o slot atual.</li>
                 <li><b>Caixa de missão:</b> o botão <b>▼ Minimizar</b> na caixa do que fazer deixa só uma linha fina com o passo e o título, para o mapa ganhar tela; <b>▲ Maximizar</b> traz a dica completa de volta.</li>
                 <li><b>Mapa maximizado:</b> o botão de expandir na coluna do zoom (tecla I, ou clique do analógico direito) esconde HUD, menu e botões — o mapa toma a tela toda e o botão <b>Restaurar</b> no canto traz a interface de volta.</li>
                 <li><b>Controle (Xbox e outros):</b> analógico/D-pad move, A coloca direto (no Mover, confirma onde soltar), B volta, X gira, LT/RT zoom.

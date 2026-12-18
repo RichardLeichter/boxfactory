@@ -1,12 +1,12 @@
 {
   "game": "BoxFactory",
-  "version": "v14-hotbar",
+  "version": "v15-slot8-editar",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
   "originalFiles": 21,
   "binaryAssets": 0,
   "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css/manual.tsx verbatim (sha256 do manifesto; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage com 6 slots, slot 1 = chave antiga, listSlots com worldSeed e creative, bootstrap Vite, safe-area).",
   "originalSha256": {
-    "client/src/App.tsx": "621d9db1e98c5825c8a427e714d9eebdcf8e063f3f50863df32e64b2f63a105a",
+    "client/src/App.tsx": "80dd7d350959fba2bc51dfc38b130c0bb7bf33b6f60a1f1af5afa093155ac11e",
     "client/src/game.ts": "76b5ff014e3107dd41cdf07130d09dd84a6f71e4942021ee18fe68fa3ce7d4de",
     "client/src/sim.ts": "c256c2bebb9d6e047ac0e3bba51cc32987333de47f8b84dbd23e9661a9a8290a",
     "client/src/render.ts": "10971fd0b025138bbda88eae2f31c144732c1fafad0620405a39193256bfd1d3",
