@@ -1,18 +1,18 @@
 {
   "game": "BoxFactory",
-  "version": "v17-trilhos",
+  "version": "v18-trem-baterias",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
   "originalFiles": 21,
   "binaryAssets": 0,
-  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css/manual.tsx verbatim (sha256 do manifesto; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage com 6 slots, slot 1 = chave antiga, listSlots com worldSeed e creative, bootstrap Vite, safe-area).",
+  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css verbatim (sha256 do manifesto; App sem SDK com safe-area env(), theme com #root); manual.tsx fora da lista de exportação do artifact — linhas de bateria atualizadas para o modelo novo (300/900/2.400, 30/60/120 MW, eficiência 85/92/97%); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage com 6 slots, slot 1 = chave antiga, listSlots com worldSeed e creative, bootstrap Vite, safe-area).",
   "originalSha256": {
-    "client/src/App.tsx": "80dd7d350959fba2bc51dfc38b130c0bb7bf33b6f60a1f1af5afa093155ac11e",
-    "client/src/game.ts": "76b5ff014e3107dd41cdf07130d09dd84a6f71e4942021ee18fe68fa3ce7d4de",
-    "client/src/sim.ts": "c256c2bebb9d6e047ac0e3bba51cc32987333de47f8b84dbd23e9661a9a8290a",
+    "client/src/App.tsx": "b826baad5aa07556783cefade4a09c33eed2a9bfa943ebdbb5efc961e6e5d5a5",
+    "client/src/game.ts": "e5cdf412a650f1b9cef9c85376760a0e291091c8b482794d848704ddbd44d508",
+    "client/src/sim.ts": "1317e6f7e348b16f8a6192aa03f293a9641f5e7866e16bb8cda3c3a4c647d3cd",
     "client/src/render.ts": "5e0255f6427b848319bcf409aa0816628ce169899801d4f7f96d6d2080ed4afc",
     "client/src/audio.ts": "1cf7316c52c42e4f60311ee3fabf8e67867bdc35fb56ad83fa1bb97007e5f7cc",
     "client/src/theme.css": "d6b40f980b0f60d0247a8582f4a67239500ed47b60f4ee646922a0d10f93e189",
     "client/src/gamepad.ts": "5fb83b75c25b6c75cef943f5475b531f19a54c6fcd0abe3a6fe9a961eb46aa66",
-    "client/src/manual.tsx": "196ef60a5c8b3570717541530d5571fe0ca58c5b3f8dd1fbb45d03fe6428e026"
+    "client/src/manual.tsx": "5903b186888341f6483ba5c2c31575e20f17de7e5264e5392f87aa6adf821c82"
   }
 }

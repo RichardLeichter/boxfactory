@@ -386,10 +386,10 @@ export const BUILDING_DESC: Record<BuildingKind, string> = {
   nuclearReactor: "Nível 5 de energia: queima 1 célula de urânio por 60s e gera 250 MW para a rede de cabos ligada a ele. Precisa de água de resfriamento por cano/tanque vizinho e deixa 1 resíduo nuclear na saída — leve o resíduo ao Depósito de resíduo. Sem punição, só logística. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
   fusionReactor: "Nível 6 de energia: queima 1 cristal de energia por 45s e gera 600 MW para a rede de cabos ligada a ele, sem resíduo. Cristais ficam em nós ciano longe da base (neve/pedra). Recebe cristal por esteira ou pelo painel. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
   voidGenerator: "Nível 7 de energia, o último reator: queima 1 célula de antimatéria (feita no acelerador de partículas) por 60s e gera 1.500 MW para a rede de cabos ligada a ele — energia para a fábrica inteira e sobra. Recebe por esteira ou pelo painel. Rendimento decrescente: os 3 primeiros deste tipo no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… e consome combustível na mesma proporção, sem desperdício — para gerar muito mais, suba de nível e use o próximo tipo de energia.",
-  accumulator: "Bateria N3, a maior (pesquisa Fusão, nível 6): ligue com cabo na rede, guarda energia quando sobra (até 1.000) e devolve até 120 MW quando aquela rede aperta. Segura os picos da fábrica grande, sem travar nada. Bateria é armazenamento, não geração: não entra no rendimento decrescente dos geradores.",
+  accumulator: "Bateria N3, a maior (pesquisa Fusão, nível 6): ligue com cabo na rede, guarda energia quando sobra (até 2.400) e devolve até 120 MW quando aquela rede aperta. É a mais eficiente: de cada 100 de energia que entram, ~97 voltam para a rede — quase nada se perde. Como bateria de verdade, se a rede forçar ela no máximo, gasta um pouquinho mais; pedindo com calma, rende o máximo. Bateria é armazenamento, não geração: não entra no rendimento decrescente dos geradores.",
   solarPanel: "Pesquisa Energia solar (nível 3): gera até 25 MW no pico do meio-dia, cai no entardecer e zera à noite; chuva reduz um pouco. Sem combustível — ligue um cabo dele até um poste e combine com baterias para a noite. Rendimento decrescente: os 3 primeiros painéis no mundo todo (somando todas as redes) geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… — para gerar muito mais, combine com os outros tipos de energia.",
-  batteryBank: "Bateria N1 (pesquisa Baterias, nível 4): guarda até 300 de energia excedente (do painel solar de dia ou de qualquer gerador) e devolve até 30 MW quando a rede aperta, como à noite. Ligue com cabo na rede; várias somam. N2 (nível 5) e N3 (nível 6) guardam mais. Bateria é armazenamento, não geração: não entra no rendimento decrescente dos geradores.",
-  batteryBank2: "Bateria N2 (pesquisa Baterias nível 2, nível 5): guarda até 600 de energia excedente e devolve até 60 MW quando a rede aperta — o dobro da N1, com carga mais rápida. Ligue com cabo; várias somam. Bateria é armazenamento, não geração: não entra no rendimento decrescente dos geradores.",
+  batteryBank: "Bateria N1 (pesquisa Baterias, nível 4): guarda até 300 de energia excedente (do painel solar de dia ou de qualquer gerador) e devolve até 30 MW quando a rede aperta, como à noite. Eficiência de 85%: de cada 100 que entram, ~85 voltam — o resto se perde no caminho, como numa bateria de verdade. Se a rede forçar no máximo, gasta um pouco mais; a N2 e a N3 guardam mais, entregam mais MW e perdem bem menos. Ligue com cabo; várias somam. Bateria é armazenamento, não geração: não entra no rendimento decrescente dos geradores.",
+  batteryBank2: "Bateria N2 (pesquisa Baterias nível 2, nível 5): guarda até 900 de energia excedente (o triplo da N1), devolve até 60 MW quando a rede aperta e carrega mais rápido. Eficiência de 92%: perde bem menos que a N1 ao guardar e devolver. Como bateria de verdade, forçar no máximo gasta um pouquinho mais; pedindo com calma, rende o máximo. Ligue com cabo; várias somam. Bateria é armazenamento, não geração: não entra no rendimento decrescente dos geradores.",
   storageTerminal: "Central de estoque: todas as centrais se comunicam e compartilham o mesmo estoque — de qualquer central você acessa os itens da rede, mesmo longe. Guarda o que chega por esteira, o estoque paga construções e pesquisas, e no painel dá para despejar todos os baús aqui e ligar a saída pela seta (a central devolve itens da rede para a esteira).",
   wasteStorage: "Guarda até 500 resíduos nucleares com segurança. Só logística calma: resíduo não machuca ninguém, só precisa de lugar.",
   powerPole: "Poste de energia: máquinas dentro do raio dele (círculo ao posicionar/selecionar) funcionam se o poste estiver ligado por cabos a um gerador. Cabo: arraste de um poste/gerador a outro, alcance de 8 células, 1 fio por célula.",
@@ -457,21 +457,30 @@ export const VOID_MW = 1500;
 export const ACCELERATOR_MW = 180;
 export const ACCELERATOR_TIME = 45;
 export const VOID_BURN_SECONDS = 60;
-export const ACCUMULATOR_CAPACITY = 1000;
+export const ACCUMULATOR_CAPACITY = 2400;
 export const ACCUMULATOR_DISCHARGE_MW = 120;
-export const ACCUMULATOR_CHARGE_MW = 80;
+export const ACCUMULATOR_CHARGE_MW = 100;
 /** Solar panel peak output at noon (N3, pesquisa Energia solar). The
  *  day/night cycle shapes it: sunrise/sunset ramp, zero at night. */
 export const SOLAR_PEAK_MW = 25;
 /** Batteries in three tiers: N1 (level 4), N2 (level 5) and the N3
  *  accumulator (level 6, same building kind as always — old saves keep
- *  their accumulators, now reading as the top tier). */
+ *  their accumulators, now reading as the top tier). Like a real
+ *  battery, a higher tier is not "more seconds": it stores more
+ *  energy, delivers more MW, and wastes less of it in the process —
+ *  round-trip efficiency (what comes back out of what went in) is
+ *  85% on N1, 92% on N2 and 97% on N3, split evenly between charging
+ *  and discharging. And like a real battery, forcing the discharge
+ *  near its maximum wastes a little extra (smooth curve, up to
+ *  8%/6%/4% more loss at full output on N1/N2/N3); a gentle draw
+ *  from the network is the efficient one. How long a charge lasts
+ *  depends on how much the network actually asks for. */
 export const BATTERY_CAPACITY = 300;
 export const BATTERY_DISCHARGE_MW = 30;
 export const BATTERY_CHARGE_MW = 25;
-export const BATTERY2_CAPACITY = 600;
+export const BATTERY2_CAPACITY = 900;
 export const BATTERY2_DISCHARGE_MW = 60;
-export const BATTERY2_CHARGE_MW = 45;
+export const BATTERY2_CHARGE_MW = 50;
 
 /** Buildings that store network energy (batteries N1/N2/N3). */
 export function isStorageKind(kind: BuildingKind): boolean {
@@ -485,6 +494,121 @@ export function storageDischargeMw(kind: BuildingKind): number {
 }
 export function storageChargeMw(kind: BuildingKind): number {
   return kind === "accumulator" ? ACCUMULATOR_CHARGE_MW : kind === "batteryBank2" ? BATTERY2_CHARGE_MW : BATTERY_CHARGE_MW;
+}
+/** Round-trip efficiency of a battery tier: the share of the energy
+ *  drawn from the network that eventually comes back out (the rest is
+ *  lost as heat, like a real battery). Higher tier, less waste. */
+export function storageEfficiency(kind: BuildingKind): number {
+  return kind === "accumulator" ? 0.97 : kind === "batteryBank2" ? 0.92 : 0.85;
+}
+/** Extra loss at maximum discharge (smooth, quadratic in the load):
+ *  forcing a battery hard wastes a little more, higher tiers less. */
+export function storageForcedLoss(kind: BuildingKind): number {
+  return kind === "accumulator" ? 0.04 : kind === "batteryBank2" ? 0.06 : 0.08;
+}
+/** Efficiency of the charging half alone (sqrt splits the round-trip
+ *  loss evenly between going in and coming out). */
+export function storageChargeEfficiency(kind: BuildingKind): number {
+  return Math.sqrt(storageEfficiency(kind));
+}
+/** Efficiency of the discharging half at a given load (0..1 of the
+ *  tier's maximum MW): gentle draw, nominal efficiency; forced near
+ *  the maximum, a smooth extra loss on top. */
+export function storageDischargeEfficiency(kind: BuildingKind, load01: number): number {
+  const load = Math.min(1, Math.max(0, load01));
+  return Math.sqrt(storageEfficiency(kind)) * (1 - storageForcedLoss(kind) * load * load);
+}
+/** "85%"-style label for panel/manual. */
+export function storageEfficiencyText(kind: BuildingKind): string {
+  return `${Math.round(storageEfficiency(kind) * 100)}%`;
+}
+
+export interface StorageUnit {
+  kind: BuildingKind;
+  charge: number;
+}
+
+/** Charge every unit from the network surplus, shared in proportion
+ *  to each tier's charge rate (never one battery hogging it all).
+ *  Energy drawn from the network loses the charging half of the
+ *  tier's inefficiency before it is stored. Returns energy drawn. */
+export function chargeStorageUnits(units: StorageUnit[], surplusMw: number, dt: number): number {
+  if (surplusMw <= 0 || dt <= 0 || !units.length) return 0;
+  const rateCap = units.reduce((sum, u) => sum + storageChargeMw(u.kind), 0);
+  let remaining = Math.min(surplusMw, rateCap) * dt;
+  const drawn = units.map(() => 0);
+  for (let guard = 0; guard < units.length + 2 && remaining > 1e-9; guard++) {
+    const active = units
+      .map((u, i) => ({ u, i }))
+      .filter(({ u, i }) =>
+        storageCapacity(u.kind) - u.charge > 1e-9 &&
+        (drawn[i] ?? 0) < storageChargeMw(u.kind) * dt - 1e-9);
+    if (!active.length) break;
+    const totalWeight = active.reduce((sum, { u }) => sum + storageChargeMw(u.kind), 0);
+    let used = 0;
+    for (const { u, i } of active) {
+      const share = (remaining * storageChargeMw(u.kind)) / totalWeight;
+      const roomDrawn = (storageCapacity(u.kind) - u.charge) / storageChargeEfficiency(u.kind);
+      const rateRoom = storageChargeMw(u.kind) * dt - (drawn[i] ?? 0);
+      const take = Math.min(share, roomDrawn, rateRoom);
+      if (take > 0) {
+        drawn[i] = (drawn[i] ?? 0) + take;
+        u.charge = Math.min(storageCapacity(u.kind), u.charge + take * storageChargeEfficiency(u.kind));
+        used += take;
+      }
+    }
+    if (used <= 1e-9) break;
+    remaining -= used;
+  }
+  return drawn.reduce((a, b) => a + b, 0);
+}
+
+/** Deliver `deliveredMw` to the network from the units, shared in
+ *  proportion to each tier's maximum output (so every unit works at
+ *  the same fraction of its limit — no single battery forced while
+ *  another idles). Each unit's stored charge drains by more than it
+ *  delivers: the discharge inefficiency, plus the smooth extra loss
+ *  when the network forces it near its maximum. Returns the energy
+ *  actually delivered. */
+export function dischargeStorageUnits(units: StorageUnit[], deliveredMw: number, dt: number): number {
+  if (deliveredMw <= 0 || dt <= 0 || !units.length) return 0;
+  const rateCap = units.reduce((sum, u) => sum + storageDischargeMw(u.kind), 0);
+  let remaining = Math.min(deliveredMw, rateCap) * dt;
+  const delivered = units.map(() => 0);
+  for (let guard = 0; guard < units.length + 2 && remaining > 1e-9; guard++) {
+    const active = units
+      .map((u, i) => ({ u, i }))
+      .filter(({ u, i }) =>
+        u.charge > 1e-9 &&
+        (delivered[i] ?? 0) < storageDischargeMw(u.kind) * dt - 1e-9);
+    if (!active.length) break;
+    const totalWeight = active.reduce((sum, { u }) => sum + storageDischargeMw(u.kind), 0);
+    let used = 0;
+    for (const { u, i } of active) {
+      const share = (remaining * storageDischargeMw(u.kind)) / totalWeight;
+      // conservative cap: even forced at maximum, the charge covers it
+      const chargeRoom = u.charge * storageDischargeEfficiency(u.kind, 1) - (delivered[i] ?? 0);
+      const rateRoom = storageDischargeMw(u.kind) * dt - (delivered[i] ?? 0);
+      const take = Math.min(share, Math.max(0, chargeRoom), rateRoom);
+      if (take > 0) {
+        delivered[i] = (delivered[i] ?? 0) + take;
+        used += take;
+      }
+    }
+    if (used <= 1e-9) break;
+    remaining -= used;
+  }
+  let actual = 0;
+  units.forEach((u, i) => {
+    const out = delivered[i] ?? 0;
+    if (out <= 0) return;
+    const load = out / dt / storageDischargeMw(u.kind);
+    const eff = storageDischargeEfficiency(u.kind, load);
+    const drain = Math.min(u.charge, out / eff);
+    u.charge -= drain;
+    actual += drain * eff;
+  });
+  return actual;
 }
 export const WASTE_CAPACITY = 500;
 export const TANK_CAPACITY = 200;
@@ -1134,6 +1258,9 @@ export interface GameState {
   /** railway track cells and cargo trains (pesquisa Ferrovia, N4) */
   rails: Rail[];
   trains: Train[];
+  /** battery capacity table version: 2 = N2 900 / N3 2.400 (charge of
+   *  an older save is rescaled proportionally once, on load) */
+  batteryCapV?: number;
   /** gentle weather on/off (player choice) and the current sky */
   weatherOn: boolean;
   weather: { kind: "clear" | "rain" | "wind"; until: number; intensity: number };
@@ -1911,13 +2038,13 @@ export const RESEARCH: ResearchDef[] = [
   { id: "machines2", level: 4, name: "Máquinas nível 2", desc: "Melhorar fornalha, triturador, construtora, fornalha de arco e montadora no lugar: o dobro de velocidade, visual dourado. Mineradora, extrator e bomba têm níveis próprios: N2 no nível 3 e N3 no nível 5, direto no painel deles.", cost: { ironPlate: 30, copperWire: 20, screw: 10 }, requires: null },
   { id: "railway", level: 4, name: "Ferrovia", desc: "Trilhos e estações de trem: arraste trilhos como esteira, coloque uma estação de Carga e outra de Descarga encostadas nos trilhos e compre um trem no painel da estação — ele leva até 50 itens entre elas, ida e volta, sem gastar energia.", cost: { ironPlate: 40, copperWire: 20, modularFrame: 2 }, requires: null },
   { id: "advancedElectronics", level: 4, name: "Eletrônica avançada", desc: "Circuito avançado na construtora (circuito + cristal + lingote de ouro) e o gerador a combustível refinado de 90 MW (N4).", cost: { circuit: 6, crystal: 4 }, requires: "electronics" },
-  { id: "batteries", level: 4, name: "Baterias", desc: "Bateria N1: guarda até 300 de energia excedente (solar de dia ou qualquer gerador) e devolve até 30 MW quando a rede aperta — à noite ou no pico. Ligue com cabo; várias somam. Depois vêm a N2 (nível 5) e a N3 (nível 6).", cost: { circuit: 6, plastic: 10, copperWire: 20 }, requires: "solar" },
+  { id: "batteries", level: 4, name: "Baterias", desc: "Bateria N1: guarda até 300 de energia excedente (solar de dia ou qualquer gerador) e devolve até 30 MW quando a rede aperta — à noite ou no pico. Eficiência de 85%: um pouco se perde ao guardar e devolver, como numa bateria de verdade. Ligue com cabo; várias somam. Depois vêm a N2 (nível 5) e a N3 (nível 6): cada nível guarda mais, entrega mais MW e perde menos energia.", cost: { circuit: 6, plastic: 10, copperWire: 20 }, requires: "solar" },
   { id: "titanium", level: 5, name: "Titânio e montadora", desc: "Minerar titânio longe da base, fundir lingotes e montar liga de titânio na Montadora (receitas de 3 ingredientes).", cost: { advancedCircuit: 4, modularFrame: 2 }, requires: "advancedElectronics" },
   { id: "advancedMaterials", level: 5, name: "Materiais avançados", desc: "Parafuso de titânio (construtora) e fibra de carbono (montadora: plástico + carvão), e a receita da estrutura de aço (aço + parafusos de titânio + vidro temperado — o vidro temperado libera na fusão, nível 6). Fibra entra no drone rápido e no computador quântico; a estrutura fecha o Núcleo da Fábrica.", cost: { titaniumAlloy: 2, advancedCircuit: 4 }, requires: "titanium" },
   { id: "nuclear", level: 5, name: "Energia nuclear (N5)", desc: "Minerar urânio (raro, bem longe), montar células de urânio (com ácido) e ligar o Reator nuclear: 250 MW com água de resfriamento e resíduo para guardar.", cost: { titaniumAlloy: 4, advancedCircuit: 6 }, requires: "titanium" },
-  { id: "batteries2", level: 5, name: "Baterias nível 2", desc: "Bateria N2: guarda até 600 e devolve até 60 MW, com carga mais rápida — o dobro da N1 para segurar a noite da fábrica maior. A N3 (acumulador, 1.000) vem com a fusão no nível 6.", cost: { advancedCircuit: 2, plastic: 10, copperWire: 20 }, requires: "batteries" },
+  { id: "batteries2", level: 5, name: "Baterias nível 2", desc: "Bateria N2: guarda até 900 (o triplo da N1), devolve até 60 MW e carrega mais rápido, com eficiência de 92% — perde bem menos que a N1, para segurar a noite da fábrica maior. A N3 (acumulador, guarda 2.400, devolve até 120 MW, eficiência de 97%) vem com a fusão no nível 6.", cost: { advancedCircuit: 2, plastic: 10, copperWire: 20 }, requires: "batteries" },
   { id: "iceCooling", level: 5, name: "Gelo e resfriamento", desc: "Minerar gelo nos depósitos congelados longe da base (região de neve, em mundos novos). Leve por esteira ao reator: no nuclear, 1 gelo por ciclo substitui a água de resfriamento; na fusão, 1 gelo estica cada cristal de 45s para 60s (+33% de energia por cristal).", cost: { advancedCircuit: 4, plastic: 10 }, requires: "titanium" },
-  { id: "fusion", level: 6, name: "Fusão e cristais (N6)", desc: "Minerar cristais de energia (nós ciano longe), Reator de fusão de 600 MW, vidro temperado na fornalha de arco, chip de memória (circuito avançado + polímero + lente), bateria (item, com ácido), computador quântico (chip + fibra de carbono + bateria) e a Bateria N3 (acumulador de 1.000, também com ácido).", cost: { titaniumAlloy: 6, advancedCircuit: 8, crystal: 10 }, requires: "nuclear" },
+  { id: "fusion", level: 6, name: "Fusão e cristais (N6)", desc: "Minerar cristais de energia (nós ciano longe), Reator de fusão de 600 MW, vidro temperado na fornalha de arco, chip de memória (circuito avançado + polímero + lente), bateria (item, com ácido), computador quântico (chip + fibra de carbono + bateria) e a Bateria N3 (acumulador de 2.400, também com ácido).", cost: { titaniumAlloy: 6, advancedCircuit: 8, crystal: 10 }, requires: "nuclear" },
   { id: "belt4", level: 6, name: "Esteira nível 4", desc: "Trilhos roxos, a mais rápida de todas (usa borracha). Arraste sobre as antigas para melhorar.", cost: { rubber: 20, copperWire: 30 }, requires: "fusion" },
   { id: "fastDrone", level: 6, name: "Drone rápido", desc: "Melhorar estações de drone no lugar: levam 20 itens e voam bem mais rápido.", cost: { rubber: 10, advancedCircuit: 4 }, requires: "fusion" },
   { id: "exotic", level: 7, name: "Matéria exótica (N7)", desc: "Minerar matéria exótica nos cantos do mundo e ligar o Acelerador de partículas (consome 180 MW; 2 matérias exóticas + cristal de energia + lente viram 1 antimatéria em 45s). A antimatéria alimenta o Gerador do vazio (1.500 MW por 60s cada célula) e o Núcleo da Fábrica (antimatéria + computador quântico + estrutura de aço) na montadora avançada.", cost: { quantumComputer: 2, titaniumAlloy: 8 }, requires: "fusion" },
@@ -2217,6 +2344,7 @@ export function freshState(worldSeed: number = LEGACY_SEED, creative = false): G
     powerNotice: false,
     rails: [],
     trains: [],
+    batteryCapV: 2,
     weatherOn: true,
     weather: { kind: "clear", until: 150, intensity: 0 },
   };
@@ -2400,6 +2528,107 @@ export function relocateBuilding(s: GameState, id: number, x: number, y: number,
 
 export function railAt(s: GameState, x: number, y: number): Rail | undefined {
   return s.rails.find((r) => r.x === x && r.y === y);
+}
+
+/** All rail cells connected (4-way) to the given cell — one "linha".
+ *  Empty when the cell itself has no rail. */
+export function railLineCells(s: GameState, x: number, y: number): Set<string> {
+  const rails = new Set(s.rails.map((r) => key(r.x, r.y)));
+  const line = new Set<string>();
+  if (!rails.has(key(x, y))) return line;
+  const queue = [{ x, y }];
+  line.add(key(x, y));
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head]!;
+    for (const [dx, dy] of DIR_VEC) {
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      const nk = key(nx, ny);
+      if (!rails.has(nk) || line.has(nk)) continue;
+      line.add(nk);
+      queue.push({ x: nx, y: ny });
+    }
+  }
+  return line;
+}
+
+/** The train already serving the connected line through (x, y), if any.
+ *  One train per line is the rule: buying at any station of a line that
+ *  already has its train must not spawn a second one (the old buy
+ *  button had no guard at all, so a double tap — or buying again at
+ *  the other station — duplicated the train and both fought over the
+ *  same stations). Separate, unconnected lines each keep their own. */
+export function trainOnLine(s: GameState, x: number, y: number): Train | undefined {
+  const line = railLineCells(s, x, y);
+  if (!line.size) return undefined;
+  return s.trains.find((tr) => line.has(key(Math.floor(tr.x), Math.floor(tr.y))));
+}
+
+/** Enforce one train per connected rail line, cleaning duplicates an
+ *  older save (or a fresh rail joining two lines) may carry. The kept
+ *  train is the one carrying the most cargo (oldest on a tie); a
+ *  removed duplicate's cargo is never lost — it merges into the kept
+ *  train when it fits/same item, otherwise it returns to the player's
+ *  stock — and its build cost is refunded in full, like demolishing.
+ *  Trains stranded off any rail (line demolished under them) only
+ *  dedupe against an exact same-cell twin. Returns how many went. */
+export function dedupeTrains(s: GameState): number {
+  if (s.trains.length < 2) return 0;
+  const rails = new Set(s.rails.map((r) => key(r.x, r.y)));
+  const lineOf = new Map<string, number>();
+  let lineCount = 0;
+  const groupKey = (tr: Train): string => {
+    const cx = Math.floor(tr.x);
+    const cy = Math.floor(tr.y);
+    if (!rails.has(key(cx, cy))) return `off:${cx},${cy}`;
+    const known = lineOf.get(key(cx, cy));
+    if (known !== undefined) return `line:${known}`;
+    const id = lineCount++;
+    for (const cell of railLineCells(s, cx, cy)) lineOf.set(cell, id);
+    return `line:${id}`;
+  };
+  const groups = new Map<string, Train[]>();
+  for (const tr of s.trains) {
+    const gk = groupKey(tr);
+    const arr = groups.get(gk);
+    if (arr) arr.push(tr);
+    else groups.set(gk, [tr]);
+  }
+  const returnCargo = (item: ItemId, count: number) => {
+    s.inventory[item] = (s.inventory[item] ?? 0) + count;
+    s.inventoryCoal = s.inventory.coal ?? 0;
+  };
+  const removed = new Set<number>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const kept = [...group].sort(
+      (a, b) => b.cargoCount - a.cargoCount || a.id - b.id,
+    )[0]!;
+    for (const dup of group) {
+      if (dup === kept) continue;
+      removed.add(dup.id);
+      if (dup.cargoItem && dup.cargoCount > 0) {
+        if (!kept.cargoItem || kept.cargoCount === 0) {
+          kept.cargoItem = dup.cargoItem;
+          kept.cargoCount = Math.min(TRAIN_CAPACITY, dup.cargoCount);
+          const excess = dup.cargoCount - kept.cargoCount;
+          if (excess > 0) returnCargo(dup.cargoItem, excess);
+        } else if (kept.cargoItem === dup.cargoItem) {
+          const room = Math.max(0, TRAIN_CAPACITY - kept.cargoCount);
+          const merged = Math.min(room, dup.cargoCount);
+          kept.cargoCount += merged;
+          if (dup.cargoCount > merged) {
+            returnCargo(dup.cargoItem, dup.cargoCount - merged);
+          }
+        } else {
+          returnCargo(dup.cargoItem, dup.cargoCount);
+        }
+      }
+      grantItems(s, TRAIN_COST); // full refund, like demolishing
+    }
+  }
+  if (removed.size) s.trains = s.trains.filter((tr) => !removed.has(tr.id));
+  return removed.size;
 }
 
 export function canPlaceBelt(s: GameState, x: number, y: number): boolean {
@@ -3559,6 +3788,45 @@ export function applyDemolishPlan(s: GameState, plan: DemolishPlan): void {
   s.belts = s.belts.filter((belt) => !beltKeys.has(`${belt.x},${belt.y},${belt.elev === true ? 1 : 0}`));
   s.items = s.items.filter((i) => !beltKeys.has(`${i.x},${i.y},${i.elev === true ? 1 : 0}`));
   s.floors = s.floors.filter((fk) => !floorKeys.has(fk));
+  // A train whose rail was demolished under it is never left stranded
+  // as a ghost beside the line (which then looked like a duplicate
+  // when a new train was bought): it rolls to the nearest remaining
+  // rail cell, cargo aboard; with no rails left at all it is removed
+  // with cargo returned and cost refunded, like a duplicate.
+  if (railKeys.size && s.trains.length) {
+    const railCells = new Set(s.rails.map((r) => key(r.x, r.y)));
+    const survivors: Train[] = [];
+    for (const tr of s.trains) {
+      if (railCells.has(key(Math.floor(tr.x), Math.floor(tr.y)))) {
+        survivors.push(tr);
+        continue;
+      }
+      let best: Rail | null = null;
+      let bestDist = Infinity;
+      for (const r of s.rails) {
+        const d = Math.hypot(r.x + 0.5 - tr.x, r.y + 0.5 - tr.y);
+        if (d < bestDist) { bestDist = d; best = r; }
+      }
+      if (best) {
+        tr.x = best.x + 0.5;
+        tr.y = best.y + 0.5;
+        tr.path = [];
+        tr.phase = "idle";
+        tr.wait = 0.5;
+        tr.speed = 0;
+        if (tr.stationId !== null && !s.buildings.some((b) => b.id === tr.stationId)) tr.stationId = null;
+        survivors.push(tr);
+      } else {
+        if (tr.cargoItem && tr.cargoCount > 0) {
+          s.inventory[tr.cargoItem] = (s.inventory[tr.cargoItem] ?? 0) + tr.cargoCount;
+          s.inventoryCoal = s.inventory.coal ?? 0;
+        }
+        grantItems(s, TRAIN_COST);
+      }
+    }
+    s.trains = survivors;
+    dedupeTrains(s);
+  }
   for (const robot of s.robots) {
     if (
       (robot.sourceId !== null && buildingIds.has(robot.sourceId)) ||
@@ -3996,6 +4264,7 @@ export function deserialize(raw: string | null): GameState | null {
       powerNotice: parsed.powerNotice === true,
       rails: Array.isArray(parsed.rails) ? parsed.rails : [],
       trains: Array.isArray(parsed.trains) ? parsed.trains : [],
+      batteryCapV: typeof parsed.batteryCapV === "number" ? parsed.batteryCapV : undefined,
       weatherOn: parsed.weatherOn !== false,
       weather:
         parsed.weather && (parsed.weather.kind === "rain" || parsed.weather.kind === "wind" || parsed.weather.kind === "clear")
@@ -4013,6 +4282,9 @@ export function deserialize(raw: string | null): GameState | null {
       b.fluid = b.fluid ?? (b.kind === "waterPump" || b.kind === "hydroGenerator" || b.kind === "nuclearReactor" ? "water"
         : b.kind === "extractor" || b.kind === "refinery" || b.kind === "oilGenerator" ? "oil" : null);
       b.charge = typeof b.charge === "number" ? b.charge : 0;
+      // stored energy is preserved as saved (capacities unchanged);
+      // only kept inside the tier's limit
+      if (isStorageKind(b.kind)) b.charge = Math.min(storageCapacity(b.kind), Math.max(0, b.charge));
       b.input = b.input ?? {};
       b.output = b.output ?? {};
       b.storage = b.storage ?? {};
@@ -4161,6 +4433,21 @@ export function deserialize(raw: string | null): GameState | null {
       train.angle = typeof train.angle === "number" ? train.angle : 0;
       if (train.stationId !== null && !buildingIds.has(train.stationId)) train.stationId = null;
     }
+    // Battery tiers grew (N2 600→900, N3 1.000→2.400): rescale the
+    // stored charge proportionally ONCE, so a full battery stays full
+    // and a half one stays half; the marker stops later loads from
+    // scaling again. N1 is unchanged.
+    if (state.batteryCapV !== 2) {
+      for (const b of state.buildings) {
+        if (b.kind === "batteryBank2") b.charge = Math.min(BATTERY2_CAPACITY, Math.max(0, b.charge) * (BATTERY2_CAPACITY / 600));
+        else if (b.kind === "accumulator") b.charge = Math.min(ACCUMULATOR_CAPACITY, Math.max(0, b.charge) * (ACCUMULATOR_CAPACITY / 1000));
+      }
+      state.batteryCapV = 2;
+    }
+    // One train per connected line: older saves may carry duplicates
+    // from the unguarded buy button — clean them here (cargo merged
+    // or returned to stock, cost refunded), line and stations intact.
+    dedupeTrains(state);
     for (const b of state.buildings) {
       if (b.kind === "trainStation" && b.trainMode !== "unload") b.trainMode = "load";
       // drone pairs: pads from before channels existed all join pair

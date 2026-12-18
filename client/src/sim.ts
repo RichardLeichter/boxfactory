@@ -44,8 +44,9 @@ import {
   solarFactor,
   takeFromCentralNetwork,
   yieldPercentText,
+  chargeStorageUnits,
+  dischargeStorageUnits,
   storageCapacity,
-  storageChargeMw,
   terrainAt,
   totalOf,
   type Belt,
@@ -1566,33 +1567,23 @@ export function tick(s: GameState, ev: SimEvents, dt: number): void {
   const byId = new Map<number, Building>();
   for (const b of s.buildings) byId.set(b.id, b);
   for (const net of nets.networks) {
-    // storage of this network (batteries + accumulators): charge from
-    // surplus at each unit's own rate, drain on deficit. Soft factors
-    // (0.6 in / 0.85 out) keep it gentle; nothing is ever lost punitively.
+    // storage of this network (batteries + accumulators), like real
+    // batteries: charge from surplus, deliver on deficit, shared
+    // across units in proportion to their rates. Each tier wastes a
+    // little energy going in and coming out (N1 most, N3 least), and
+    // forcing the discharge near the maximum wastes a little extra —
+    // a gentle draw from the network is the efficient one. Charge and
+    // discharge are mutually exclusive per network, so the balance
+    // never oscillates.
     const storages = net.storageIds
       .map((id) => byId.get(id))
       .filter((b): b is Building => Boolean(b));
     if (storages.length) {
       const surplus = net.capacity - net.discharge - net.demand;
       if (surplus > 0) {
-        const rateCap = storages.reduce((sum, b) => sum + storageChargeMw(b.kind), 0);
-        let budget = Math.min(surplus, rateCap) * dt * 0.6;
-        for (const acc of storages) {
-          if (budget <= 0) break;
-          const add = Math.min(storageCapacity(acc.kind) - acc.charge, budget, storageChargeMw(acc.kind) * dt * 0.6);
-          if (add > 0) {
-            acc.charge += add;
-            budget -= add;
-          }
-        }
+        chargeStorageUnits(storages, surplus, dt);
       } else if (net.discharge > 0) {
-        let drain = net.discharge * dt * 0.85;
-        for (const acc of storages) {
-          if (drain <= 0) break;
-          const take = Math.min(acc.charge, drain);
-          acc.charge -= take;
-          drain -= take;
-        }
+        dischargeStorageUnits(storages, net.discharge, dt);
       }
     }
     for (const poleId of net.poleIds) {

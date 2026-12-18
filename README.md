@@ -23,7 +23,7 @@ Jogo de fábrica em blocos, visão de cima: extraia minério, ligue esteiras e m
 - **Reator de fusão (N6)** — 600 MW queimando cristal de energia.
 - **Gerador do vazio (N7)** — 1.500 MW queimando antimatéria.
 - **Painel solar (N3)** — até 25 MW ao meio-dia, zero à noite.
-- **Bateria N1/N2/N3** — guarda o excedente da rede e devolve quando ela aperta; a N3 devolve até 120 MW.
+- **Bateria N1/N2/N3** — guarda o excedente da rede e devolve quando ela aperta; nível maior guarda mais, devolve mais MW e perde menos (eficiência 85%/92%/97%; forçando no máximo, gasta um pouquinho mais).
 - **Poste de energia** — máquinas dentro do raio funcionam se o poste estiver ligado por cabo a um gerador. O poste grande tem raio e alcance maiores.
 - **Cabo de energia** — liga postes e geradores, formando redes separadas com produção e consumo próprios.
 - **Esteira** — arraste traçando o caminho, com curvas; níveis 2, 3 e 4 são mais rápidos.
@@ -40,4 +40,4 @@ Jogo de fábrica em blocos, visão de cima: extraia minério, ligue esteiras e m
 - **Terminal de entregas** — recebe os pedidos de entrega, sem prazo, só recompensa.
 - **Robô ajudante** — leva combustível a geradores famintos e esvazia máquinas cheias para o armazenamento.
 - **Trilho** — arraste traçando a linha férrea, com curvas; o trem anda sobre ele.
-- **Estação de trem** — carga ou descarga: o trem leva até 50 itens entre estações e as esteiras ligadas a elas.
+- **Estação de trem** — carga ou descarga: um trem por linha leva até 50 itens entre estações e as esteiras ligadas a elas.

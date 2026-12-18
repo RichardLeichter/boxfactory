@@ -91,6 +91,7 @@ import {
   createCable,
   captureBlueprint,
   costText,
+  dedupeTrains,
   deserialize,
   factoryReport,
   freshState,
@@ -130,7 +131,9 @@ import {
   solarFactor,
   storageCapacity,
   storageDischargeMw,
+  storageEfficiencyText,
   terrainAt,
+  trainOnLine,
   tryAdvanceLevel,
   withdrawFromCentrals,
   totalOf,
@@ -215,10 +218,10 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   nuclearReactor: { label: "Reator nuclear (N5)", short: "Nuclear", tip: "250 MW: célula de urânio por esteira + água de resfriamento por cano. Deixa resíduo na saída." },
   fusionReactor: { label: "Reator de fusão (N6)", short: "Fusão", tip: "600 MW queimando cristal de energia, sem resíduo." },
   voidGenerator: { label: "Gerador do vazio (N7)", short: "Vazio", tip: "O último reator: 1.500 MW por 60s queimando 1 antimatéria do acelerador de partículas. Energia para tudo." },
-  accumulator: { label: "Bateria N3 (acumulador)", short: "Bat.N3", tip: "A maior: guarda até 1.000 e devolve até 120 MW quando a rede aperta. Ligue com cabo na rede." },
+  accumulator: { label: "Bateria N3 (acumulador)", short: "Bat.N3", tip: "A maior e mais eficiente (97%): guarda até 2.400 e devolve até 120 MW quando a rede aperta, perdendo quase nada. Ligue com cabo na rede." },
   solarPanel: { label: "Painel solar (N3)", short: "Solar", tip: "Até 25 MW no pico do meio-dia, zero à noite, sem combustível. Ligue um cabo dele até um poste; combine com baterias para a noite." },
-  batteryBank: { label: "Bateria N1 (nível 4)", short: "Bat.N1", tip: "Guarda até 300 de energia excedente e devolve até 30 MW quando a rede aperta (noite/pico). Ligue com cabo; várias somam." },
-  batteryBank2: { label: "Bateria N2 (nível 5)", short: "Bat.N2", tip: "Guarda até 600 e devolve até 60 MW, com carga mais rápida — o dobro da N1. Ligue com cabo; várias somam." },
+  batteryBank: { label: "Bateria N1 (nível 4)", short: "Bat.N1", tip: "Guarda até 300 de energia excedente e devolve até 30 MW quando a rede aperta (noite/pico), com eficiência de 85%. Ligue com cabo; várias somam." },
+  batteryBank2: { label: "Bateria N2 (nível 5)", short: "Bat.N2", tip: "Guarda até 900 (o triplo da N1) e devolve até 60 MW, com carga mais rápida e eficiência de 92% — perde bem menos que a N1. Ligue com cabo; várias somam." },
   storageTerminal: { label: "Central de estoque", short: "Central", tip: "Todas as centrais se comunicam: mesmo estoque em qualquer central, mesmo longe. No painel: despejar todos os baús aqui, retirar itens e ligar a saída pela seta." },
   wasteStorage: { label: "Depósito de resíduo", short: "Resíduo", tip: "Guarda até 500 resíduos nucleares. Leve o resíduo do reator até ele por esteira." },
   pipe: { label: "Cano", short: "Cano", tip: "Arraste traçando o caminho. Leva água ou petróleo (não mistura). Ligue bomba/extrator, tanque e geradores/refinaria." },
@@ -238,7 +241,7 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   fence: { label: "Cerca", short: "Cerca", tip: "Decoração para desenhar a base." },
   sign: { label: "Placa", short: "Placa", tip: "Decoração para marcar áreas." },
   rail: { label: "Trilho", short: "Trilho", tip: "Arraste traçando a linha férrea, com curvas (pesquisa Ferrovia, nível 4). Ligue uma estação de Carga a uma de Descarga." },
-  trainStation: { label: "Estação de trem", short: "Estação", tip: "Encostada num trilho. Modo Carga recebe das esteiras e o trem leva; modo Descarga recebe do trem e empurra pela seta. Compre o trem no painel dela." },
+  trainStation: { label: "Estação de trem", short: "Estação", tip: "Encostada num trilho. Modo Carga recebe das esteiras e o trem leva; modo Descarga recebe do trem e empurra pela seta. Compre o trem no painel dela — um trem por linha conectada." },
 };
 
 const CATEGORIES: Array<{ id: Category; label: string; short: string; tools: string[] }> = [
@@ -1056,6 +1059,7 @@ export function App() {
     for (const rr of record.removedRails) {
       if (!railAt(s, rr.x, rr.y)) s.rails.push(cloneJson(rr));
     }
+    dedupeTrains(s); // restored rails may rejoin two lines into one
     for (const rc of record.removedCables) {
       if (!s.cables.some((c) => c.id === rc.id) &&
           s.buildings.some((b) => b.id === rc.a) && s.buildings.some((b) => b.id === rc.b)) {
@@ -2791,6 +2795,9 @@ export function App() {
       } else skipped += 1;
     }
     if (placed) { gameAudio.place(); flashCells(doneCells); }
+    if (rail && placed && dedupeTrains(s) > 0) {
+      showToast("🚂 As linhas se juntaram: ficou um trem só nesta linha (o outro foi devolvido ao estoque, com a carga).");
+    }
     finishUndo(rail ? `trilhos (${placed})` : bridge ? `elevador de cano (${placed})` : `canos (${placed})`, before);
     if (skipped > 0) { gameAudio.error(); showToast(`Faltaram itens p/ ${skipped} ${rail ? "trilho(s)" : bridge ? "célula(s) do elevador" : "cano(s)"}.`); }
     saveSoon();
@@ -3620,17 +3627,28 @@ export function App() {
       showToast("🚂 Encoste um trilho na estação primeiro (aba Transporte → Trilho).");
       return;
     }
+    // one train per connected line: a second buy (double tap, or the
+    // other station of the same line) never spawns a duplicate
+    if (trainOnLine(s, dock.x, dock.y)) {
+      gameAudio.error();
+      showToast("🚂 Esta linha já tem um trem — é um trem por trilho conectado. Linhas separadas podem ter um cada.");
+      return;
+    }
     if (!canAfford(s, TRAIN_COST)) {
       gameAudio.error();
       showToast(`Falta para o trem: ${costText(missingCost(s, TRAIN_COST))}`);
       return;
     }
     payCost(s, TRAIN_COST);
+    // face along the rail from the start, so the wagon trails on the
+    // track instead of pointing east on a north-south line
+    const along = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+      .find(([dx, dy]) => railAt(s, dock.x + (dx ?? 0), dock.y + (dy ?? 0)));
     s.trains.push({
       id: s.nextId++,
       x: dock.x + 0.5,
       y: dock.y + 0.5,
-      angle: 0,
+      angle: along ? Math.atan2(along[1] ?? 0, along[0] ?? 1) : 0,
       cargoItem: null,
       cargoCount: 0,
       phase: "idle",
@@ -4993,11 +5011,17 @@ export function App() {
                 </div>
               );
             })()}
-            {selected.kind === "trainStation" && (
+            {selected.kind === "trainStation" && (() => {
+              const dockCell = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+                .map(([dx, dy]) => ({ x: selected.x + (dx ?? 0), y: selected.y + (dy ?? 0) }))
+                .find((c) => railAt(s, c.x, c.y));
+              const lineTrain = dockCell ? trainOnLine(s, dockCell.x, dockCell.y) : undefined;
+              return (
               <div className="mt-2">
                 <p className="font-mono text-[12.5px]">
                   {selected.trainMode === "unload" ? "Modo Descarga" : "Modo Carga"} · guardado {totalOf(selected.storage)} itens ·{" "}
-                  {s.trains.length} trem(ns) na linha · saída para {DIR_NAMES[selected.dir]}
+                  {lineTrain ? "1 trem nesta linha" : "sem trem nesta linha"}
+                  {s.trains.length > 1 ? ` (${s.trains.length} no mundo)` : ""} · saída para {DIR_NAMES[selected.dir]}
                 </p>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   <button
@@ -5020,18 +5044,20 @@ export function App() {
                   </button>
                   <button
                     type="button"
-                    aria-label={`Comprar um trem por ${costText(TRAIN_COST)}`}
+                    disabled={Boolean(lineTrain)}
+                    aria-label={lineTrain ? "Esta linha já tem um trem (um trem por trilho conectado)" : `Comprar um trem por ${costText(TRAIN_COST)}`}
                     onClick={() => buyTrain(selected)}
-                    className="action-btn !bg-[#c9a227] !text-black"
+                    className={lineTrain ? "action-btn opacity-50" : "action-btn !bg-[#c9a227] !text-black"}
                   >
-                    🚂 Novo trem ({costText(TRAIN_COST)})
+                    {lineTrain ? "🚂 Trem já nesta linha" : `🚂 Novo trem (${costText(TRAIN_COST)})`}
                   </button>
                 </div>
                 <p className="mt-1.5 text-[12px] leading-snug text-white/65">
-                  Encoste trilhos na estação e ligue Carga → Descarga. O trem carrega até {TRAIN_CAPACITY} itens de um tipo, entrega e volta vazio, sem gastar energia.
+                  Encoste trilhos na estação e ligue Carga → Descarga. O trem carrega até {TRAIN_CAPACITY} itens de um tipo, entrega e volta vazio, sem gastar energia. Um trem por linha conectada — linhas separadas podem ter um cada.
                 </p>
               </div>
-            )}
+              );
+            })()}
             {selected.kind === "storageTerminal" && (() => {
               const centrals = centralsOf(s);
               const stock = centralStock(s);
@@ -5184,7 +5210,7 @@ export function App() {
                   <div className="h-full bg-[#8fe388] transition-all" style={{ width: `${Math.min(100, (selected.charge / storageCapacity(selected.kind)) * 100)}%` }} />
                 </div>
                 <p className="mt-1 font-mono text-[12.5px] text-white/75">
-                  Carga: {Math.floor(selected.charge)}/{storageCapacity(selected.kind).toLocaleString("pt-BR")} ({Math.round((selected.charge / storageCapacity(selected.kind)) * 100)}%) · devolve até {storageDischargeMw(selected.kind)} MW quando a rede aperta
+                  Carga: {Math.floor(selected.charge)}/{storageCapacity(selected.kind).toLocaleString("pt-BR")} ({Math.round((selected.charge / storageCapacity(selected.kind)) * 100)}%) · devolve até {storageDischargeMw(selected.kind)} MW quando a rede aperta · eficiência {storageEfficiencyText(selected.kind)} (perde um pouco ao guardar e devolver; forçando no máximo, gasta um pouquinho mais)
                   {(() => {
                     const netId = power.byBuilding.get(selected.id)?.networkId;
                     const net = power.networks.find((n) => n.id === netId);
@@ -6610,7 +6636,7 @@ export function App() {
                 <li><b>1 · Água</b> — 15 MW · ferro, cobre, carvão</li>
                 <li><b>2 · Carvão</b> — 30 MW · esteira rápida, divisor, drone · <b>triturador</b>: pó de minério rende 50% mais lingote; combustível sólido vale por 3 carvões</li>
                 <li><b>3 · Óleo</b> — 50 MW · petróleo, plástico, borracha, circuito · <b>areia → vidro</b> (o painel solar pede vidro), polímero, tecido industrial, <b>enxofre → ácido</b> · <b>painel solar</b> (pesquisa): até 25 MW de dia, zero à noite</li>
-                <li><b>4 · Combustível</b> — 90 MW · quartzo, ouro, ferrovia · <b>aço</b> na fornalha de arco, lente de quartzo, ímã · <b>bateria N1</b> (pesquisa): guarda o excedente para a noite</li>
+                <li><b>4 · Combustível</b> — 90 MW · quartzo, ouro, ferrovia · <b>aço</b> na fornalha de arco, lente de quartzo, ímã · <b>bateria N1</b> (pesquisa): guarda 300, devolve até 30 MW, eficiência de 85% — N2 guarda 900 (60 MW, 92%) e N3 2.400 (120 MW, 97%)</li>
                 <li><b>5 · Nuclear</b> — 250 MW · titânio, urânio, montadora · parafuso de titânio, fibra de carbono · <b>gelo</b> longe na neve resfria reatores</li>
                 <li><b>6 · Fusão</b> — 600 MW · cristais de energia, chip de memória, vidro temperado, estrutura de aço, bateria N3 com ácido</li>
                 <li><b>7 · Vazio</b> — 1.500 MW · o <b>acelerador de partículas</b> consome 180 MW e transforma matéria exótica + cristal + lente em antimatéria (1 a cada 45s); cada célula gera 1.500 MW por 60s no Gerador do vazio, e o Núcleo junta antimatéria, computador quântico e estrutura de aço</li>
@@ -6626,7 +6652,10 @@ export function App() {
               </p>
               <p className="mt-1.5">
                 Painel solar + bateria é a dupla calma: o painel sobra de dia, a bateria devolve à noite
-                (N1 no nível 4, N2 no 5, N3 no 6 — cada uma guarda o dobro da anterior).
+                (N1 no nível 4, N2 no 5, N3 no 6). Como bateria de verdade, cada nível guarda mais,
+                entrega mais MW e perde menos energia no caminho (eficiência de 85%, 92% e 97%) — e
+                se a rede forçar a bateria no máximo, ela gasta um pouquinho mais; pedindo com
+                calma, ela rende o máximo. Quanto tempo a carga segura depende de quanto a rede pede.
                 O <b>gelo</b> dos depósitos congelados (mundos novos, bem longe) vai por esteira ao reator:
                 no nuclear substitui a água de resfriamento; na fusão, estica cada cristal.
               </p>
@@ -6662,7 +6691,7 @@ export function App() {
                 <li><b>Canos</b> levam água ou petróleo (nunca misturam) para tanques e refinaria — e podem passar <b>sobre o lago</b>. A <b>bomba</b> fica na margem ou dentro do lago azul e o <b>extrator</b> na margem ou dentro do lago preto de petróleo; encoste um cano neles até um tanque ou máquina.</li>
                 <li><b>Drone</b> voa com itens entre estações do <b>mesmo par</b>: nomeie o par no painel da estação (A com A, B com B, ou um nome seu, tipo “Minério”) e ele só se comunica com a parceira.</li>
                 <li><b>Baú</b> é local. <b>Central de estoque</b> (nível 2): todas as centrais se comunicam e compartilham o mesmo estoque — acesse de qualquer central, mesmo longe. No painel dela dá para <b>despejar todos os baús</b> na rede, retirar itens e ligar a <b>saída pela seta</b> para alimentar esteiras com o estoque compartilhado.</li>
-                <li><b>Trem</b> (nível 4) leva até 50 itens entre estações ligadas por trilho.</li>
+                <li><b>Trem</b> (nível 4) leva até 50 itens entre estações ligadas por trilho — um trem por linha conectada.</li>
               </ul>
             </section>
 

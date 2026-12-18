@@ -103,8 +103,8 @@ const BUILDING_SHORT: Record<BuildingKind, string> = {
   fusionReactor: "Queima cristal de energia, sem resíduo. Gelo estica cada cristal.",
   voidGenerator: "O último reator: queima antimatéria do acelerador e gera energia para a fábrica inteira.",
   batteryBank: "Guarda o excedente (solar de dia, qualquer gerador) e devolve quando a rede aperta. Várias somam.",
-  batteryBank2: "O dobro da N1, com carga mais rápida, para segurar a noite da fábrica maior.",
-  accumulator: "A maior bateria: segura os picos da fábrica grande. Armazenamento, não geração.",
+  batteryBank2: "O triplo da N1, com carga mais rápida e menos perda, para segurar a noite da fábrica maior.",
+  accumulator: "A maior bateria: guarda muito, devolve forte e perde bem pouco. Armazenamento, não geração.",
   powerPole: "Máquinas dentro do raio funcionam se o poste estiver ligado por cabos a um gerador.",
   bigPowerPole: "Raio de cobertura e alcance de cabo bem maiores: liga áreas distantes com poucos postes.",
   splitter: "Entra por trás e reparte igualmente entre frente, esquerda e direita.",
@@ -131,9 +131,9 @@ const GENERATOR_MW_TEXT: Record<string, string> = {
   nuclearReactor: "gera 250 MW",
   fusionReactor: "gera 600 MW",
   voidGenerator: "gera 1.500 MW",
-  batteryBank: "guarda 300 · devolve até 30 MW",
-  batteryBank2: "guarda 600 · devolve até 60 MW",
-  accumulator: "guarda 1.000 · devolve até 120 MW",
+  batteryBank: "guarda 300 · devolve até 30 MW · eficiência 85%",
+  batteryBank2: "guarda 900 · devolve até 60 MW · eficiência 92%",
+  accumulator: "guarda 2.400 · devolve até 120 MW · eficiência 97%",
 };
 
 function unlockText(id: string): string {
