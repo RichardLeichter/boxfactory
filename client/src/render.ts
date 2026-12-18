@@ -13,10 +13,13 @@ import {
   buildingSize,
   computePowerNetworks,
   darknessAt,
+  getWorldSeed,
   hash,
   isPowerNode,
+  lakeDirAt,
   key,
   poleRadius,
+  setWorldSeed,
   terrainAt,
   type Belt,
   type Building,
@@ -124,6 +127,7 @@ const TERRAIN_BASE: Record<string, string[]> = {
   quartz: ["#9b9484", "#918a7a"],
   goldOre: ["#9b9484", "#918a7a"],
   oil: ["#3a3a40", "#323238"],
+  oilLake: ["#232329", "#1d1d23", "#282830"],
   waterWell: ["#4a7a5c", "#437052"],
   titaniumOre: ["#8d99a2", "#828e97"],
   uraniumOre: ["#6a7a5c", "#5f6e52"],
@@ -170,9 +174,45 @@ function drawTerrainCell(
   else if (t === "sand") speckle(ctx, x, y, size, gx, gy, ["#efd794", "#d4b45e"], 5);
   else if (t === "snow") speckle(ctx, x, y, size, gx, gy, ["#ffffff", "#dbe7ef"], 5);
   else if (t === "water") {
-    const shimmer = 0.25 + 0.2 * Math.sin(time * 1.6 + gx * 1.3 + gy * 2.1);
-    ctx.fillStyle = `rgba(190,225,255,${shimmer})`;
-    ctx.fillRect(x + size * 0.15, y + size * (0.3 + 0.12 * Math.sin(time + gx)), size * 0.45, Math.max(2, size * 0.07));
+    // lake water: two soft wave lines drifting, sandy foam rim at the shore
+    for (let i = 0; i < 2; i++) {
+      const shimmer = 0.22 + 0.18 * Math.sin(time * 1.6 + gx * 1.3 + gy * 2.1 + i * 2.4);
+      ctx.fillStyle = `rgba(190,225,255,${shimmer})`;
+      const wy = 0.28 + i * 0.38 + 0.07 * Math.sin(time * 1.3 + gx * 0.9 + i * 3);
+      const wx = 0.12 + 0.1 * Math.sin(time * 0.7 + gy + i * 2);
+      ctx.fillRect(x + size * wx, y + size * wy, size * 0.42, Math.max(2, size * 0.07));
+    }
+    ctx.fillStyle = "rgba(240,230,190,0.55)";
+    const rim = Math.max(2, size * 0.09);
+    if (terrainAt(gx, gy - 1) !== "water") ctx.fillRect(x, y, size + 1, rim);
+    if (terrainAt(gx, gy + 1) !== "water") ctx.fillRect(x, y + size - rim, size + 1, rim);
+    if (terrainAt(gx - 1, gy) !== "water") ctx.fillRect(x, y, rim, size + 1);
+    if (terrainAt(gx + 1, gy) !== "water") ctx.fillRect(x + size - rim, y, rim, size + 1);
+  } else if (t === "oilLake") {
+    // oil lake: near-black glossy surface, slow rainbow sheen bands,
+    // dark tarry rim where it meets the shore, occasional bubble
+    for (let i = 0; i < 2; i++) {
+      const sheen = 0.16 + 0.13 * Math.sin(time * 0.9 + gx * 0.8 + gy * 1.4 + i * 2.8);
+      ctx.fillStyle = i === 0 ? `rgba(130,95,210,${sheen})` : `rgba(70,170,190,${sheen * 0.8})`;
+      const sy = 0.24 + i * 0.42 + 0.05 * Math.sin(time * 0.8 + gx + i * 2);
+      ctx.beginPath();
+      ctx.ellipse(x + size * 0.5, y + size * sy, size * 0.34, size * 0.1, 0.25, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (hash(gx * 5, gy * 9) > 0.82) {
+      const bub = 0.5 + 0.5 * Math.sin(time * 1.8 + gx * 3 + gy * 5);
+      ctx.strokeStyle = `rgba(220,200,255,${0.25 + bub * 0.35})`;
+      ctx.lineWidth = Math.max(1.2, size * 0.035);
+      ctx.beginPath();
+      ctx.arc(x + size * 0.62, y + size * 0.6, size * (0.05 + bub * 0.06), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "rgba(58,42,26,0.65)";
+    const rim = Math.max(2, size * 0.09);
+    if (terrainAt(gx, gy - 1) !== "oilLake") ctx.fillRect(x, y, size + 1, rim);
+    if (terrainAt(gx, gy + 1) !== "oilLake") ctx.fillRect(x, y + size - rim, size + 1, rim);
+    if (terrainAt(gx - 1, gy) !== "oilLake") ctx.fillRect(x, y, rim, size + 1);
+    if (terrainAt(gx + 1, gy) !== "oilLake") ctx.fillRect(x + size - rim, y, rim, size + 1);
   } else speckle(ctx, x, y, size, gx, gy, ["#5f5f66", "#9a9aa2"], 5);
 
   if (t === "waterWell") {
@@ -643,6 +683,62 @@ function drawArrow(
   ctx.stroke();
 }
 
+/** Intake pipe from a shore pump/extractor/hydro into its lake, with
+ *  gentle ripples where it dips in. Classic wells keep the old look. */
+function drawIntakePipe(
+  ctx: CanvasRenderingContext2D,
+  b: Building,
+  x: number,
+  y: number,
+  size: number,
+  time: number,
+  kind: "water" | "oilLake",
+) {
+  const dir = lakeDirAt(b.x, b.y, kind);
+  const onLake = terrainAt(b.x, b.y) === kind;
+  if (dir === null && !onLake) return;
+  const cx = x + size / 2;
+  const cy = y + size / 2;
+  const fluid = kind === "water" ? "#2e7fd6" : "#3a2410";
+  const ripple = (rx: number, ry: number) => {
+    for (let i = 0; i < 2; i++) {
+      const phase = (time * 0.55 + i * 0.5 + (b.id % 7) * 0.13) % 1;
+      ctx.strokeStyle = kind === "water"
+        ? `rgba(200,235,255,${0.55 * (1 - phase)})`
+        : `rgba(190,160,230,${0.45 * (1 - phase)})`;
+      ctx.lineWidth = Math.max(1.4, size * 0.04);
+      ctx.beginPath();
+      ctx.ellipse(rx, ry, size * (0.1 + phase * 0.3), size * (0.06 + phase * 0.18), 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  };
+  if (dir !== null) {
+    const [dx, dy] = DIR_VEC[dir] ?? [0, 0];
+    const ex = cx + dx * size * 0.98;
+    const ey = cy + dy * size * 0.98;
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#8d99a6";
+    ctx.lineWidth = Math.max(3.5, size * 0.2);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+    ctx.strokeStyle = fluid;
+    ctx.lineWidth = Math.max(2, size * 0.11);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+    ctx.fillStyle = "#6e7a88";
+    ctx.beginPath();
+    ctx.arc(ex, ey, size * 0.13, 0, Math.PI * 2);
+    ctx.fill();
+    ripple(ex, ey);
+  } else {
+    ripple(cx, cy + size * 0.34);
+  }
+}
+
 function drawBuilding(
   ctx: CanvasRenderingContext2D,
   b: Building,
@@ -833,7 +929,8 @@ function drawBuilding(
       drawArrow(ctx, cx, cy, front, size, "#ffc93c");
     }
   } else if (b.kind === "extractor" || b.kind === "waterPump") {
-    // pumpjack: rocking arm over a dark well
+    drawIntakePipe(ctx, b, x, y, size, time, b.kind === "waterPump" ? "water" : "oilLake");
+    // pumpjack: rocking arm over the lake/well
     ctx.fillStyle = b.kind === "waterPump" ? "#2e7fd6" : "#17171c";
     ctx.beginPath();
     ctx.ellipse(cx, cy + size * 0.22, size * 0.3, size * 0.16, 0, 0, Math.PI * 2);
@@ -857,6 +954,7 @@ function drawBuilding(
     ctx.arc(cx + Math.cos(rock) * size * 0.34, cy - size * 0.12 + Math.sin(rock) * size * 0.34, size * 0.11, 0, Math.PI * 2);
     ctx.fill();
   } else if (b.kind === "hydroGenerator" || b.kind === "oilGenerator") {
+    if (b.kind === "hydroGenerator") drawIntakePipe(ctx, b, x, y, size, time, "water");
     // turbine wheel (water = blue, oil = amber flame core)
     const a = b.burnLeft > 0 ? time * 4 : 0.5;
     ctx.strokeStyle = "#d8dee6";
@@ -1305,8 +1403,11 @@ function floorSetCache(floors: string[]): Set<string> {
 }
 
 let lodTerrain: HTMLCanvasElement | null = null;
+let lodSeed = -1;
 function lodTerrainCanvas(): HTMLCanvasElement | null {
-  if (lodTerrain) return lodTerrain;
+  // the cached whole-map image belongs to one world seed; rebuild on switch
+  if (lodTerrain && lodSeed === getWorldSeed()) return lodTerrain;
+  lodSeed = getWorldSeed();
   if (typeof document === "undefined") return null;
   lodTerrain = document.createElement("canvas");
   lodTerrain.width = GRID_W;
@@ -1318,7 +1419,8 @@ function lodTerrainCanvas(): HTMLCanvasElement | null {
       const t = terrainAt(gx, gy);
       const palette = TERRAIN_BASE[t] ?? TERRAIN_BASE.grass ?? ["#57a639"];
       tctx.fillStyle =
-        t === "oil" ? "#17171c"
+        t === "oil" || t === "oilLake" ? "#17171c"
+        : t === "water" ? "#3f7fbf"
         : t === "waterWell" ? "#2e7fd6"
         : t === "energyCrystal" ? "#3ad6e8"
         : t === "exoticMatter" ? "#e85ad0"
@@ -1507,6 +1609,7 @@ export function drawWorld(
   h: number,
   opts: DrawOpts,
 ) {
+  setWorldSeed(s.worldSeed);
   const cell = s.camera.cell;
   drawIronBackdrop(ctx, s, w, h);
 

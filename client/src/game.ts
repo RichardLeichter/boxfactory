@@ -235,7 +235,7 @@ export const BUILDING_DESC: Record<BuildingKind, string> = {
   chest: "Armazena tudo que chega por esteira. O estoque do baú também paga construções.",
   splitter: "Recebe por trás (lado oposto à seta) e reparte igualmente entre frente, esquerda e direita. Ligue esteiras nas 3 saídas.",
   merger: "Recebe por trás, esquerda e direita, e junta tudo numa saída só (a seta).",
-  extractor: "Coloque sobre um poço de petróleo (mancha preta brilhante). Bombeia petróleo para canos ou tanques vizinhos. Consome 10 MW.",
+  extractor: "Coloque sobre ou na margem de um lago de petróleo (mancha preta brilhante). Bombeia petróleo para canos ou tanques vizinhos. Consome 10 MW.",
   tank: "Guarda até 200 de petróleo. Ligue canos nele para encher e esvaziar.",
   refinery: "Transforma petróleo em plástico ou combustível (escolha no painel). Petróleo entra por cano/tanque vizinho, produto sai pela seta. Consome 12 MW.",
   fuelGenerator: "Nível 4 de energia: queima combustível refinado (1 a cada 20s) e gera 90 MW para a rede de cabos ligada a ele. Recebe por esteira ou pelo painel.",
@@ -244,8 +244,8 @@ export const BUILDING_DESC: Record<BuildingKind, string> = {
   lamp: "Poste de luz decorativo. Acende sozinho à noite e deixa a base linda.",
   fence: "Cerca decorativa para desenhar caminhos e cercar a fábrica.",
   sign: "Placa decorativa para marcar áreas da fábrica.",
-  waterPump: "Coloque sobre um poço de água (círculo azul). Bombeia água para canos ou tanques vizinhos. Consome 3 MW. Energia nível 1: a mais simples.",
-  hydroGenerator: "Nível 1 de energia: recebe água por cano/tanque vizinho e gera 15 MW para a rede de cabos ligada a ele. Fraco, mas nunca falta água no poço. Ligue um cabo dele até um poste.",
+  waterPump: "Coloque na margem ou dentro de um lago de água (azul). Bombeia água para canos ou tanques vizinhos. Consome 3 MW. Energia nível 1: a mais simples.",
+  hydroGenerator: "Nível 1 de energia: recebe água por cano/tanque vizinho e gera 15 MW para a rede de cabos ligada a ele. Fraco, mas nunca falta água no lago. Pode ficar na margem do lago ou longe, recebendo por cano. Ligue um cabo dele até um poste.",
   oilGenerator: "Nível 3 de energia: queima petróleo cru vindo por cano/tanque e gera 50 MW para a rede de cabos ligada a ele. Acima dele, combustível refinado (90 MW), nuclear, fusão e o vazio.",
   assembler: "Montadora (N5): receitas de 3 ingredientes — liga de titânio, célula de urânio, bateria e computador quântico. Escolha a receita no painel. Consome 20 MW.",
   advancedAssembler: "Montadora avançada (N7): célula de antimatéria e o Núcleo da Fábrica, o item final. Consome 35 MW.",
@@ -636,6 +636,12 @@ export interface StatPoint {
 
 export interface GameState {
   version: 1;
+  /** Procedural world seed. 0 = the original hand-placed map (every world
+   *  created before seeds existed keeps it exactly, wells included);
+   *  >0 = a generated world: biomes, ore nodes and water/oil lakes all
+   *  derive deterministically from this one number, so the save stores
+   *  nothing per cell and the same seed always rebuilds the same world. */
+  worldSeed: number;
   buildings: Building[];
   belts: Belt[];
   items: BeltItem[];
@@ -668,13 +674,17 @@ export interface GameState {
   droneDeliveries: number;
   /** farthest camera distance from base ever reached (exploration) */
   maxExplore: number;
-  /** player choice: on-screen D-pad for camera movement */
+  /** player choice: on-screen D-pad for positioning. Off by default to
+   *  save screen space; only an explicit toggle (dpadChosen) turns it on. */
   showDpad: boolean;
   dpadChosen: boolean;
   /** player choice: construction grid while a build tool is selected */
   showGrid: boolean;
   /** player choice: build hotbar minimized to a small tab (more map) */
   hotbarMinimized: boolean;
+  /** player choice: map maximized — HUD and hotbar hidden, only a discreet
+   *  restore button stays in the corner (phones get the whole screen) */
+  mapMaximized: boolean;
   /** accumulated far-simulation time (batching) */
   farAccum: number;
   /** progression level unlocked, 1..7 (grade de evolução) */
@@ -723,6 +733,7 @@ export type Terrain =
   | "quartz"
   | "goldOre"
   | "oil"
+  | "oilLake"
   | "waterWell"
   | "titaniumOre"
   | "uraniumOre"
@@ -737,7 +748,228 @@ export const BIOME_LABEL: Record<BiomeId, string> = {
   highland: "Planalto de pedra",
 };
 
+// ---------- procedural worlds (seed) ----------
+// Seed 0 is the original hand-placed map: every world created before seeds
+// keeps it byte-for-byte, blue/black wells included. A seed >0 generates a
+// different world deterministically from that one number — the layout
+// (guaranteed clusters + lakes + biome order) is built once when the world
+// opens and cached; per-cell terrain is then a few hash/ellipse checks, so
+// rendering and simulation cost the same as the classic map. Nothing about
+// the terrain is stored in the save beyond the seed itself.
+export const LEGACY_SEED = 0;
+let activeSeed = LEGACY_SEED;
+export function getWorldSeed(): number {
+  return activeSeed;
+}
+/** Point the terrain functions at a world's seed (0 = classic map). Cheap
+ *  to call every frame: it only rebuilds the layout when the seed changes. */
+export function setWorldSeed(seed: number): void {
+  const s = Number.isFinite(seed) ? Math.max(0, Math.floor(seed)) : LEGACY_SEED;
+  if (s !== activeSeed) {
+    activeSeed = s;
+    layoutCache = null;
+  }
+}
+export function randomWorldSeed(): number {
+  return 1 + Math.floor(Math.random() * 999_999);
+}
+
+interface SeedCluster {
+  kind: Terrain;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  grade: "normal" | "rich" | "pure";
+}
+interface SeedLake {
+  kind: "water" | "oilLake";
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  phase: number;
+  grade: "normal" | "rich" | "pure";
+}
+interface SeedLayout {
+  clusters: SeedCluster[];
+  lakes: SeedLake[];
+  biomeTable: BiomeId[];
+  wobbleA: number;
+  wobbleB: number;
+}
+let layoutCache: SeedLayout | null = null;
+
+const SPAWN = { x: 8.5, y: 8.5 };
+/** Open building ground around the start: no nodes, lakes or trees inside. */
+const CLEARING = { x0: 2, y0: 3, x1: 15, y1: 14 };
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function buildLayout(seed: number): SeedLayout {
+  const rng = mulberry32(Math.imul(seed, 2654435761) ^ 0x9e3779b9);
+  const clusters: SeedCluster[] = [];
+  const lakes: SeedLake[] = [];
+  // feature bounding boxes already claimed (with a breathing gap)
+  const claimed: Array<{ x0: number; y0: number; x1: number; y1: number }> = [
+    { x0: CLEARING.x0 - 1, y0: CLEARING.y0 - 1, x1: CLEARING.x1 + 1, y1: CLEARING.y1 + 1 },
+  ];
+  const overlaps = (b: { x0: number; y0: number; x1: number; y1: number }, gap: number) =>
+    claimed.some((c) => b.x0 - gap <= c.x1 && b.x1 + gap >= c.x0 && b.y0 - gap <= c.y1 && b.y1 + gap >= c.y0);
+  const inBounds = (b: { x0: number; y0: number; x1: number; y1: number }) =>
+    b.x0 >= 1 && b.y0 >= 1 && b.x1 <= GRID_W - 2 && b.y1 <= GRID_H - 2;
+
+  /** Place an ore cluster in a distance band from spawn (angle biased when
+   *  given, so the starting resources spread around the base). Falls back
+   *  to a fixed spot if rejection sampling somehow fails — a guaranteed
+   *  resource is never missing from a generated world. */
+  const placeCluster = (
+    kind: Terrain,
+    grade: SeedCluster["grade"],
+    distMin: number,
+    distMax: number,
+    angleBias: number | null,
+    fallback: [number, number],
+  ) => {
+    const w = 2 + (rng() < 0.45 ? 1 : 0);
+    const h = 2 + (rng() < 0.45 ? 1 : 0);
+    for (let attempt = 0; attempt < 220; attempt++) {
+      const angle = angleBias !== null
+        ? angleBias + (rng() - 0.5) * 1.5
+        : rng() * Math.PI * 2;
+      const dist = distMin + rng() * (distMax - distMin);
+      const x = Math.round(SPAWN.x + Math.cos(angle) * dist - w / 2);
+      const y = Math.round(SPAWN.y + Math.sin(angle) * dist - h / 2);
+      const box = { x0: x, y0: y, x1: x + w - 1, y1: y + h - 1 };
+      if (!inBounds(box) || overlaps(box, 2)) continue;
+      clusters.push({ kind, x, y, w, h, grade });
+      claimed.push(box);
+      return;
+    }
+    const box = { x0: fallback[0], y0: fallback[1], x1: fallback[0] + 1, y1: fallback[1] + 1 };
+    clusters.push({ kind, x: fallback[0], y: fallback[1], w: 2, h: 2, grade });
+    claimed.push(box);
+  };
+
+  const placeLake = (
+    kind: SeedLake["kind"],
+    grade: SeedLake["grade"],
+    distMin: number,
+    distMax: number,
+    angleBias: number | null,
+    radiusMin: number,
+    radiusMax: number,
+    fallback: [number, number],
+  ) => {
+    for (let attempt = 0; attempt < 220; attempt++) {
+      const rx = radiusMin + rng() * (radiusMax - radiusMin);
+      const ry = rx * (0.62 + rng() * 0.3);
+      const angle = angleBias !== null
+        ? angleBias + (rng() - 0.5) * 1.5
+        : rng() * Math.PI * 2;
+      const dist = distMin + rng() * (distMax - distMin);
+      const cx = SPAWN.x + Math.cos(angle) * dist;
+      const cy = SPAWN.y + Math.sin(angle) * dist;
+      // bbox uses the wobble-extended radius so lakes never touch a node
+      const box = { x0: cx - rx * 1.3, y0: cy - ry * 1.3, x1: cx + rx * 1.3, y1: cy + ry * 1.3 };
+      if (!inBounds(box) || overlaps(box, 2)) continue;
+      lakes.push({ kind, cx, cy, rx, ry, phase: rng() * Math.PI * 2, grade });
+      claimed.push(box);
+      return;
+    }
+    lakes.push({ kind, cx: fallback[0], cy: fallback[1], rx: 3.4, ry: 2.4, phase: rng() * Math.PI * 2, grade });
+    claimed.push({ x0: fallback[0] - 5, y0: fallback[1] - 4, x1: fallback[0] + 5, y1: fallback[1] + 4 });
+  };
+
+  // starting resources: reachable in the first minutes, spread around base
+  const a0 = rng() * Math.PI * 2;
+  placeCluster("ironOre", "normal", 9, 15, a0, [18, 5]);
+  placeCluster("copperOre", "normal", 10, 16, a0 + (Math.PI * 2) / 3, [4, 18]);
+  placeCluster("coal", "normal", 10, 17, a0 + (Math.PI * 4) / 3, [19, 15]);
+  placeLake("water", "normal", 13, 20, a0 + Math.PI / 3, 3.0, 4.4, [24, 24]);
+  // a richer second helping of the basics, a short trip out
+  placeCluster("ironOre", "rich", 24, 40, null, [34, 12]);
+  placeCluster("copperOre", "rich", 24, 40, null, [12, 36]);
+  placeCluster("coal", "rich", 26, 42, null, [36, 34]);
+  placeLake("water", "rich", 30, 48, null, 3.2, 5.2, [52, 20]);
+  // Distance rings from spawn, by progression level (Richard's rule:
+  // the later a resource unlocks, the farther it lives, so expanding
+  // the factory is also exploring): basics+water near (N1), oil next
+  // (N3), quartz/gold farther (N4), titanium/uranium far (N5), energy
+  // crystal farther still (N6), exotic matter in the farthest corners
+  // (N7). Second copies sit one ring farther out and richer.
+  placeLake("oilLake", "normal", 34, 50, null, 2.8, 4.2, [48, 40]);
+  placeCluster("quartz", "rich", 48, 66, null, [58, 14]);
+  placeCluster("goldOre", "rich", 52, 72, null, [16, 62]);
+  placeLake("oilLake", "rich", 62, 88, null, 3.0, 4.6, [92, 30]);
+  placeCluster("titaniumOre", "rich", 72, 98, null, [70, 84]);
+  placeCluster("uraniumOre", "rich", 92, 120, null, [24, 118]);
+  placeCluster("energyCrystal", "rich", 96, 122, null, [104, 74]);
+  placeCluster("quartz", "pure", 88, 114, null, [96, 96]);
+  placeCluster("goldOre", "pure", 92, 120, null, [118, 52]);
+  placeCluster("titaniumOre", "pure", 108, 134, null, [122, 118]);
+  placeCluster("uraniumOre", "pure", 116, 142, null, [130, 96]);
+  placeCluster("energyCrystal", "pure", 118, 144, null, [64, 132]);
+  placeCluster("exoticMatter", "pure", 130, 158, null, [148, 148]);
+  placeCluster("exoticMatter", "pure", 130, 160, null, [148, 8]);
+  // scattered extra lakes so water/oil turn up while exploring (optional:
+  // skipped quietly if the map is crowded there)
+  for (let i = 0; i < 11; i++) {
+    placeLake("water", rng() < 0.4 ? "rich" : "normal", 34, 175, null, 2.6, 5.6, [140, 140]);
+  }
+  for (let i = 0; i < 6; i++) {
+    placeLake("oilLake", rng() < 0.45 ? "pure" : "rich", 58, 175, null, 2.4, 4.4, [140, 24]);
+  }
+
+  // biome sectors in a seed-shuffled order (same calm mix as the classic)
+  const biomeTable: BiomeId[] = [
+    "plain", "desert", "highland", "snow", "plain", "highland", "desert", "plain",
+    "snow", "highland", "plain", "desert", "snow", "plain", "highland", "desert",
+  ];
+  for (let i = biomeTable.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = biomeTable[i] ?? "plain";
+    biomeTable[i] = biomeTable[j] ?? "plain";
+    biomeTable[j] = tmp;
+  }
+  return { clusters, lakes, biomeTable, wobbleA: rng() * Math.PI * 2, wobbleB: rng() * Math.PI * 2 };
+}
+
+function seedLayout(): SeedLayout {
+  if (!layoutCache) layoutCache = buildLayout(activeSeed);
+  return layoutCache;
+}
+
+function lakeContains(lake: SeedLake, x: number, y: number): boolean {
+  const dx = (x + 0.5 - lake.cx) / lake.rx;
+  const dy = (y + 0.5 - lake.cy) / lake.ry;
+  const d2 = dx * dx + dy * dy;
+  if (d2 > 1.7) return false;
+  const ang = Math.atan2(dy, dx);
+  const wobble = 1 + 0.16 * Math.sin(3 * ang + lake.phase) + 0.08 * Math.sin(5 * ang + lake.phase * 2);
+  return d2 < wobble * wobble;
+}
+
 export function biomeAt(x: number, y: number): BiomeId {
+  if (activeSeed !== LEGACY_SEED) {
+    const layout = seedLayout();
+    // the starting region is always calm plain, whatever the seed
+    const dSpawn = Math.hypot(x - SPAWN.x, y - SPAWN.y) + Math.sin(x / 7 + layout.wobbleA) * 2;
+    if (dSpawn < 25) return "plain";
+    const wx = x + Math.sin(y / 9 + layout.wobbleA) * 6 + Math.sin(y / 23 + layout.wobbleB) * 4;
+    const wy = y + Math.cos(x / 11 + layout.wobbleB) * 6 + Math.cos(x / 27 + layout.wobbleA) * 4;
+    const sector = Math.max(0, Math.floor(wx / 40)) + Math.max(0, Math.floor(wy / 40)) * 3;
+    return layout.biomeTable[sector % layout.biomeTable.length] ?? "plain";
+  }
   // original 48x32 region keeps its exact layout (existing factories intact)
   if (x < 48 && y < 32) {
     if (x >= 35) return "desert";
@@ -830,8 +1062,69 @@ function proceduralOre(x: number, y: number): Terrain | null {
   return null;
 }
 
+/** Scattered-node types allowed per distance ring from spawn, so a
+ *  high-level resource never turns up next to the starting clearing. */
+function seededChunkTypes(dist: number): Terrain[] {
+  if (dist < 32) return ["ironOre", "copperOre", "coal", "ironOre", "copperOre", "coal"];
+  if (dist < 58) return ["ironOre", "copperOre", "coal", "quartz", "goldOre", "ironOre", "coal", "quartz"];
+  if (dist < 88) return ["ironOre", "copperOre", "coal", "quartz", "goldOre", "titaniumOre", "coal", "quartz"];
+  return ["ironOre", "copperOre", "coal", "quartz", "goldOre", "titaniumOre", "energyCrystal", "coal", "titaniumOre", "energyCrystal"];
+}
+/** Scattered ore nodes in a seeded world: same one-cluster-per-chunk idea
+ *  as the classic expanded map, but the chunk hashes carry the seed, so
+ *  every world scatters differently. Water/oil come from lakes, not wells. */
+function seededChunkOre(x: number, y: number): Terrain | null {
+  if (x >= CLEARING.x0 - 2 && x <= CLEARING.x1 + 2 && y >= CLEARING.y0 - 2 && y <= CLEARING.y1 + 2) return null;
+  const cx = Math.floor(x / 20);
+  const cy = Math.floor(y / 20);
+  const h = hash(cx * 31 + 7 + activeSeed * 101, cy * 17 + 3 - activeSeed * 57);
+  if (h < 0.22) return null;
+  const ox = cx * 20 + 2 + Math.floor(hash(cx + activeSeed * 13, cy * 3) * 15);
+  const oy = cy * 20 + 2 + Math.floor(hash(cx * 3, cy - activeSeed * 29) * 15);
+  if (x >= ox && x <= ox + 1 && y >= oy && y <= oy + 1) {
+    const types = seededChunkTypes(Math.hypot(cx * 20 + 10 - SPAWN.x, cy * 20 + 10 - SPAWN.y));
+    return types[Math.floor(hash(cx * 7 + activeSeed, cy * 11) * types.length) % types.length] ?? "ironOre";
+  }
+  return null;
+}
+
+function seededTerrainAt(x: number, y: number): Terrain {
+  const layout = seedLayout();
+  for (const c of layout.clusters) {
+    if (x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h) return c.kind;
+  }
+  for (const lake of layout.lakes) {
+    if (lakeContains(lake, x, y)) return lake.kind;
+  }
+  const chunk = seededChunkOre(x, y);
+  if (chunk) return chunk;
+  const biome = biomeAt(x, y);
+  const h = hash(x + activeSeed * 131, y - activeSeed * 17);
+  const h2 = hash(x * 3 + 11 + activeSeed * 71, y * 3 + 7 - activeSeed * 37);
+  if (biome === "desert") return h2 > 0.94 ? "stone" : "sand";
+  if (biome === "snow") return h2 > 0.95 ? "stone" : "snow";
+  if (biome === "highland") return h2 < 0.25 ? "stone" : "rock";
+  // plain: sparse decorative trees away from the starting clearing
+  const inClearing = x >= CLEARING.x0 && x <= CLEARING.x1 && y >= CLEARING.y0 && y <= CLEARING.y1;
+  if (!inClearing && h > 0.986) return "tree";
+  if (h2 > 0.97) return "stone";
+  if (h2 < 0.03) return "dirt";
+  return "grass";
+}
+
 /** Mining speed multiplier of a node: pure nodes far away pay the trip. */
 export function nodePurity(x: number, y: number): number {
+  if (activeSeed !== LEGACY_SEED) {
+    const layout = seedLayout();
+    for (const c of layout.clusters) {
+      if (x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h) {
+        return c.grade === "pure" ? 2 : c.grade === "rich" ? 1.5 : 1;
+      }
+    }
+    for (const lake of layout.lakes) {
+      if (lakeContains(lake, x, y)) return lake.grade === "pure" ? 2 : lake.grade === "rich" ? 1.5 : 1;
+    }
+  }
   if (PURE_CELLS.has(key(x, y))) return 2;
   if (RICH_CELLS.has(key(x, y))) return 1.5;
   const dist = Math.hypot(x - 8, y - 8);
@@ -860,6 +1153,7 @@ function isPond(x: number, y: number): boolean {
 }
 
 export function terrainAt(x: number, y: number): Terrain {
+  if (activeSeed !== LEGACY_SEED) return seededTerrainAt(x, y);
   const ore = ORE_CELLS[key(x, y)] ?? proceduralOre(x, y);
   if (ore) return ore;
   if (isPond(x, y)) return "water";
@@ -898,10 +1192,56 @@ export function mineGate(item: ItemId): string | null {
   return null;
 }
 export function isOilAt(x: number, y: number): boolean {
-  return terrainAt(x, y) === "oil";
+  const t = terrainAt(x, y);
+  return t === "oil" || t === "oilLake";
 }
 export function isWaterWellAt(x: number, y: number): boolean {
   return terrainAt(x, y) === "waterWell";
+}
+/** A cell that is itself a fluid source (lake/well), for tap info. */
+export function isWaterSourceAt(x: number, y: number): boolean {
+  const t = terrainAt(x, y);
+  return t === "water" || t === "waterWell";
+}
+
+function adjacentToTerrain(x: number, y: number, kind: Terrain): boolean {
+  return (
+    terrainAt(x + 1, y) === kind || terrainAt(x - 1, y) === kind ||
+    terrainAt(x, y + 1) === kind || terrainAt(x, y - 1) === kind
+  );
+}
+/** Where a water pump may sit: on a classic blue well, inside a lake, or
+ *  on its shore (the pretty spot — intake pipe reaches into the water). */
+export function canPumpWaterAt(x: number, y: number): boolean {
+  const t = terrainAt(x, y);
+  return t === "waterWell" || t === "water" || adjacentToTerrain(x, y, "water");
+}
+/** Where an oil extractor may sit: on a classic black well, inside an oil
+ *  lake, or on its shore. */
+export function canExtractOilAt(x: number, y: number): boolean {
+  const t = terrainAt(x, y);
+  return t === "oil" || t === "oilLake" || adjacentToTerrain(x, y, "oilLake");
+}
+/** Direction from a shore building toward its lake (for the intake pipe),
+ *  or null when it stands in the lake / has no lake neighbour. */
+export function lakeDirAt(x: number, y: number, kind: "water" | "oilLake"): Dir | null {
+  for (let d = 0; d < 4; d++) {
+    const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+    if (terrainAt(x + dx, y + dy) === kind) return d as Dir;
+  }
+  return null;
+}
+/** Pumping speed grade of the source a pump/extractor is attached to:
+ *  its own cell, or the lake cell it stands beside on the shore. */
+export function fluidSourcePurity(x: number, y: number, fluid: "water" | "oil"): number {
+  const isSource = (cx: number, cy: number) =>
+    fluid === "water" ? isWaterSourceAt(cx, cy) : isOilAt(cx, cy);
+  let best = isSource(x, y) ? nodePurity(x, y) : 0;
+  for (let d = 0; d < 4; d++) {
+    const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+    if (isSource(x + dx, y + dy)) best = Math.max(best, nodePurity(x + dx, y + dy));
+  }
+  return best > 0 ? best : nodePurity(x, y);
 }
 
 // ---------- day / night ----------
@@ -1000,10 +1340,10 @@ export interface ResearchDef {
   level: number;
 }
 export const RESEARCH: ResearchDef[] = [
-  { id: "water", level: 1, name: "Energia a água (N1)", desc: "Bomba d'água no poço azul + canos + gerador a água de 15 MW, ligado por cabo a um poste perto das máquinas. O primeiro degrau da escada: água 15 → carvão 30 → óleo 50 → combustível 90 → nuclear 250 → fusão 600 → vazio 1.500.", cost: { ironPlate: 10 }, requires: null },
+  { id: "water", level: 1, name: "Energia a água (N1)", desc: "Bomba d'água na margem do lago azul + canos + gerador a água de 15 MW, ligado por cabo a um poste perto das máquinas. O primeiro degrau da escada: água 15 → carvão 30 → óleo 50 → combustível 90 → nuclear 250 → fusão 600 → vazio 1.500.", cost: { ironPlate: 10 }, requires: null },
   { id: "decor", level: 1, name: "Decoração", desc: "Piso de fábrica, poste de luz, cerca e placa para deixar a base bonita.", cost: { ironPlate: 10 }, requires: null },
   { id: "drone", level: 2, name: "Drone de carga", desc: "Estações de drone levam até 10 itens voando entre dois pontos — longe sem esteira infinita.", cost: { ironPlate: 40, copperWire: 20 }, requires: null },
-  { id: "oil", level: 3, name: "Petróleo e canos", desc: "Extrator em poço de petróleo, refinaria (plástico, borracha e combustível), gerador a óleo de 50 MW (N3).", cost: { ironPlate: 30, copperWire: 30 }, requires: null },
+  { id: "oil", level: 3, name: "Petróleo e canos", desc: "Extrator na margem de um lago de petróleo, refinaria (plástico, borracha e combustível), gerador a óleo de 50 MW (N3).", cost: { ironPlate: 30, copperWire: 30 }, requires: null },
   { id: "bigStorage", level: 3, name: "Armazenamento grande", desc: "Silo grande 2×2 (5.000 itens, devolve pela seta de saída) e tanque grande 2×2 (2.000 de água ou petróleo). Para a fábrica crescer sem baú espalhado por todo lado.", cost: { ironPlate: 60, copperWire: 30 }, requires: null },
   { id: "electronics", level: 3, name: "Eletrônica", desc: "Circuito simples na construtora (placa + fio + plástico) e cristal de quartzo.", cost: { plastic: 6, copperWire: 10 }, requires: "oil" },
   { id: "minerals", level: 4, name: "Quartzo e ouro", desc: "Minerar quartzo e ouro nos nós novos (leste e longe da base). Ouro vira lingote na fornalha.", cost: { ironPlate: 20, copperWire: 10 }, requires: null },
@@ -1060,9 +1400,9 @@ export interface LevelDef {
   reward: Cost;
 }
 export const LEVELS: LevelDef[] = [
-  { level: 1, name: "Água", energy: "Gerador a água · 15 MW", resources: "Ferro, cobre, carvão e água (poço azul)", machines: "Mineradora, fornalha, construtora · poste e cabo de energia · placa, fio, parafuso", objective: { ironPlate: 20 }, objectiveText: "Entregue 20 placas de ferro no Terminal de entregas", reward: { copperWire: 20, coal: 20 } },
+  { level: 1, name: "Água", energy: "Gerador a água · 15 MW", resources: "Ferro, cobre, carvão e água (lago azul)", machines: "Mineradora, fornalha, construtora · poste e cabo de energia · placa, fio, parafuso", objective: { ironPlate: 20 }, objectiveText: "Entregue 20 placas de ferro no Terminal de entregas", reward: { copperWire: 20, coal: 20 } },
   { level: 2, name: "Carvão", energy: "Gerador a carvão · 30 MW", resources: "Os mesmos, em nós ricos e puros longe da base", machines: "Esteira N2, divisor, misturador, terminal de estoque, drone · placa reforçada, cabo, estrutura modular", objective: { modularFrame: 2 }, objectiveText: "Entregue 2 estruturas modulares", reward: { ironPlate: 40, copperWire: 30 } },
-  { level: 3, name: "Óleo", energy: "Gerador a óleo · 50 MW", resources: "Petróleo (poço preto) → plástico e borracha", machines: "Extrator, canos, tanque, refinaria · silo e tanque grandes (pesquisa) · circuito simples · 2º robô ajudante", objective: { circuit: 6 }, objectiveText: "Entregue 6 circuitos", reward: { plastic: 10, ironPlate: 40 } },
+  { level: 3, name: "Óleo", energy: "Gerador a óleo · 50 MW", resources: "Petróleo (lago preto) → plástico e borracha", machines: "Extrator, canos, tanque, refinaria · silo e tanque grandes (pesquisa) · circuito simples · 2º robô ajudante", objective: { circuit: 6 }, objectiveText: "Entregue 6 circuitos", reward: { plastic: 10, ironPlate: 40 } },
   { level: 4, name: "Combustível, quartzo e ouro", energy: "Gerador a combustível refinado · 90 MW", resources: "Quartzo → cristal · ouro → lingote de ouro", machines: "Esteira N3, máquinas N2, poste grande de energia, ferrovia (trilho, estação e trem) · circuito avançado", objective: { advancedCircuit: 4 }, objectiveText: "Entregue 4 circuitos avançados", reward: { crystal: 6, goldIngot: 6, copperWire: 40 } },
   { level: 5, name: "Nuclear", energy: "Reator nuclear · 250 MW (água de resfriamento)", resources: "Titânio → liga de titânio · urânio raro → célula de urânio", machines: "Montadora (3 ingredientes), depósito de resíduo", objective: { titaniumAlloy: 6 }, objectiveText: "Entregue 6 ligas de titânio", reward: { advancedCircuit: 6, crystal: 8 } },
   { level: 6, name: "Fusão e cristais", energy: "Reator de fusão · 600 MW + acumulador", resources: "Cristal de energia (nós ciano longe)", machines: "Esteira N4, drone rápido · bateria e computador quântico · 3º robô ajudante", objective: { quantumComputer: 2 }, objectiveText: "Entregue 2 computadores quânticos", reward: { titaniumAlloy: 6, energyCrystal: 4 } },
@@ -1181,9 +1521,10 @@ export const ACHIEVEMENTS: AchievementDef[] = [
 
 export const STARTER_KIT: Cost = { ironPlate: 50, copperWire: 30, screw: 10, coal: 30 };
 
-export function freshState(): GameState {
+export function freshState(worldSeed: number = LEGACY_SEED): GameState {
   return {
     version: 1,
+    worldSeed,
     buildings: [],
     belts: [],
     items: [],
@@ -1216,6 +1557,7 @@ export function freshState(): GameState {
     dpadChosen: false,
     showGrid: true,
     hotbarMinimized: false,
+    mapMaximized: false,
     farAccum: 0,
     level: 1,
     coresDelivered: 0,
@@ -1295,7 +1637,10 @@ export function canPlaceBuilding(
       const occupant = buildingAt(s, cx, cy);
       if (!inGrid(cx, cy) || (occupant && occupant.id !== ignoreId) || beltAt(s, cx, cy) || pipeAt(s, cx, cy) || railAt(s, cx, cy)) return false;
       const t = terrainAt(cx, cy);
-      if (t === "tree" || t === "water") return false;
+      if (t === "tree") return false;
+      // lakes: only the machines that drink from them may stand in the water
+      if (t === "water" && kind !== "waterPump" && kind !== "hydroGenerator") return false;
+      if (t === "oilLake" && kind !== "extractor") return false;
     }
   }
   if (kind === "miner") {
@@ -1305,8 +1650,8 @@ export function canPlaceBuilding(
     if (ignoreId === undefined && gate && !hasResearch(s, gate)) return false;
     return true;
   }
-  if (kind === "extractor") return isOilAt(x, y);
-  if (kind === "waterPump") return isWaterWellAt(x, y);
+  if (kind === "extractor") return oreAt(x, y) === null && canExtractOilAt(x, y);
+  if (kind === "waterPump") return oreAt(x, y) === null && canPumpWaterAt(x, y);
   for (let dy = 0; dy < size; dy++) {
     for (let dx = 0; dx < size; dx++) {
       if (oreAt(x + dx, y + dy) !== null || isOilAt(x + dx, y + dy) || isWaterWellAt(x + dx, y + dy)) return false;
@@ -1393,25 +1738,25 @@ export function railAt(s: GameState, x: number, y: number): Rail | undefined {
 export function canPlaceBelt(s: GameState, x: number, y: number): boolean {
   if (!inGrid(x, y) || buildingAt(s, x, y) || pipeAt(s, x, y) || railAt(s, x, y)) return false;
   const t = terrainAt(x, y);
-  return t !== "tree" && t !== "water" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+  return t !== "tree" && t !== "water" && t !== "oilLake" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
 }
 
 export function canPlacePipe(s: GameState, x: number, y: number): boolean {
   if (!inGrid(x, y) || buildingAt(s, x, y) || beltAt(s, x, y) || railAt(s, x, y)) return false;
   const t = terrainAt(x, y);
-  return t !== "tree" && t !== "water" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+  return t !== "tree" && t !== "water" && t !== "oilLake" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
 }
 
 export function canPlaceRail(s: GameState, x: number, y: number): boolean {
   if (!inGrid(x, y) || buildingAt(s, x, y) || beltAt(s, x, y) || pipeAt(s, x, y)) return false;
   const t = terrainAt(x, y);
-  return t !== "tree" && t !== "water" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+  return t !== "tree" && t !== "water" && t !== "oilLake" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
 }
 
 export function canPlaceFloor(s: GameState, x: number, y: number): boolean {
   if (!inGrid(x, y) || s.floors.includes(key(x, y))) return false;
   const t = terrainAt(x, y);
-  return t !== "tree" && t !== "water" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+  return t !== "tree" && t !== "water" && t !== "oilLake" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
 }
 
 /**
@@ -2535,13 +2880,13 @@ export const MISSIONS: Mission[] = [
   },
   {
     title: "Energia nível 1: gerador a água",
-    hint: "Pesquise Energia a água, coloque a Bomba no poço azul ao sul da base, arraste canos até o Gerador a água (15 MW) e ligue um cabo dele até um poste. A escada: água → carvão → óleo → combustível refinado.",
+    hint: "Pesquise Energia a água, coloque a Bomba na margem do lago azul perto da base, arraste canos até o Gerador a água (15 MW) e ligue um cabo dele até um poste. A escada: água → carvão → óleo → combustível refinado.",
     reward: { ironPlate: 15, copperWire: 15 },
     check: (s) => s.buildings.some((b) => b.kind === "hydroGenerator" && b.burnLeft > 0),
   },
   {
     title: "Refine 1 plástico",
-    hint: "Pesquise Petróleo, ache um poço (mancha preta a leste/sul), extrator + canos até a refinaria. Plástico e borracha abrem a Eletrônica (circuito).",
+    hint: "Pesquise Petróleo, ache um lago de petróleo (mancha preta), extrator na margem + canos até a refinaria. Plástico e borracha abrem a Eletrônica (circuito).",
     reward: { plastic: 6, copperWire: 20 },
     check: (s) => (s.produced.plastic ?? 0) >= 1,
   },
@@ -2559,7 +2904,7 @@ export const MISSIONS: Mission[] = [
   },
   {
     title: "Reator nuclear gerando (N5)",
-    hint: "Nível 5: titânio e urânio ficam longe (sul/leste). Montadora faz liga e células; o reator gera 250 MW com água de resfriamento por cano e deixa resíduo para o depósito.",
+    hint: "Nível 5: titânio e urânio ficam longe da base. Montadora faz liga e células; o reator gera 250 MW com água de resfriamento por cano e deixa resíduo para o depósito.",
     reward: { titaniumAlloy: 4, advancedCircuit: 4 },
     check: (s) => s.buildings.some((b) => b.kind === "nuclearReactor" && b.burnLeft > 0),
   },
@@ -2595,6 +2940,10 @@ export function deserialize(raw: string | null): GameState | null {
     const state: GameState = {
       ...base,
       ...parsed,
+      // worlds saved before seeds are the classic map, exactly as built
+      worldSeed: typeof parsed.worldSeed === "number" && parsed.worldSeed > 0
+        ? Math.floor(parsed.worldSeed)
+        : LEGACY_SEED,
       items: Array.isArray(parsed.items) ? parsed.items : [],
       produced: parsed.produced ?? {},
       camera: parsed.camera ?? base.camera,
@@ -2608,10 +2957,14 @@ export function deserialize(raw: string | null): GameState | null {
       deliveriesDone: parsed.deliveriesDone ?? 0,
       droneDeliveries: parsed.droneDeliveries ?? 0,
       maxExplore: parsed.maxExplore ?? 0,
-      showDpad: parsed.showDpad === true,
+      // D-pad off by default (screen space): a saved showDpad only counts
+      // when the player explicitly chose it; old saves where it was
+      // auto-enabled on touch screens (dpadChosen false) open with it off.
+      showDpad: parsed.dpadChosen === true && parsed.showDpad === true,
       dpadChosen: parsed.dpadChosen === true,
       showGrid: parsed.showGrid !== false,
       hotbarMinimized: parsed.hotbarMinimized === true,
+      mapMaximized: parsed.mapMaximized === true,
       farAccum: 0,
       level: typeof parsed.level === "number" ? Math.min(7, Math.max(1, parsed.level)) : 1,
       coresDelivered: typeof parsed.coresDelivered === "number" ? parsed.coresDelivered : 0,
@@ -2632,6 +2985,8 @@ export function deserialize(raw: string | null): GameState | null {
           ? parsed.weather
           : { kind: "clear", until: 150, intensity: 0 },
     } as GameState;
+    // terrain queries from here on (migrations included) see this world
+    setWorldSeed(state.worldSeed);
     // normalize fields added after v1
     for (const b of state.buildings) {
       b.recipe = b.recipe ?? null;

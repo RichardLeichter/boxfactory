@@ -1,17 +1,17 @@
 {
   "game": "BoxFactory",
-  "version": "v7-tela-inicial-controle-manual",
+  "version": "v8-mundo-procedural-lagos-dpad-mapa",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
   "originalFiles": 21,
   "binaryAssets": 0,
   "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css verbatim (sha256 do manifesto; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage com 6 slots, slot 1 = chave antiga, bootstrap Vite, safe-area).",
   "originalSha256": {
-    "client/src/App.tsx": "9a772ec43daab41968d82d9035be8a120b57833fc8f3612d2dffe5ed849c38b3",
-    "client/src/game.ts": "90a8ed306ba751c0c77484cf775bb322f176051fed1f9335bcc50ee37f4df491",
-    "client/src/sim.ts": "6caf1b16607564d38d5f70bc1aff70110f9eacff05b32e24cbdbd18b9abdb571",
-    "client/src/render.ts": "51a829f234588632e3033cd102209d692c0820bce2ac0bb992fb438d89615afb",
+    "client/src/App.tsx": "951635220cb92db23558fae5afcb373a5ae6cc12684db61585d4adf8e64ea7b0",
+    "client/src/game.ts": "51662569c6a3e7bf9e424458cb829f2b73f18b44bce003e8d98aaa15f3d6d441",
+    "client/src/sim.ts": "d7b34fd04fb0b615ce71b77dda5aa8c7347973177c3a5d790af8a7057ca945b5",
+    "client/src/render.ts": "fd361a4f153d20665ebfe22d2867219c4a9e0a679aa72d5bc84ca9fb562403ff",
     "client/src/audio.ts": "cc9ad02f823afd183920497dc7d418cc633c98680a6fb03eccc08778e5a07e00",
     "client/src/theme.css": "797d9f8510f257433fa7aac27e9b6fd32f90a9fc68d9a2683fdae5800e578705",
-    "client/src/gamepad.ts": "908ba38fa1e22067af4d216c7287031beef35d00716fb135ea19bd62c4f0827f"
+    "client/src/gamepad.ts": "457340b7c0784c7a2de14b573cbb7e6cec4319171c434247e563a577379160a2"
   }
 }

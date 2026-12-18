@@ -24,10 +24,12 @@ import {
   countDelivery,
   deliver,
   firstItem,
+  fluidSourcePurity,
   key,
   makeRobot,
   nodePurity,
   robotLimit,
+  setWorldSeed,
   terrainAt,
   totalOf,
   type Belt,
@@ -329,7 +331,7 @@ function tickExtractor(s: GameState, idx: Index, b: Building, dt: number, factor
   if (factor <= 0) { b.state = noPower; return; }
   if (b.oil >= 20) { b.state = fluid === "water" ? "sem saída p/ água" : "sem saída p/ petróleo"; return; }
   b.state = factor < 1 ? "sobrecarga: lenta" : fluid === "water" ? "bombeando água" : "bombeando petróleo";
-  b.progress += dt * factor * nodePurity(b.x, b.y);
+  b.progress += dt * factor * fluidSourcePurity(b.x, b.y, fluid);
   if (b.progress >= 2) {
     b.progress -= 2;
     b.oil = Math.min(20, b.oil + 1);
@@ -758,7 +760,7 @@ function robotPassable(blocked: Set<string>, x: number, y: number): boolean {
   if (x < 0 || y < 0 || x >= 160 || y >= 160) return false;
   if (blocked.has(key(x, y))) return false;
   const t = terrainAt(x, y);
-  return t !== "tree" && t !== "water";
+  return t !== "tree" && t !== "water" && t !== "oilLake";
 }
 
 /** Light A* between cells; capped expansions, straight-line fallback. */
@@ -1252,6 +1254,7 @@ function tickTrains(s: GameState, ev: SimEvents, dt: number): void {
  */
 export function tick(s: GameState, ev: SimEvents, dt: number): void {
   if (dt <= 0) return;
+  setWorldSeed(s.worldSeed);
   s.playSeconds += dt;
   const explore = Math.hypot(s.camera.x - 8.5, s.camera.y - 8.5);
   if (explore > s.maxExplore) s.maxExplore = explore;

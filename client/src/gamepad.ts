@@ -104,7 +104,7 @@ export function buttonEdges(
 export type PadGlyph =
   | "a" | "b" | "x" | "y"
   | "lb" | "rb" | "lt" | "rt"
-  | "ls" | "rs" | "dpad" | "view" | "menu" | "l3";
+  | "ls" | "rs" | "dpad" | "view" | "menu" | "l3" | "r3";
 
 export interface PadManualEntry {
   /** id do destaque ao vivo (botão apertado acende no manual) */
@@ -139,6 +139,7 @@ export const PAD_MANUAL: PadManualGroup[] = [
       { id: "rt", label: "RT", fn: "Zoom para perto (segurar, suave)" },
       { id: "rs", label: "Analógico direito", fn: "Mover a câmera livremente" },
       { id: "l3", label: "Clique do analógico esq.", fn: "Desfazer a última edição (↩)" },
+      { id: "r3", label: "Clique do analógico dir.", fn: "Maximizar o mapa escondendo a interface / restaurar" },
     ],
   },
   {

@@ -10,8 +10,8 @@ Jogo de fábrica em blocos, visão de cima: extraia minério, ligue esteiras e m
 - **Montadora** — receitas de 3 ingredientes: liga de titânio, célula de urânio, bateria, computador quântico.
 - **Montadora avançada** — antimatéria e o Núcleo da Fábrica (nível 7).
 - **Refinaria** — petróleo vira plástico, borracha ou combustível.
-- **Bomba d'água** — sobre um poço de água, enche os canos.
-- **Extrator de petróleo** — sobre um poço de petróleo, bombeia para canos e tanques.
+- **Bomba d'água** — na margem de um lago, enche os canos.
+- **Extrator de petróleo** — sobre um lago de petróleo, bombeia para canos e tanques.
 - **Gerador a água (N1)** — 15 MW recebendo água por cano.
 - **Gerador a carvão (N2)** — 30 MW queimando carvão.
 - **Gerador a óleo (N3)** — 50 MW queimando petróleo cru por cano.

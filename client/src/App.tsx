@@ -45,6 +45,8 @@ import {
   buildingAt,
   buildingSize,
   canAfford,
+  canExtractOilAt,
+  canPumpWaterAt,
   canPasteBlueprint,
   canPlaceBelt,
   canPlaceBuilding,
@@ -86,9 +88,11 @@ import {
   payCost,
   powerInfo,
   recipeText,
+  randomWorldSeed,
   relocateBuilding,
   rotateBlueprint,
   serialize,
+  setWorldSeed,
   terrainAt,
   tryAdvanceLevel,
   totalOf,
@@ -172,10 +176,10 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   wasteStorage: { label: "Depósito de resíduo", short: "Resíduo", tip: "Guarda até 500 resíduos nucleares. Leve o resíduo do reator até ele por esteira." },
   pipe: { label: "Cano", short: "Cano", tip: "Arraste traçando o caminho. Leva água ou petróleo (não mistura). Ligue bomba/extrator, tanque e geradores/refinaria." },
   floor: { label: "Piso de fábrica", short: "Piso", tip: "Arraste para pintar o chão da base. Fica embaixo de máquinas e esteiras." },
-  waterPump: { label: "Bomba d'água", short: "Bomba", tip: "Sobre um poço de água (círculo azul, ao sul da base). Energia N1 começa aqui." },
-  hydroGenerator: { label: "Gerador a água (N1)", short: "Ger. água", tip: "15 MW recebendo água por cano. Ligue um cabo dele até um poste. O degrau mais simples da escada de energia." },
+  waterPump: { label: "Bomba d'água", short: "Bomba", tip: "Na margem ou dentro de um lago de água (azul). Energia N1 começa aqui." },
+  hydroGenerator: { label: "Gerador a água (N1)", short: "Ger. água", tip: "15 MW recebendo água por cano — pode ficar na margem do lago. Ligue um cabo dele até um poste." },
   oilGenerator: { label: "Gerador a óleo (N3)", short: "Ger. óleo", tip: "50 MW queimando petróleo cru vindo por cano." },
-  extractor: { label: "Extrator de petróleo", short: "Extrator", tip: "Sobre um poço de petróleo (mancha preta). Bombeia para canos/tanques vizinhos." },
+  extractor: { label: "Extrator de petróleo", short: "Extrator", tip: "Sobre ou na margem de um lago de petróleo (mancha preta). Bombeia para canos/tanques vizinhos." },
   tank: { label: "Tanque", short: "Tanque", tip: "Guarda 200 de água ou petróleo. Ligue canos nele." },
   refinery: { label: "Refinaria", short: "Refinaria", tip: "Petróleo vira plástico, borracha ou combustível. Escolha no painel dela." },
   fuelGenerator: { label: "Gerador a combustível (N4)", short: "Ger. comb.", tip: "90 MW queimando combustível refinado da refinaria." },
@@ -358,7 +362,7 @@ const TUTORIAL = [
   },
   {
     title: "Construindo (com custo suave)",
-    body: "As ferramentas ficam em abas embaixo (Máquinas, Energia, Transporte, Fluidos, Avançado, Editar, Extra). Construir gasta itens do estoque; demolir (aba Editar) devolve 100%, então monte sem medo. Para colocar máquina: arraste com o dedo (o fantasma fica acima dele), clique/arraste com o mouse ou ande com o D-pad — ao soltar, a área fica travada com moldura dourada e nada é colocado até você tocar no botão verde ✓ Colocar aqui; o ✕ cancela a seleção e arrastar de novo ajusta o lugar. A ferramenta continua selecionada para colocar várias seguidas. A seta amarela é a saída; gire com o botão Girar. Errou o lugar? Na aba Editar, a ferramenta Mover levanta máquina ou baú e põe em outro lugar, grátis e sem perder o que está dentro — ou segure o dedo/mouse sobre a máquina e escolha Mover, Girar ou Deletar na abinha que abre. No menu (☰) tem tela cheia, grade liga/desliga e o resto das configurações.",
+    body: "As ferramentas ficam em abas embaixo (Máquinas, Energia, Transporte, Fluidos, Avançado, Editar, Extra). Construir gasta itens do estoque; demolir (aba Editar) devolve 100%, então monte sem medo. Para colocar máquina: arraste com o dedo (o fantasma fica acima dele), clique/arraste com o mouse ou ande com o D-pad (desligado por padrão para economizar tela; ligue nas Configurações) — ao soltar, a área fica travada com moldura dourada e nada é colocado até você tocar no botão verde ✓ Colocar aqui; o ✕ cancela a seleção e arrastar de novo ajusta o lugar. A ferramenta continua selecionada para colocar várias seguidas. A seta amarela é a saída; gire com o botão Girar. Errou o lugar? Na aba Editar, a ferramenta Mover levanta máquina ou baú e põe em outro lugar, grátis e sem perder o que está dentro — ou segure o dedo/mouse sobre a máquina e escolha Mover, Girar ou Deletar na abinha que abre. O botão ▼ Minimizar menu esconde as abas para o mapa ganhar espaço, e o ▲ traz de volta; o botão de expandir na coluna do zoom maximiza o mapa escondendo toda a interface, e o Restaurar no canto volta. No menu (☰) tem tela cheia, grade liga/desliga e o resto das configurações.",
   },
   {
     title: "Esteiras, divisor e misturador",
@@ -446,6 +450,7 @@ interface UndoRecord {
 
 interface SlotInfo {
   slot: number;
+  worldSeed: number;
   name: string | null;
   updatedAt: string;
   level: number;
@@ -535,6 +540,16 @@ export function App() {
   const [renamingSlot, setRenamingSlot] = useState<number | null>(null);
   const [slotNameDraft, setSlotNameDraft] = useState("");
   const [slotBusy, setSlotBusy] = useState(false);
+  /** seed of the next new world: shown before starting, rerollable with
+   *  "🎲 Outro mundo"; each created world keeps its own seed in its save */
+  const [pendingSeed, setPendingSeed] = useState(() => randomWorldSeed());
+  const pendingSeedRef = useRef(pendingSeed);
+  const rerollSeed = () => {
+    const seed = randomWorldSeed();
+    pendingSeedRef.current = seed;
+    setPendingSeed(seed);
+    return seed;
+  };
   /** after deleting the save on the title screen, autosave stays off until
       the player actually enters a world again (so the delete sticks) */
   const deletedRef = useRef(false);
@@ -1004,6 +1019,20 @@ export function App() {
     gameAudio.setVolume(s.volume);
   };
 
+  /** Maximise the map: HUD, hotbar and map buttons hide so the map takes
+   *  the whole screen; a discreet "Restaurar" pill stays in the corner.
+   *  Remembered in the save, like the minimised hotbar. */
+  const toggleMapMaximized = () => {
+    const g = gameRef.current;
+    g.mapMaximized = !g.mapMaximized;
+    gameAudio.select();
+    if (g.mapMaximized) {
+      showToast("🗺 Mapa maximizado — toque em Restaurar no canto para trazer a interface de volta.", 3200);
+    }
+    saveSoon();
+    setUiTick((v) => v + 1);
+  };
+
   // ---- initial load ----
   useEffect(() => {
     if (loadedRef.current || load.isPending) return;
@@ -1011,7 +1040,7 @@ export function App() {
     if (restored) {
       gameRef.current = restored;
     } else {
-      const fresh = freshState();
+      const fresh = freshState(pendingSeedRef.current);
       fresh.camera.cell = window.innerWidth < 640 ? 28 : 42;
       gameRef.current = fresh;
     }
@@ -1037,10 +1066,10 @@ export function App() {
         g.camera.y = anchor.y;
       }
     }
-    if (!gameRef.current.dpadChosen) {
-      // default: D-pad on touch screens, off with mouse; player can change
-      gameRef.current.showDpad = window.matchMedia?.("(pointer: coarse)").matches ?? false;
-    }
+    // D-pad stays off by default on every screen (it eats map space on
+    // phones); the player turns it on in Settings / the Extra tab, and
+    // that explicit choice is what the save remembers (see deserialize).
+    setWorldSeed(gameRef.current.worldSeed);
     loadedRef.current = true;
     if (slotsLoad.data) {
       setCurrentSlot(slotsLoad.data.currentSlot);
@@ -1314,7 +1343,8 @@ export function App() {
   // With a build tool selected, arrows/WASD move the build cursor cell by
   // cell (Shift = 5 cells) and Enter confirms — same as the D-pad.
   // In Mover mode they pan the camera. Shortcuts: R gira, F tela cheia,
-  // X demolir, V mover construção, B esteira, P cano, G grade, M câmera, Ctrl+Z desfaz,
+  // X demolir, V mover construção, B esteira, P cano, G grade, M câmera, H minimiza
+  // o menu, I maximiza o mapa (esconde a interface), Ctrl+Z desfaz,
   // espaço pausa, Esc cancela (e sai da tela cheia expandida por último;
   // na tela cheia nativa quem sai é o Esc do próprio navegador).
   useEffect(() => {
@@ -1340,6 +1370,7 @@ export function App() {
         saveSoon();
         setUiTick((v) => v + 1);
       }
+      else if (key === "i") toggleMapMaximized();
       else if (key === "g") {
         s.showGrid = !s.showGrid;
         showToast(s.showGrid ? "Grade de construção ligada." : "Grade de construção desligada.");
@@ -1612,7 +1643,7 @@ export function App() {
       const glyphOf: Record<number, string> = {
         [PAD.a]: "a", [PAD.b]: "b", [PAD.x]: "x", [PAD.y]: "y",
         [PAD.lb]: "lb", [PAD.rb]: "rb", [PAD.lt]: "lt", [PAD.rt]: "rt",
-        [PAD.view]: "view", [PAD.menu]: "menu", [PAD.l3]: "l3",
+        [PAD.view]: "view", [PAD.menu]: "menu", [PAD.l3]: "l3", [PAD.r3]: "r3",
       };
       const ids: string[] = [];
       buttons.forEach((down, i) => {
@@ -1700,6 +1731,7 @@ export function App() {
             saveSoon();
             setUiTick((v) => v + 1);
           } else if (btn === PAD.l3) undoLast();
+          else if (btn === PAD.r3) toggleMapMaximized();
         }
       }
       if (released.includes(PAD.a) && aHeldInGame) {
@@ -1940,13 +1972,14 @@ export function App() {
       const gate = oreHere ? mineGate(oreHere) : null;
       if (t === "miner" && oreHere && gate && !hasResearch(s, gate)) showToast(`🔒 Pesquise ${RESEARCH.find((r) => r.id === gate)?.name ?? gate} para minerar ${ITEM_LABEL[oreHere]}.`);
       else if (t === "miner" && !oreHere) showToast("Mineradora vai sobre um nó de minério.");
-      else if (t === "extractor" && !isOilAt(x, y)) showToast("Extrator vai sobre um poço de petróleo (mancha preta).");
-      else if (t === "waterPump" && !isWaterWellAt(x, y)) showToast("Bomba vai sobre um poço de água (círculo azul).");
+      else if (t === "extractor" && !canExtractOilAt(x, y)) showToast("Extrator vai sobre ou na margem de um lago de petróleo (mancha preta).");
+      else if (t === "waterPump" && !canPumpWaterAt(x, y)) showToast("Bomba vai na margem ou dentro de um lago de água (azul).");
+      else if (terrainAt(x, y) === "oilLake") showToast("Lago de petróleo: só extrator, na margem ou dentro dele.");
       else if (isOilAt(x, y)) showToast("Poço de petróleo: só extrator.");
       else if (isWaterWellAt(x, y)) showToast("Poço de água: só bomba d'água.");
       else if (oreHere) showToast("Nó de minério: só mineradora.");
       else if (terrainAt(x, y) === "tree") showToast("Árvore no caminho.");
-      else if (terrainAt(x, y) === "water") showToast("Na água não dá.");
+      else if (terrainAt(x, y) === "water") showToast("No lago só bomba e gerador a água.");
       else showToast("Não dá para construir aí.");
       return false;
     }
@@ -2075,12 +2108,13 @@ export function App() {
       gameAudio.error();
       const occupant = buildingAt(s, x, y);
       if (carried.kind === "miner" && !oreAt(x, y)) showToast("Mineradora só vai sobre um nó de minério.");
-      else if (carried.kind === "extractor" && !isOilAt(x, y)) showToast("Extrator só vai sobre um poço de petróleo (mancha preta).");
-      else if (carried.kind === "waterPump" && !isWaterWellAt(x, y)) showToast("Bomba só vai sobre um poço de água (círculo azul).");
+      else if (carried.kind === "extractor" && !canExtractOilAt(x, y)) showToast("Extrator só vai sobre ou na margem de um lago de petróleo (mancha preta).");
+      else if (carried.kind === "waterPump" && !canPumpWaterAt(x, y)) showToast("Bomba só vai na margem ou dentro de um lago de água (azul).");
       else if (occupant && occupant.id !== carried.id) showToast("Lugar ocupado — escolha outro cantinho.");
       else if (beltAt(s, x, y) || pipeAt(s, x, y)) showToast("Esteira/cano no caminho — eles ficam onde estão; escolha outra célula.");
       else if (terrainAt(x, y) === "tree") showToast("Árvore no caminho.");
-      else if (terrainAt(x, y) === "water") showToast("Na água não dá.");
+      else if (terrainAt(x, y) === "water") showToast("No lago só bomba e gerador a água.");
+      else if (terrainAt(x, y) === "oilLake") showToast("Lago de petróleo: só extrator.");
       else if (oreAt(x, y)) showToast("Nó de minério: só mineradora.");
       else if (isOilAt(x, y)) showToast("Poço de petróleo: só extrator.");
       else if (isWaterWellAt(x, y)) showToast("Poço de água: só bomba d'água.");
@@ -2514,7 +2548,9 @@ export function App() {
       if (ore) {
         const gate = mineGate(ore);
         showToast(`${ITEM_LABEL[ore]} · ${nodeGradeLabel(x, y)}${gate && !hasResearch(s, gate) ? ` · 🔒 ${RESEARCH.find((r) => r.id === gate)?.name}` : ""}`);
-      } else if (isOilAt(x, y)) showToast(`Poço de petróleo · ${nodeGradeLabel(x, y)}`);
+      } else if (terrainAt(x, y) === "oilLake") showToast(`Lago de petróleo · ${nodeGradeLabel(x, y)} · extrator na margem ou dentro`);
+      else if (terrainAt(x, y) === "water") showToast(`Lago de água · ${nodeGradeLabel(x, y)} · bomba na margem ou dentro`);
+      else if (isOilAt(x, y)) showToast(`Poço de petróleo · ${nodeGradeLabel(x, y)}`);
       else if (isWaterWellAt(x, y)) showToast(`Poço de água · ${nodeGradeLabel(x, y)}`);
       else {
         const pp = pipeAt(s, x, y);
@@ -3271,8 +3307,8 @@ export function App() {
   };
 
   /** Fresh world keeping the player's interface preferences. */
-  const freshWorldKeepingPrefs = () => {
-    const fresh = freshState();
+  const freshWorldKeepingPrefs = (seed = pendingSeedRef.current) => {
+    const fresh = freshState(seed);
     fresh.tutorialSeen = true;
     fresh.camera.cell = window.innerWidth < 640 ? 28 : 42;
     fresh.soundOn = s.soundOn;
@@ -3282,12 +3318,14 @@ export function App() {
     fresh.dpadChosen = s.dpadChosen;
     fresh.showGrid = s.showGrid;
     fresh.hotbarMinimized = s.hotbarMinimized;
+    fresh.mapMaximized = s.mapMaximized;
     fresh.robotEnabled = s.robotEnabled;
     fresh.weatherOn = s.weatherOn;
     return fresh;
   };
 
   const adoptWorld = (world: GameState) => {
+    setWorldSeed(world.worldSeed);
     gameRef.current = world;
     prodEventsRef.current = [];
     lastSampleRef.current = world.playSeconds;
@@ -3308,7 +3346,9 @@ export function App() {
     setCurrentSlot(slot);
     void api.setCurrentSlot({ slot }).catch(() => {});
     resetMutation.mutate(slot);
-    adoptWorld(freshWorldKeepingPrefs());
+    const seed = pendingSeedRef.current;
+    adoptWorld(freshWorldKeepingPrefs(seed));
+    rerollSeed(); // the next new world gets a fresh seed of its own
     setTitlePanel(null);
     setSaveExists(true);
     if (enter) setShowTitle(false);
@@ -3368,8 +3408,9 @@ export function App() {
       return;
     }
     setSlotBusy(false);
+    const seed = pendingSeedRef.current;
     newWorld(true, slot);
-    showToast(`🌱 Novo mundo criado no slot ${slot}. O anterior continua salvo.`);
+    showToast(`🌱 Novo mundo criado no slot ${slot} (seed ${seed}). O anterior continua salvo.`);
   };
 
   /** Delete one slot (confirmed in the UI); other worlds are untouched. */
@@ -3496,6 +3537,25 @@ export function App() {
 
   const hasSave = saveExists ?? (load.data?.state != null);
 
+  /** Seed picker for the next new world (title, saves and new-game panels):
+   *  every new world is generated from its seed — reroll before starting. */
+  const seedRow = (
+    <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/12 bg-black/25 px-3 py-2">
+      <span className="min-w-0 text-[12.5px] font-bold text-white/75">
+        🌍 Mundo novo
+        <span className="block font-mono text-[11.5px] font-normal text-white/55">seed {pendingSeed}</span>
+      </span>
+      <button
+        type="button"
+        aria-label="Gerar outro mundo com outra seed"
+        onClick={() => { gameAudio.unlock(); gameAudio.select(); rerollSeed(); }}
+        className="action-btn shrink-0 !py-2 text-[13px]"
+      >
+        🎲 Outro mundo
+      </button>
+    </div>
+  );
+
   const settingRow = (
     label: string,
     value: string,
@@ -3549,7 +3609,13 @@ export function App() {
       </label>
       {settingRow("✛ D-pad de posicionar", s.showDpad ? "ligado" : "desligado", s.showDpad,
         s.showDpad ? "Desligar D-pad na tela" : "Ligar D-pad na tela", toggleDpad,
-        "Move o cursor de construção célula a célula. Você escolhe se ele fica na tela.")}
+        "Move o cursor de construção célula a célula. Vem desligado para economizar tela — ligue aqui ou na aba Extra se quiser.")}
+      {settingRow("▼ Menu de máquinas", s.hotbarMinimized ? "minimizado" : "expandido", !s.hotbarMinimized,
+        s.hotbarMinimized ? "Expandir menu de máquinas" : "Minimizar menu de máquinas", toggleHotbar,
+        "Minimizado, as abas somem e o mapa ganha esse espaço — o botão ▲ Mostrar menu, no mesmo lugar, traz de volta.")}
+      {settingRow("⛶ Mapa maximizado", s.mapMaximized ? "maximizado" : "normal", s.mapMaximized,
+        s.mapMaximized ? "Restaurar interface: mostrar o HUD e o menu de máquinas" : "Maximizar mapa: esconder a interface e usar a tela toda", toggleMapMaximized,
+        "Esconde HUD, menu e botões para o mapa ocupar a tela toda. O botão Restaurar no canto traz a interface de volta.")}
       {settingRow("▦ Grade de construção", s.showGrid ? "ligada" : "desligada", s.showGrid,
         s.showGrid ? "Desligar grade de construção" : "Ligar grade de construção",
         () => {
@@ -3654,8 +3720,9 @@ export function App() {
     >
       <div aria-hidden="true" style={{ height: "env(safe-area-inset-top, 0px)", background: "#1c1f24", flexShrink: 0 }} />
 
-      {/* HUD: energy + stock + mission only; everything else on demand */}
-      <header className="z-10 px-2 pt-1.5">
+      {/* HUD: energy + stock + mission only; everything else on demand.
+          Hidden while the map is maximised (the map takes the screen). */}
+      <header className={`z-10 px-2 pt-1.5 ${s.mapMaximized ? "hidden" : ""}`}>
         <div className="flex items-center gap-2">
           <div
             className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-md border px-2 py-1 ${overload ? "border-[#e5484d] bg-[#3a2226]" : "border-black/60 bg-[#2b2f36]"}`}
@@ -3754,7 +3821,7 @@ export function App() {
             Carregando seu mundo…
           </div>
         )}
-        <div className="absolute left-2 top-2 flex flex-col gap-1.5">
+        <div className={`absolute left-2 top-2 flex-col gap-1.5 ${s.mapMaximized ? "hidden" : "flex"}`}>
           <button type="button" aria-label="Aproximar zoom" onClick={() => zoomBy(1.25)} className="zoom-btn">+</button>
           <button type="button" aria-label="Afastar zoom" onClick={() => zoomBy(0.8)} className="zoom-btn">−</button>
           <button
@@ -3773,10 +3840,38 @@ export function App() {
           >
             ⌂
           </button>
+          <button
+            type="button"
+            aria-label="Maximizar mapa: esconder a interface e usar a tela toda"
+            aria-pressed={false}
+            title="Maximizar mapa"
+            onClick={toggleMapMaximized}
+            className="zoom-btn"
+          >
+            <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" />
+            </svg>
+          </button>
         </div>
 
+        {s.mapMaximized && (
+          <button
+            type="button"
+            aria-label="Restaurar interface: mostrar o HUD e o menu de máquinas"
+            aria-pressed={true}
+            title="Restaurar interface"
+            onClick={toggleMapMaximized}
+            className="absolute left-2 top-[max(0.5rem,env(safe-area-inset-top))] z-30 flex h-9 items-center gap-1.5 rounded-full border-2 border-black/65 bg-[#2b2f36]/85 px-3 text-[12px] font-bold text-white/90 shadow-lg active:bg-[#3a3f47]"
+          >
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5" />
+            </svg>
+            Restaurar
+          </button>
+        )}
+
         <div
-          className="absolute right-2 top-2 rounded-lg border-2 border-black/65 bg-[#2b2f36]/92 px-2 py-1 text-[11px] font-bold shadow-lg"
+          className={`absolute right-2 top-2 rounded-lg border-2 border-black/65 bg-[#2b2f36]/92 px-2 py-1 text-[11px] font-bold shadow-lg ${s.mapMaximized ? "hidden" : ""}`}
           role="status"
           aria-label={`${night ? "Noite" : "Dia"} · ${biome} · nível ${s.level}, ${levelDef(s.level).name}${s.weatherOn && s.weather.kind === "rain" ? " · chuva leve" : s.weatherOn && s.weather.kind === "wind" ? " · vento" : ""}${s.creative ? " · modo criativo ativo" : ""}`}
         >
@@ -3786,7 +3881,7 @@ export function App() {
         </div>
 
         {(tool !== "move" && tool !== "cable" && tool !== "demolish" && tool !== "blueprintSelect" && tool !== "pipe" && tool !== "rail" && tool !== "floor" && tool !== "lamp" && tool !== "fence" && tool !== "sign" && tool !== "tank" && tool !== "bigTank" && tool !== "delivery" && tool !== "hydroGenerator" && tool !== "oilGenerator" && tool !== "fuelGenerator" && tool !== "generator" && tool !== "chest" && tool !== "fusionReactor" && tool !== "voidGenerator" && tool !== "accumulator" && tool !== "storageTerminal" && tool !== "wasteStorage" && tool !== "powerPole" && tool !== "bigPowerPole" &&
-          (tool !== "relocate" || (relocateInfo !== null && ROTATABLE_KINDS.includes(relocateInfo.kind)))) && !selected && (
+          (tool !== "relocate" || (relocateInfo !== null && ROTATABLE_KINDS.includes(relocateInfo.kind)))) && !s.mapMaximized && !selected && (
           <button
             type="button"
             aria-label={tool === "blueprintPaste" ? "Girar blueprint" : `Girar saída, atualmente para ${DIR_NAMES[dir]}`}
@@ -3800,7 +3895,7 @@ export function App() {
             {tool === "blueprintPaste" ? "Girar módulo" : `Girar · ${DIR_NAMES[dir]}`}
           </button>
         )}
-        {s.showDpad && !selected && (
+        {s.showDpad && !s.mapMaximized && !selected && (
           <div
             className="absolute bottom-3 left-2 z-20 grid grid-cols-3 gap-1 opacity-95"
             role="group"
@@ -3891,7 +3986,7 @@ export function App() {
         )}
 
         {selected && (
-          <section data-pad-scope aria-label={`Painel da ${BUILDING_LABEL[selected.kind]}`} className="absolute inset-x-2 bottom-2 z-20 max-h-[52%] overflow-y-auto rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-3 shadow-xl">
+          <section data-pad-scope aria-label={`Painel da ${BUILDING_LABEL[selected.kind]}`} className={`absolute inset-x-2 z-20 max-h-[52%] overflow-y-auto rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-3 shadow-xl ${s.mapMaximized ? "bottom-safe-offset-2" : "bottom-2"}`}>
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-[16px] font-bold leading-tight">
@@ -4185,7 +4280,7 @@ export function App() {
         )}
 
         {!selected && selBelt && selectedBelt && (
-          <section data-pad-scope aria-label="Painel da esteira" className="absolute inset-x-2 bottom-2 z-20 rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-3 shadow-xl">
+          <section data-pad-scope aria-label="Painel da esteira" className={`absolute inset-x-2 z-20 rounded-xl border-2 border-black/70 bg-[#2b2f36]/97 p-3 shadow-xl ${s.mapMaximized ? "bottom-safe-offset-2" : "bottom-2"}`}>
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-[16px] font-bold leading-tight">
@@ -4242,11 +4337,11 @@ export function App() {
           </section>
         )}
 
-        {padActive && !selected && !optionsFor && (
+        {padActive && !s.mapMaximized && !selected && !optionsFor && (
           <div
             role="status"
             aria-label="Dicas do controle"
-            className={`pointer-events-none absolute ${s.showDpad ? "bottom-[7.75rem]" : "bottom-3"} left-1/2 z-20 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-black/70 bg-[#22262c]/92 px-3 py-1.5 text-[11px] font-bold text-white/85 shadow-lg`}
+            className={`pointer-events-none absolute ${s.showDpad ? "bottom-[7.75rem]" : s.hotbarMinimized ? "bottom-3" : "bottom-6"} left-1/2 z-20 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-black/70 bg-[#22262c]/92 px-3 py-1.5 text-[11px] font-bold text-white/85 shadow-lg`}
           >
             {pendingPlacement ? (
               <><PadGlyphChip glyph="a" small /> confirmar · <PadGlyphChip glyph="b" small /> cancelar seleção</>
@@ -4263,7 +4358,7 @@ export function App() {
         )}
 
         {toast && !demolishInfo && (
-          <div role="status" className={`absolute left-1/2 z-30 w-max max-w-[88%] -translate-x-1/2 rounded-md border border-black/70 bg-[#2b2f36]/95 px-2.5 py-1 text-center text-[11.5px] font-bold shadow-lg ${relocateInfo ? "top-[68px]" : "top-2"}`}>
+          <div role="status" className={`absolute left-1/2 z-30 w-max max-w-[88%] -translate-x-1/2 rounded-md border border-black/70 bg-[#2b2f36]/95 px-2.5 py-1 text-center text-[11.5px] font-bold shadow-lg ${relocateInfo && s.mapMaximized ? "top-[7.5rem]" : s.mapMaximized ? "top-14" : relocateInfo ? "top-[68px]" : "top-2"}`}>
             {toast}
           </div>
         )}
@@ -4272,7 +4367,7 @@ export function App() {
           <div
             role="status"
             aria-label={`Movendo ${relocateInfo.label}, grátis e com tudo dentro. Posicione o fantasma e toque no botão verde de confirmar para soltar no lugar exato; o ✕ devolve ao lugar original.`}
-            className="absolute left-1/2 top-2 z-30 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-lg border-2 border-[#c9a227]/80 bg-[#2b2f36]/97 px-2.5 py-1.5 text-center shadow-lg"
+            className={`absolute left-1/2 z-30 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-lg border-2 border-[#c9a227]/80 bg-[#2b2f36]/97 px-2.5 py-1.5 text-center shadow-lg ${s.mapMaximized ? "top-14" : "top-2"}`}
           >
             <p className="min-w-0 text-[11.5px] font-bold leading-tight">
               <span className="block truncate">✋ Movendo {relocateInfo.label} <span className="text-[#ffd970]">· grátis, com tudo dentro</span></span>
@@ -4394,7 +4489,7 @@ export function App() {
           <div
             role="status"
             aria-label={`Prévia de demolição: ${demolishInfo.text}${demolishInfo.refund ? `, ${demolishInfo.refund}` : ""}${demolishInfo.protectedCount ? `, ${demolishInfo.protectedCount} máquina grande protegida` : ""}. Solte para apagar.`}
-            className="absolute left-1/2 top-2 z-30 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-lg border-2 border-[#e5484d]/80 bg-[#3a2226]/97 px-2.5 py-1.5 text-center shadow-lg"
+            className={`absolute left-1/2 z-30 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-lg border-2 border-[#e5484d]/80 bg-[#3a2226]/97 px-2.5 py-1.5 text-center shadow-lg ${s.mapMaximized ? "top-14" : "top-2"}`}
           >
             <p className="text-[11.5px] font-bold leading-tight">
               🗑 {demolishInfo.text}
@@ -4418,7 +4513,7 @@ export function App() {
           </div>
         )}
 
-        <div className="absolute right-2 top-12 z-20 flex flex-col items-end gap-1.5">
+        <div className={`absolute right-2 top-12 z-20 flex-col items-end gap-1.5 ${s.mapMaximized ? "hidden" : "flex"}`}>
           {undoLabel && !selected && (
             <button
               type="button"
@@ -4442,30 +4537,31 @@ export function App() {
         </div>
       </div>
 
-      {/* hotbar: clean category tabs, one-line tip for the selected tool */}
-      <nav aria-label="Barra de ferramentas de construção" className="z-10 px-2 pt-1.5 pb-safe">
+      {/* hotbar: clean category tabs; the centred ▼/▲ handle minimises the
+          whole menu so the map gains the screen (state saved in the world) */}
+      <nav aria-label="Barra de ferramentas de construção" className={`z-10 px-2 pb-safe ${s.mapMaximized ? "hidden" : ""}`}>
         {s.hotbarMinimized ? (
-          <div className="hotbar-anim flex justify-center pb-1">
+          <div className="hotbar-anim flex justify-center py-1">
             <button
               type="button"
               aria-label="Expandir menu de máquinas"
               aria-expanded={false}
               onClick={toggleHotbar}
-              className="flex items-center gap-1.5 rounded-full border-2 border-black/70 bg-[#22262c]/95 px-3.5 py-1.5 text-[12px] font-bold text-white/90 shadow-lg active:bg-[#33383f]"
+              className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border-2 border-[#c9a227]/80 bg-[#2b2f36]/97 px-4 text-[12.5px] font-bold text-[#ffd970] shadow-lg active:bg-[#3a3f47]"
             >
-              <span aria-hidden>▲</span> Máquinas
+              <span aria-hidden>▲</span> Mostrar menu
             </button>
           </div>
         ) : (
-        <div className="hotbar-anim relative mx-auto max-w-xl rounded-xl border-2 border-black/70 bg-[#22262c]/97 p-1.5 shadow-xl">
+        <div className="hotbar-anim relative mx-auto max-w-xl rounded-xl border-2 border-black/70 bg-[#22262c]/97 px-1.5 pb-1.5 pt-[18px] shadow-xl">
           <button
             type="button"
             aria-label="Minimizar menu de máquinas"
             aria-expanded={true}
             onClick={toggleHotbar}
-            className="absolute -top-3 right-3 z-10 grid h-7 w-9 place-items-center rounded-full border-2 border-black/70 bg-[#33383f] text-[11px] font-bold text-white/90 shadow-lg active:bg-[#3f454e]"
+            className="absolute -top-4 left-1/2 z-20 flex h-8 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border-2 border-[#c9a227]/80 bg-[#2b2f36] px-3.5 text-[12px] font-bold text-[#ffd970] shadow-lg active:bg-[#3a3f47]"
           >
-            <span aria-hidden>▼</span>
+            <span aria-hidden>▼</span> Minimizar menu
           </button>
           <div className="mb-1.5 flex gap-1" role="tablist" aria-label="Categorias de ferramentas">
             {CATEGORIES.map((c) => (
@@ -4521,7 +4617,6 @@ export function App() {
           </div>
         </div>
         )}
-        <div className="h-2" />
       </nav>
 
       {/* overlays */}
@@ -4604,6 +4699,7 @@ export function App() {
             Seu mundo aberto (slot {currentSlot}) pode continuar salvo: crie o novo num slot vazio,
             ou apague o atual e recomece nele. Os outros mundos nunca são tocados.
           </p>
+          <div className="mt-3">{seedRow}</div>
           <div className="mt-4 flex flex-col gap-2">
             {slots.length < MAX_SLOTS && (
               <button
@@ -5081,7 +5177,7 @@ export function App() {
               <ul className="mt-1.5 list-disc space-y-1 pl-5">
                 <li><b>Esteiras</b> levam itens; versões mais rápidas vêm nos níveis. Se a frente encher, o item desvia pelo ramo do lado.</li>
                 <li><b>Divisor</b> reparte 1→3; <b>Misturador</b> junta 3→1.</li>
-                <li><b>Canos</b> levam água ou petróleo (nunca misturam) para tanques e refinaria.</li>
+                <li><b>Canos</b> levam água ou petróleo (nunca misturam) para tanques e refinaria. A <b>bomba</b> fica na margem do lago azul e o <b>extrator</b> na margem do lago preto de petróleo.</li>
                 <li><b>Drone</b> voa com itens entre duas estações de drone.</li>
                 <li><b>Trem</b> (nível 4) leva até 50 itens entre estações ligadas por trilho.</li>
               </ul>
@@ -5104,7 +5200,9 @@ export function App() {
               <ul className="mt-1.5 list-disc space-y-1 pl-5">
                 <li><b>Dedo:</b> arrastar passeia a câmera; pinça dá zoom. Toque curto abre informações.</li>
                 <li><b>Mouse e teclado:</b> WASD/setas movem, R gira, Enter confirma, Esc cancela, espaço pausa, F tela cheia.</li>
-                <li><b>D-pad da tela:</b> move o cursor célula a célula; o ✓ central confirma.</li>
+                <li><b>D-pad da tela:</b> move o cursor célula a célula; o ✓ central confirma. Vem desligado para economizar tela — ligue nas <b>Configurações</b> ou na aba Extra.</li>
+                <li><b>Menu de máquinas:</b> o botão <b>▼ Minimizar menu</b> esconde as abas para o mapa ganhar esse espaço; <b>▲ Mostrar menu</b> traz de volta (tecla H, ou View no controle).</li>
+                <li><b>Mapa maximizado:</b> o botão de expandir na coluna do zoom (tecla I, ou clique do analógico direito) esconde HUD, menu e botões — o mapa toma a tela toda e o botão <b>Restaurar</b> no canto traz a interface de volta.</li>
                 <li><b>Controle (Xbox e outros):</b> analógico/D-pad move, A confirma, B volta, X gira, LT/RT zoom.
                   O manual completo, com o desenho de cada botão, fica nas <b>Configurações</b>.</li>
               </ul>
@@ -5115,6 +5213,9 @@ export function App() {
               <p className="mt-1.5">
                 O jogo salva sozinho. Na tela inicial, <b>Saves</b> guarda até 6 mundos separados —
                 criar, carregar, renomear e apagar (sempre com confirmação).
+                Cada mundo novo nasce diferente, gerado pela sua <b>seed</b>:
+                no <b>🎲 Outro mundo</b> você sorteia outra antes de começar.
+                Recursos de nível maior ficam mais longe de onde você nasce.
               </p>
               <p className="mt-1.5">
                 No menu (☰), o <b>modo criativo</b> constrói e pesquisa de graça para testar ideias;
@@ -5477,6 +5578,7 @@ export function App() {
               </button>
             )}
             </div>
+            {!hasSave && seedRow}
             <button
               type="button"
               aria-label="Abrir saves"
@@ -5529,6 +5631,7 @@ export function App() {
                 <p className="mt-1 text-[12.5px] leading-snug text-white/65">
                   Cada slot é um mundo separado, salvo sozinho. Trocar de mundo salva o atual antes — nada se perde.
                 </p>
+                <div className="mt-2.5">{seedRow}</div>
                 <div className="mt-3 flex max-h-[58vh] flex-col gap-2 overflow-y-auto pr-1">
                   {Array.from({ length: MAX_SLOTS }, (_, i) => i + 1).map((slot) => {
                     const info = slots.find((entry) => entry.slot === slot);
@@ -5568,6 +5671,9 @@ export function App() {
                         <p className="mt-0.5 font-mono text-[12px] leading-relaxed text-white/70">
                           Nível {level} de 7 · {levelDef(level).name} · {buildings} construções
                           <br />
+                          {(isCurrent ? s.worldSeed : info?.worldSeed ?? 0) > 0
+                            ? <>seed {isCurrent ? s.worldSeed : info?.worldSeed} · </>
+                            : <>mundo clássico · </>}
                           Tempo de jogo: {formatPlayTime(playSeconds)}
                           {(isCurrent ? lastSavedAt ?? info?.updatedAt : info?.updatedAt) ? (
                             <> · salvo em {formatSavedAt((isCurrent ? lastSavedAt ?? info?.updatedAt : info?.updatedAt) as string)}</>
@@ -5663,6 +5769,7 @@ export function App() {
                   Seu mundo aberto (slot {currentSlot}, nível {s.level}, {s.buildings.length} construções) pode continuar salvo:
                   crie o novo mundo num slot vazio, ou apague o atual e recomece nele.
                 </p>
+                <div className="mt-3">{seedRow}</div>
                 <div className="mt-4 flex flex-col gap-2">
                   {slots.length < MAX_SLOTS && (
                     <button
@@ -5873,7 +5980,7 @@ function PadGlyphChip({
       </span>
     );
   }
-  if (glyph === "ls" || glyph === "rs" || glyph === "l3") {
+  if (glyph === "ls" || glyph === "rs" || glyph === "l3" || glyph === "r3") {
     return (
       <span
         aria-hidden
