@@ -780,6 +780,13 @@ export const BUILD_COST: Record<BuildingKind, Cost> = {
   particleAccelerator: { titaniumAlloy: 6, steelStructure: 1, quartzLens: 4, advancedCircuit: 6 },
 };
 export const PIPE_COST: Cost = { ironPlate: 1 };
+/** Elevador de carga (ponte elevada): one cell of raised belt/pipe that
+ *  crosses OVER a ground belt/pipe/rail without mixing. Pricier than the
+ *  flat piece (structure + deck), still cheap enough to span a crossing.
+ *  Belt bridge unlocks at level 2 (logistics tier, with splitter/merger);
+ *  pipe bridge rides the fluids research, like the pipe itself. */
+export const BELT_BRIDGE_COST: Cost = { ironPlate: 2, screw: 1 };
+export const PIPE_BRIDGE_COST: Cost = { ironPlate: 2, screw: 1 };
 export const RAIL_COST: Cost = { ironPlate: 1 };
 export const TRAIN_COST: Cost = { ironPlate: 30, copperWire: 10, modularFrame: 1 };
 export const TRAIN_CAPACITY = 50;
@@ -848,6 +855,11 @@ export interface Belt {
   y: number;
   dir: Dir;
   tier: 1 | 2 | 3 | 4;
+  /** Elevador de carga: this belt runs on the raised deck, over whatever
+   *  ground belt/pipe/rail shares the cell. Items climb onto it where the
+   *  ground line ends under its entry and descend where it ends; the two
+   *  layers never mix. Absent in old saves = ground belt, as always. */
+  elev?: boolean;
 }
 
 /** Oil pipe cell; oil amount inside is conserved as it flows. */
@@ -857,6 +869,14 @@ export interface Pipe {
   /** fluid amount inside (field name kept from the oil-only version) */
   oil: number;
   fluid: "oil" | "water" | null;
+  /** Elevador de carga for pipes: raised pipe crossing over a ground
+   *  belt/pipe/rail. It only connects along its axis (`dir` front/back) —
+   *  never sideways — so the fluid below/above never mixes. It joins the
+   *  ground network where its axis meets a ground pipe, tank or machine.
+   *  Absent in old saves = ground pipe, as always. */
+  elev?: boolean;
+  /** axis of an elevated pipe (travel direction of the span) */
+  dir?: Dir;
 }
 
 /** Railway track cell; trains path over connected rail cells. */
@@ -893,6 +913,9 @@ export interface BeltItem {
   y: number;
   /** 0 = entering the cell, 1 = at the exit edge */
   t: number;
+  /** riding the raised deck (elevador de carga) instead of the ground
+   *  belt sharing this cell; absent in old saves = ground */
+  elev?: boolean;
   /** seconds spent stuck at the exit edge (overflow routing timer) */
   wait?: number;
   /** junction diversions since the last long main-path run (anti-loop) */
@@ -975,6 +998,8 @@ export interface BlueprintBelt {
   dy: number;
   dir: Dir;
   tier: 1 | 2 | 3 | 4;
+  /** raised deck cell (elevador de carga); absent = ground */
+  elev?: boolean;
 }
 export interface Blueprint {
   id: number;
@@ -983,7 +1008,7 @@ export interface Blueprint {
   h: number;
   buildings: BlueprintBuilding[];
   belts: BlueprintBelt[];
-  pipes?: Array<{ dx: number; dy: number }>;
+  pipes?: Array<{ dx: number; dy: number; elev?: boolean; dir?: Dir }>;
   floors?: Array<{ dx: number; dy: number }>;
   /** cables by endpoint anchor offsets inside the blueprint */
   cables?: Array<{ ax: number; ay: number; bx: number; by: number }>;
@@ -1069,6 +1094,9 @@ export interface GameState {
   showGrid: boolean;
   /** player choice: build hotbar minimized to a small tab (more map) */
   hotbarMinimized: boolean;
+  /** player choice: mission box minimized to one thin line (step + title),
+   *  hint hidden until maximised again (more map) */
+  missionMinimized: boolean;
   /** player choice: map maximized — HUD and hotbar hidden, only a discreet
    *  restore button stays in the corner (phones get the whole screen) */
   mapMaximized: boolean;
@@ -1902,7 +1930,7 @@ export function researchGate(tool: string): string | null {
     case "belt3": return "belt3";
     case "belt4": return "belt4";
     case "waterPump": case "hydroGenerator": return "water";
-    case "pipe": case "tank": return "fluids"; // water OR oil research unlocks
+    case "pipe": case "tank": case "pipeBridge": return "fluids"; // water OR oil research unlocks
     case "extractor": case "refinery": case "oilGenerator": return "oil";
     case "fuelGenerator": return "advancedElectronics";
     case "dronePad": return "drone";
@@ -1941,8 +1969,8 @@ export interface LevelDef {
 }
 export const LEVELS: LevelDef[] = [
   { level: 1, name: "Água", energy: "Gerador a água · 15 MW", resources: "Ferro, cobre, carvão e água (lago azul)", machines: "Mineradora, fornalha, construtora · poste e cabo de energia · placa, fio, parafuso", objective: { ironPlate: 20 }, objectiveText: "Entregue 20 placas de ferro no Terminal de entregas", reward: { copperWire: 20, coal: 20 } },
-  { level: 2, name: "Carvão", energy: "Gerador a carvão · 30 MW", resources: "Os mesmos, em nós ricos e puros longe da base", machines: "Esteira N2, divisor, misturador, central de estoque, drone em pares · placa reforçada, cabo, estrutura modular · triturador e combustível sólido (pesquisa)", objective: { modularFrame: 2 }, objectiveText: "Entregue 2 estruturas modulares", reward: { ironPlate: 40, copperWire: 30 } },
-  { level: 3, name: "Óleo", energy: "Gerador a óleo · 50 MW", resources: "Petróleo (lago preto) → plástico, borracha e polímero · areia → vidro · enxofre → ácido", machines: "Extrator, canos, tanque, refinaria · painel solar, tecido industrial e ácido (pesquisas) · silo e tanque grandes (pesquisa) · circuito simples · mineradora/extrator/bomba N2 (2× rápido) · 2º robô ajudante", objective: { circuit: 6 }, objectiveText: "Entregue 6 circuitos", reward: { plastic: 10, ironPlate: 40 } },
+  { level: 2, name: "Carvão", energy: "Gerador a carvão · 30 MW", resources: "Os mesmos, em nós ricos e puros longe da base", machines: "Esteira N2, divisor, misturador, elevador de carga (cruza por cima sem misturar), central de estoque, drone em pares · placa reforçada, cabo, estrutura modular · triturador e combustível sólido (pesquisa)", objective: { modularFrame: 2 }, objectiveText: "Entregue 2 estruturas modulares", reward: { ironPlate: 40, copperWire: 30 } },
+  { level: 3, name: "Óleo", energy: "Gerador a óleo · 50 MW", resources: "Petróleo (lago preto) → plástico, borracha e polímero · areia → vidro · enxofre → ácido", machines: "Extrator, canos e elevador de cano (cruza por cima sem misturar), tanque, refinaria · painel solar, tecido industrial e ácido (pesquisas) · silo e tanque grandes (pesquisa) · circuito simples · mineradora/extrator/bomba N2 (2× rápido) · 2º robô ajudante", objective: { circuit: 6 }, objectiveText: "Entregue 6 circuitos", reward: { plastic: 10, ironPlate: 40 } },
   { level: 4, name: "Combustível, quartzo e ouro", energy: "Gerador a combustível refinado · 90 MW", resources: "Quartzo → cristal e lente · ouro → lingote · pó + carvão → aço e ímã", machines: "Esteira N3, máquinas N2, poste grande, bateria N1, ferrovia e fornalha de arco (pesquisas) · circuito avançado", objective: { advancedCircuit: 4 }, objectiveText: "Entregue 4 circuitos avançados", reward: { crystal: 6, goldIngot: 6, copperWire: 40 } },
   { level: 5, name: "Nuclear", energy: "Reator nuclear · 250 MW (água de resfriamento)", resources: "Titânio → liga de titânio · urânio raro → célula de urânio · gelo longe (neve) para resfriamento", machines: "Montadora (3 ingredientes), bateria N2 (pesquisa), depósito de resíduo · parafuso de titânio e fibra de carbono (pesquisa) · mineradora/extrator/bomba N3 (3,5× rápido)", objective: { titaniumAlloy: 6 }, objectiveText: "Entregue 6 ligas de titânio", reward: { advancedCircuit: 6, crystal: 8 } },
   { level: 6, name: "Fusão e cristais", energy: "Reator de fusão · 600 MW + bateria N3", resources: "Cristal de energia (nós ciano longe)", machines: "Esteira N4 (com tecido), drone rápido (com fibra) · chip de memória, vidro temperado, estrutura de aço, bateria com ácido e computador quântico · 3º robô ajudante", objective: { quantumComputer: 2 }, objectiveText: "Entregue 2 computadores quânticos", reward: { titaniumAlloy: 6, energyCrystal: 4 } },
@@ -1983,7 +2011,9 @@ export function tryAdvanceLevel(s: GameState): "advanced" | "core" | "no-termina
  *  generator is the level-2 energy tier: at level 1 the water generator
  *  is the power source, so coal cannot be built before level 2. */
 export function levelGate(tool: string): number | null {
-  if (tool === "belt2" || tool === "splitter" || tool === "merger" || tool === "storageTerminal" || tool === "generator") return 2;
+  // beltBridge (elevador de carga) joins the level-2 logistics tier:
+  // crossings matter once splitter/merger/belt N2 make lines cross
+  if (tool === "belt2" || tool === "splitter" || tool === "merger" || tool === "storageTerminal" || tool === "generator" || tool === "beltBridge") return 2;
   return null;
 }
 
@@ -2145,6 +2175,7 @@ export function freshState(worldSeed: number = LEGACY_SEED, creative = false): G
     dpadChosen: false,
     showGrid: true,
     hotbarMinimized: false,
+    missionMinimized: false,
     mapMaximized: false,
     farAccum: 0,
     level: 1,
@@ -2207,11 +2238,19 @@ export function buildingAt(s: GameState, x: number, y: number): Building | undef
 export function buildingById(s: GameState, id: number): Building | undefined {
   return s.buildings.find((b) => b.id === id);
 }
-export function beltAt(s: GameState, x: number, y: number): Belt | undefined {
-  return s.belts.find((b) => b.x === x && b.y === y);
+/** Belt on one layer of a cell: ground (default) or the raised deck
+ *  (elevador de carga). A cell can hold one of each — that is the crossing. */
+export function beltAt(s: GameState, x: number, y: number, elev = false): Belt | undefined {
+  return s.belts.find((b) => b.x === x && b.y === y && (b.elev === true) === elev);
 }
-export function pipeAt(s: GameState, x: number, y: number): Pipe | undefined {
-  return s.pipes.find((pp) => pp.x === x && pp.y === y);
+/** Pipe on one layer of a cell: ground (default) or raised deck. */
+export function pipeAt(s: GameState, x: number, y: number, elev = false): Pipe | undefined {
+  return s.pipes.find((pp) => pp.x === x && pp.y === y && (pp.elev === true) === elev);
+}
+/** Whatever already occupies the raised deck of a cell (belt or pipe
+ *  bridge): the deck holds one structure per cell. */
+export function deckAt(s: GameState, x: number, y: number): Belt | Pipe | undefined {
+  return beltAt(s, x, y, true) ?? pipeAt(s, x, y, true);
 }
 
 export function canPlaceBuilding(
@@ -2233,7 +2272,7 @@ export function canPlaceBuilding(
       const cx = x + dx;
       const cy = y + dy;
       const occupant = buildingAt(s, cx, cy);
-      if (!inGrid(cx, cy) || (occupant && occupant.id !== ignoreId) || beltAt(s, cx, cy) || pipeAt(s, cx, cy) || railAt(s, cx, cy)) return false;
+      if (!inGrid(cx, cy) || (occupant && occupant.id !== ignoreId) || beltAt(s, cx, cy) || pipeAt(s, cx, cy) || railAt(s, cx, cy) || deckAt(s, cx, cy)) return false;
       const t = terrainAt(cx, cy);
       if (t === "tree") return false;
       // lakes: only the machines that drink from them may stand in them
@@ -2357,6 +2396,24 @@ export function canPlaceRail(s: GameState, x: number, y: number): boolean {
   if (!inGrid(x, y) || buildingAt(s, x, y) || beltAt(s, x, y) || pipeAt(s, x, y)) return false;
   const t = terrainAt(x, y);
   return t !== "tree" && t !== "water" && t !== "oilLake" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+}
+
+/** Elevador de carga (raised belt): spans OVER a ground belt, pipe or
+ *  rail — that is its whole job — but never over a building, and the deck
+ *  itself holds one structure per cell. Terrain follows the belt rules
+ *  (no deck over lakes/ore/trees: the ramps need footing). */
+export function canPlaceBeltBridge(s: GameState, x: number, y: number): boolean {
+  if (!inGrid(x, y) || buildingAt(s, x, y) || deckAt(s, x, y)) return false;
+  const t = terrainAt(x, y);
+  return t !== "tree" && t !== "water" && t !== "oilLake" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+}
+
+/** Elevador de cano (raised pipe): same deck rules; like the ground pipe
+ *  it may also span a lake, so a pump line can cross water on the deck. */
+export function canPlacePipeBridge(s: GameState, x: number, y: number): boolean {
+  if (!inGrid(x, y) || buildingAt(s, x, y) || deckAt(s, x, y)) return false;
+  const t = terrainAt(x, y);
+  return t !== "tree" && oreAt(x, y) === null && t !== "oil" && t !== "waterWell";
 }
 
 export function canPlaceFloor(s: GameState, x: number, y: number): boolean {
@@ -2702,10 +2759,10 @@ export function captureBlueprint(
     .map((b) => ({ kind: b.kind, dx: b.x - minX, dy: b.y - minY, dir: b.dir, recipe: b.recipe }));
   const belts = s.belts
     .filter((b) => b.x >= minX && b.x <= maxX && b.y >= minY && b.y <= maxY)
-    .map((b) => ({ dx: b.x - minX, dy: b.y - minY, dir: b.dir, tier: b.tier }));
+    .map((b) => ({ dx: b.x - minX, dy: b.y - minY, dir: b.dir, tier: b.tier, elev: b.elev === true ? true : undefined }));
   const pipes = s.pipes
     .filter((pp) => pp.x >= minX && pp.x <= maxX && pp.y >= minY && pp.y <= maxY)
-    .map((pp) => ({ dx: pp.x - minX, dy: pp.y - minY }));
+    .map((pp) => ({ dx: pp.x - minX, dy: pp.y - minY, elev: pp.elev === true ? true : undefined, dir: pp.dir }));
   const floors = s.floors
     .map((k) => k.split(",").map(Number))
     .filter(([fx = -1, fy = -1]) => fx >= minX && fx <= maxX && fy >= minY && fy <= maxY)
@@ -2741,7 +2798,7 @@ export interface PlacedBlueprint {
   h: number;
   buildings: BlueprintBuilding[];
   belts: BlueprintBelt[];
-  pipes: Array<{ dx: number; dy: number }>;
+  pipes: Array<{ dx: number; dy: number; elev?: boolean; dir?: Dir }>;
   floors: Array<{ dx: number; dy: number }>;
   cables: Array<{ ax: number; ay: number; bx: number; by: number }>;
 }
@@ -2767,7 +2824,7 @@ export function rotateBlueprint(bp: Blueprint, rot: number): PlacedBlueprint {
         dy: b.dx,
         dir: ((b.dir + 1) % 4) as Dir,
       })),
-      pipes: cur.pipes.map((pp) => ({ dx: h - 1 - pp.dy, dy: pp.dx })),
+      pipes: cur.pipes.map((pp) => ({ ...pp, dx: h - 1 - pp.dy, dy: pp.dx, dir: pp.dir !== undefined ? (((pp.dir + 1) % 4) as Dir) : undefined })),
       floors: cur.floors.map((f) => ({ dx: h - 1 - f.dy, dy: f.dx })),
       cables: cur.cables.map((c) => ({
         ax: h - 1 - c.ay, ay: c.ax, bx: h - 1 - c.by, by: c.bx,
@@ -2780,8 +2837,8 @@ export function rotateBlueprint(bp: Blueprint, rot: number): PlacedBlueprint {
 export function blueprintCost(bp: Blueprint): Cost {
   const costs: Cost[] = [];
   for (const b of bp.buildings) costs.push(BUILD_COST[b.kind]);
-  for (const b of bp.belts) costs.push(BELT_COST[b.tier]);
-  for (const _pp of bp.pipes ?? []) costs.push(PIPE_COST);
+  for (const b of bp.belts) costs.push(b.elev ? BELT_BRIDGE_COST : BELT_COST[b.tier]);
+  for (const pp of bp.pipes ?? []) costs.push(pp.elev ? PIPE_BRIDGE_COST : PIPE_COST);
   for (const _f of bp.floors ?? []) costs.push(FLOOR_COST);
   for (const c of bp.cables ?? []) {
     costs.push({ copperWire: Math.max(1, Math.ceil(Math.hypot(c.bx - c.ax, c.by - c.ay))) });
@@ -2807,11 +2864,25 @@ export function canPasteBlueprint(
       occupied.add(k);
     }
   }
+  // layer-aware internal overlap: ground belt/pipe share no cell with
+  // each other or a building; the raised deck (elevador) may cross over
+  // the module's own ground line, but never over its buildings, and the
+  // deck itself holds one structure per cell
+  const groundTaken = new Set<string>();
+  const deckTaken = new Set<string>();
   for (const b of placed.belts) {
-    if (occupied.has(key(b.dx, b.dy))) return { ok: false, reason: "Alguma esteira do blueprint cai num bloco ocupado." };
+    const k = key(b.dx, b.dy);
+    if (occupied.has(k)) return { ok: false, reason: "Alguma esteira do blueprint cai num bloco ocupado." };
+    const taken = b.elev ? deckTaken : groundTaken;
+    if (taken.has(k)) return { ok: false, reason: "Alguma esteira do blueprint cai num bloco ocupado." };
+    taken.add(k);
   }
   for (const pp of placed.pipes) {
-    if (occupied.has(key(pp.dx, pp.dy))) return { ok: false, reason: "Algum cano do blueprint cai num bloco ocupado." };
+    const k = key(pp.dx, pp.dy);
+    if (occupied.has(k)) return { ok: false, reason: "Algum cano do blueprint cai num bloco ocupado." };
+    const taken = pp.elev ? deckTaken : groundTaken;
+    if (taken.has(k)) return { ok: false, reason: "Algum cano do blueprint cai num bloco ocupado." };
+    taken.add(k);
   }
   for (const b of placed.buildings) {
     const x = ox + b.dx;
@@ -2831,14 +2902,20 @@ export function canPasteBlueprint(
   for (const b of placed.belts) {
     const x = ox + b.dx;
     const y = oy + b.dy;
-    if (!inGrid(x, y) || !canPlaceBelt(s, x, y) || beltAt(s, x, y)) {
+    const ok = b.elev
+      ? inGrid(x, y) && canPlaceBeltBridge(s, x, y)
+      : inGrid(x, y) && canPlaceBelt(s, x, y) && !beltAt(s, x, y);
+    if (!ok) {
       return { ok: false, reason: "Alguma esteira do blueprint cai num bloco ocupado." };
     }
   }
   for (const pp of placed.pipes) {
     const x = ox + pp.dx;
     const y = oy + pp.dy;
-    if (!inGrid(x, y) || !canPlacePipe(s, x, y) || pipeAt(s, x, y)) {
+    const ok = pp.elev
+      ? inGrid(x, y) && canPlacePipeBridge(s, x, y)
+      : inGrid(x, y) && canPlacePipe(s, x, y) && !pipeAt(s, x, y);
+    if (!ok) {
       return { ok: false, reason: "Algum cano do blueprint cai num bloco ocupado." };
     }
   }
@@ -2868,9 +2945,11 @@ export function pasteBlueprint(s: GameState, bp: Blueprint, ox: number, oy: numb
     }
   }
   for (const b of placed.belts) {
-    s.belts.push({ x: ox + b.dx, y: oy + b.dy, dir: b.dir, tier: b.tier });
+    s.belts.push({ x: ox + b.dx, y: oy + b.dy, dir: b.dir, tier: b.tier, elev: b.elev === true ? true : undefined });
   }
-  for (const pp of placed.pipes) s.pipes.push({ x: ox + pp.dx, y: oy + pp.dy, oil: 0, fluid: null });
+  for (const pp of placed.pipes) {
+    s.pipes.push({ x: ox + pp.dx, y: oy + pp.dy, oil: 0, fluid: null, elev: pp.elev === true ? true : undefined, dir: pp.dir });
+  }
   for (const f of placed.floors) {
     const k = key(ox + f.dx, oy + f.dy);
     if (!s.floors.includes(k) && canPlaceFloor(s, ox + f.dx, oy + f.dy)) s.floors.push(k);
@@ -3293,7 +3372,8 @@ export interface DemolishPlan {
  * Plan a demolition over a set of cells without mutating anything, so the
  * UI can preview exactly what will go and the total refund before commit.
  * Per cell the priority matches the old single-cell demolish: building
- * (plus its cables), cable, pipe, belt, floor. With includeLarge=false
+ * (plus its cables), cable, raised deck (elevador), ground pipe, rail,
+ * ground belt, floor. Belt/pipe keys carry the layer ("x,y,1" = deck). With includeLarge=false
  * (a drag sweep) 2x2 buildings (silo, big tank) are protected: reported
  * separately and left standing — deleting one takes a direct tap.
  */
@@ -3332,8 +3412,21 @@ export function planDemolish(
       highlight.set(ck, cell);
       if (!allLayers) continue;
     }
+    // raised deck first (it is on top), then the ground line under it;
+    // keys carry the layer ("x,y,1" = deck) so a crossing demolishes
+    // one layer at a time on a tap, both on a drag sweep (allLayers)
+    if (!b && pipeAt(s, cell.x, cell.y, true)) {
+      pipeKeys.add(`${ck},1`);
+      highlight.set(ck, cell);
+      if (!allLayers) continue;
+    }
+    if (!b && beltAt(s, cell.x, cell.y, true)) {
+      beltKeys.add(`${ck},1`);
+      highlight.set(ck, cell);
+      if (!allLayers) continue;
+    }
     if (!b && pipeAt(s, cell.x, cell.y)) {
-      pipeKeys.add(ck);
+      pipeKeys.add(`${ck},0`);
       highlight.set(ck, cell);
       if (!allLayers) continue;
     }
@@ -3343,7 +3436,7 @@ export function planDemolish(
       if (!allLayers) continue;
     }
     if (!b && beltAt(s, cell.x, cell.y)) {
-      beltKeys.add(ck);
+      beltKeys.add(`${ck},0`);
       highlight.set(ck, cell);
       if (!allLayers) continue;
     }
@@ -3382,12 +3475,19 @@ export function planDemolish(
     const b = buildingById(s, cable.b);
     if (a && b) addRefund(cableCost(a, b));
   }
-  for (const _k of pipeKeys) addRefund(PIPE_COST);
+  for (const pk of pipeKeys) addRefund(pk.endsWith(",1") ? PIPE_BRIDGE_COST : PIPE_COST);
   for (const _k of railKeys) addRefund(RAIL_COST);
   for (const bk of beltKeys) {
-    const [bx = 0, by = 0] = bk.split(",").map(Number);
-    const belt = beltAt(s, bx, by);
-    if (belt) addRefund(BELT_COST[belt.tier]);
+    const [bx = 0, by = 0, layer = 0] = bk.split(",").map(Number);
+    const belt = beltAt(s, bx, by, layer === 1);
+    if (belt) addRefund(layer === 1 ? BELT_BRIDGE_COST : BELT_COST[belt.tier]);
+  }
+  // items riding a demolished belt layer come back to stock, like chest
+  // contents — demolishing never eats cargo
+  for (const it of s.items) {
+    if (beltKeys.has(`${it.x},${it.y},${it.elev === true ? 1 : 0}`)) {
+      addRefund({ [it.item]: 1 } as Cost);
+    }
   }
   for (const _k of floorKeys) addRefund(FLOOR_COST);
   const counts = {
@@ -3428,10 +3528,10 @@ export function applyDemolishPlan(s: GameState, plan: DemolishPlan): void {
   const floorKeys = new Set(plan.floorKeys);
   s.cables = s.cables.filter((c) => !cableIds.has(c.id));
   s.buildings = s.buildings.filter((b) => !buildingIds.has(b.id));
-  s.pipes = s.pipes.filter((pp) => !pipeKeys.has(key(pp.x, pp.y)));
+  s.pipes = s.pipes.filter((pp) => !pipeKeys.has(`${pp.x},${pp.y},${pp.elev === true ? 1 : 0}`));
   s.rails = s.rails.filter((r) => !railKeys.has(key(r.x, r.y)));
-  s.belts = s.belts.filter((belt) => !beltKeys.has(key(belt.x, belt.y)));
-  s.items = s.items.filter((i) => !beltKeys.has(key(i.x, i.y)));
+  s.belts = s.belts.filter((belt) => !beltKeys.has(`${belt.x},${belt.y},${belt.elev === true ? 1 : 0}`));
+  s.items = s.items.filter((i) => !beltKeys.has(`${i.x},${i.y},${i.elev === true ? 1 : 0}`));
   s.floors = s.floors.filter((fk) => !floorKeys.has(fk));
   for (const robot of s.robots) {
     if (
@@ -3849,6 +3949,7 @@ export function deserialize(raw: string | null): GameState | null {
       dpadChosen: parsed.dpadChosen === true,
       showGrid: parsed.showGrid !== false,
       hotbarMinimized: parsed.hotbarMinimized === true,
+      missionMinimized: parsed.missionMinimized === true,
       mapMaximized: parsed.mapMaximized === true,
       farAccum: 0,
       level: typeof parsed.level === "number" ? Math.min(7, Math.max(1, parsed.level)) : 1,
@@ -3894,8 +3995,16 @@ export function deserialize(raw: string | null): GameState | null {
       else if (b.crafting === "ironIngot" && b.kind === "constructor") b.crafting = "ironPlate";
       else if (b.crafting === "copperIngot" && b.kind === "constructor") b.crafting = "copperWire";
     }
-    for (const belt of state.belts) belt.tier = belt.tier === 4 ? 4 : belt.tier === 3 ? 3 : belt.tier === 2 ? 2 : 1;
-    for (const pp of state.pipes) pp.fluid = pp.fluid ?? (pp.oil > 0 ? "oil" : null);
+    for (const belt of state.belts) {
+      belt.tier = belt.tier === 4 ? 4 : belt.tier === 3 ? 3 : belt.tier === 2 ? 2 : 1;
+      belt.elev = belt.elev === true ? true : undefined; // elevador de carga deck
+    }
+    for (const pp of state.pipes) {
+      pp.fluid = pp.fluid ?? (pp.oil > 0 ? "oil" : null);
+      pp.elev = pp.elev === true ? true : undefined;
+      pp.dir = pp.dir === 1 || pp.dir === 2 || pp.dir === 3 ? pp.dir : pp.elev ? 0 : undefined;
+    }
+    for (const it of state.items) it.elev = it.elev === true ? true : undefined;
     state.dayTime = typeof state.dayTime === "number" ? state.dayTime : 0.38;
     state.volume = typeof state.volume === "number" ? state.volume : 0.7;
     state.soundOn = state.soundOn !== false;

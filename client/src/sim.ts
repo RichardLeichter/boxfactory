@@ -87,10 +87,17 @@ const nkeyY = (k: number) => Math.floor(k / 164) - 2;
 
 interface Index {
   buildings: Map<number, Building>;
+  /** ground belts / pipes by cell */
   belts: Map<number, Belt>;
   pipes: Map<number, import("./game").Pipe>;
-  /** cells whose belt entry slot is occupied (item with t < 0.55) */
+  /** raised-deck belts / pipes (elevador de carga) by cell: a cell can
+   *  hold one ground piece AND one deck piece — that is the crossing,
+   *  and the two layers never exchange items or fluid sideways */
+  elevBelts: Map<number, Belt>;
+  elevPipes: Map<number, import("./game").Pipe>;
+  /** cells whose belt entry slot is occupied (item with t < 0.55), per layer */
   busyEntry: Set<number>;
+  busyElevEntry: Set<number>;
 }
 
 function buildIndex(s: GameState): Index {
@@ -99,12 +106,17 @@ function buildIndex(s: GameState): Index {
     for (const cell of buildingCells(b)) buildings.set(nkey(cell.x, cell.y), b);
   }
   const belts = new Map<number, Belt>();
-  for (const b of s.belts) belts.set(nkey(b.x, b.y), b);
+  const elevBelts = new Map<number, Belt>();
+  for (const b of s.belts) (b.elev === true ? elevBelts : belts).set(nkey(b.x, b.y), b);
   const pipes = new Map<number, import("./game").Pipe>();
-  for (const pp of s.pipes) pipes.set(nkey(pp.x, pp.y), pp);
+  const elevPipes = new Map<number, import("./game").Pipe>();
+  for (const pp of s.pipes) (pp.elev === true ? elevPipes : pipes).set(nkey(pp.x, pp.y), pp);
   const busyEntry = new Set<number>();
-  for (const i of s.items) if (i.t < 0.55) busyEntry.add(nkey(i.x, i.y));
-  return { buildings, belts, pipes, busyEntry };
+  const busyElevEntry = new Set<number>();
+  for (const i of s.items) {
+    if (i.t < 0.55) (i.elev === true ? busyElevEntry : busyEntry).add(nkey(i.x, i.y));
+  }
+  return { buildings, belts, pipes, elevBelts, elevPipes, busyEntry, busyElevEntry };
 }
 
 function countProduce(s: GameState, ev: SimEvents, item: ItemId, n = 1) {
@@ -139,9 +151,16 @@ function pushTo(
     }
     return true;
   }
+  // ground belt first; a deck-only cell is the foot of an elevador de
+  // carga — the item climbs onto the raised belt straight from the machine
   if (idx.belts.has(nkey(tx, ty)) && !idx.busyEntry.has(nkey(tx, ty))) {
     s.items.push({ id: s.nextId++, item, x: tx, y: ty, t: 0.05 });
     idx.busyEntry.add(nkey(tx, ty));
+    return true;
+  }
+  if (!idx.belts.has(nkey(tx, ty)) && idx.elevBelts.has(nkey(tx, ty)) && !idx.busyElevEntry.has(nkey(tx, ty))) {
+    s.items.push({ id: s.nextId++, item, x: tx, y: ty, t: 0.05, elev: true });
+    idx.busyElevEntry.add(nkey(tx, ty));
     return true;
   }
   return false;
@@ -349,6 +368,18 @@ function adjacentPipes(_s: GameState, idx: Index, b: Building, fluid: Fluid) {
         seen.add(nkey(nx, ny));
         out.push(pipe);
       }
+      // raised pipe (elevador de cano): the machine only joins the deck
+      // at the span's ends — building along the pipe's axis (front/back),
+      // never sideways, so a span passing beside a tank stays isolated
+      const elevPipe = idx.elevPipes.get(nkey(nx, ny));
+      if (elevPipe && (elevPipe.fluid === null || elevPipe.fluid === fluid) && !seen.has(2_000_000 + nkey(nx, ny))) {
+        const axis = (elevPipe.dir ?? 0) % 2;
+        const alongAxis = axis === 0 ? ny === cell.y : nx === cell.x;
+        if (alongAxis) {
+          seen.add(2_000_000 + nkey(nx, ny));
+          out.push(elevPipe);
+        }
+      }
       const nb = idx.buildings.get(nkey(nx, ny));
       if (nb && (nb.kind === "tank" || nb.kind === "bigTank") && (nb.fluid === null || nb.fluid === fluid) && !seen.has(1_000_000 + nb.id)) {
         seen.add(1_000_000 + nb.id);
@@ -422,47 +453,69 @@ function tickRefinery(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
 }
 
 /** Pipe flow: equalise neighbours (right/down only, so no double moves).
- *  Oil is conserved exactly — amounts only move between cells/tanks. */
+ *  Oil is conserved exactly — amounts only move between cells/tanks.
+ *  Raised pipes (elevador de cano) equalise ONLY along the span: the deck
+ *  cell ahead, and at the span ends the ground pipe/tank on its axis.
+ *  Sideways neighbours — including the ground line it crosses over —
+ *  never exchange fluid with the deck, so crossings cannot mix. */
 function tickPipes(s: GameState, idx: Index, dt: number, near: (x: number, y: number) => boolean): void {
   const rate = 7 * dt;
+  type FluidCell = { oil: number; fluid: Fluid | null };
+  const equalise = (a: FluidCell, b: FluidCell, capB = PIPE_CAPACITY, ratio = false) => {
+    if (a.fluid && b.fluid && a.fluid !== b.fluid) return; // never mix
+    const diff = ratio
+      ? (a.oil / PIPE_CAPACITY - b.oil / capB) * PIPE_CAPACITY
+      : a.oil - b.oil;
+    const move = Math.max(-rate, Math.min(rate, diff * (ratio ? 0.4 : 0.45)));
+    const clamped = move > 0 ? Math.min(move, capB - b.oil, a.oil)
+      : Math.max(move, -PIPE_CAPACITY + a.oil, -b.oil);
+    a.oil -= clamped;
+    b.oil += clamped;
+    if (clamped > 0 && a.fluid) b.fluid = a.fluid;
+    if (clamped < 0 && b.fluid) a.fluid = b.fluid;
+    if (a.oil <= 0.001) { a.oil = Math.max(0, a.oil); a.fluid = null; }
+    if (b.oil <= 0.001) { b.oil = Math.max(0, b.oil); b.fluid = null; }
+  };
+  const tankAt = (x: number, y: number) => {
+    const nb = idx.buildings.get(nkey(x, y));
+    return nb && (nb.kind === "tank" || nb.kind === "bigTank") ? nb : undefined;
+  };
   for (const pipe of s.pipes) {
     if (!near(pipe.x, pipe.y)) continue;
+    if (pipe.elev === true) {
+      const [dx, dy] = DIR_VEC[pipe.dir ?? 0] ?? [1, 0];
+      // along the span: deck cell ahead (curves included — the next deck
+      // cell is wherever this cell points)
+      const ahead = idx.elevPipes.get(nkey(pipe.x + dx, pipe.y + dy));
+      if (ahead) equalise(pipe, ahead);
+      // span ends: ground pipe / tank on the axis, front (descent) and
+      // back (ascent). A ground pipe under the crossing is sideways to
+      // the axis of travel at that cell only when crossing — front/back
+      // of a mid-span cell hold deck cells, not ground joins, unless the
+      // player deliberately ends the span there.
+      for (const sign of [1, -1] as const) {
+        const gx = pipe.x + dx * sign;
+        const gy = pipe.y + dy * sign;
+        if (idx.elevPipes.has(nkey(gx, gy))) continue; // span continues
+        const ground = idx.pipes.get(nkey(gx, gy));
+        if (ground) equalise(pipe, ground);
+        const tank = tankAt(gx, gy);
+        if (tank) equalise(pipe, tank, tank.kind === "bigTank" ? BIG_TANK_CAPACITY : TANK_CAPACITY, true);
+      }
+      continue;
+    }
     for (const [dx, dy] of [[1, 0], [0, 1]] as const) {
       const nb = idx.pipes.get(nkey(pipe.x + dx, pipe.y + dy));
-      if (!nb) continue;
-      if (pipe.fluid && nb.fluid && pipe.fluid !== nb.fluid) continue; // never mix
-      const diff = pipe.oil - nb.oil;
-      const move = Math.max(-rate, Math.min(rate, diff * 0.45));
-      const clamped = move > 0 ? Math.min(move, PIPE_CAPACITY - nb.oil, pipe.oil)
-        : Math.max(move, -PIPE_CAPACITY + pipe.oil, -nb.oil);
-      pipe.oil -= clamped;
-      nb.oil += clamped;
-      if (clamped > 0 && pipe.fluid) nb.fluid = pipe.fluid;
-      if (clamped < 0 && nb.fluid) pipe.fluid = nb.fluid;
-      if (pipe.oil <= 0.001) { pipe.oil = Math.max(0, pipe.oil); pipe.fluid = null; }
-      if (nb.oil <= 0.001) { nb.oil = Math.max(0, nb.oil); nb.fluid = null; }
+      if (nb) equalise(pipe, nb);
     }
     // pipe <-> adjacent tank: balance fill ratios (same fluid only)
     const seenTanks = new Set<number>();
     for (let d = 0; d < 4; d++) {
       const [dx, dy] = DIR_VEC[d] ?? [0, 0];
-      const nb = idx.buildings.get(nkey(pipe.x + dx, pipe.y + dy));
-      if (!nb || (nb.kind !== "tank" && nb.kind !== "bigTank") || seenTanks.has(nb.id)) continue;
+      const nb = tankAt(pipe.x + dx, pipe.y + dy);
+      if (!nb || seenTanks.has(nb.id)) continue;
       seenTanks.add(nb.id);
-      if (pipe.fluid && nb.fluid && pipe.fluid !== nb.fluid) continue;
-      const tankCap = nb.kind === "bigTank" ? BIG_TANK_CAPACITY : TANK_CAPACITY;
-      const pipeRatio = pipe.oil / PIPE_CAPACITY;
-      const tankRatio = nb.oil / tankCap;
-      const diff = (pipeRatio - tankRatio) * PIPE_CAPACITY;
-      const move = Math.max(-rate, Math.min(rate, diff * 0.4));
-      const clamped = move > 0 ? Math.min(move, tankCap - nb.oil, pipe.oil)
-        : Math.max(move, -PIPE_CAPACITY + pipe.oil, -nb.oil);
-      pipe.oil -= clamped;
-      nb.oil += clamped;
-      if (clamped > 0 && pipe.fluid) nb.fluid = pipe.fluid;
-      if (clamped < 0 && nb.fluid) pipe.fluid = nb.fluid;
-      if (pipe.oil <= 0.001) { pipe.oil = Math.max(0, pipe.oil); pipe.fluid = null; }
-      if (nb.oil <= 0.001) { nb.oil = Math.max(0, nb.oil); nb.fluid = null; }
+      equalise(pipe, nb, nb.kind === "bigTank" ? BIG_TANK_CAPACITY : TANK_CAPACITY, true);
     }
   }
 }
@@ -641,9 +694,12 @@ export const MAIN_RUN_RESET = 24;
 
 function tickBelts(s: GameState, ev: SimEvents, idx: Index, dt: number, factor: number, near: (x: number, y: number) => boolean): void {
   if (factor <= 0 || s.items.length === 0) return;
+  // items are bucketed per layer: a ground item and a deck item can
+  // share the crossing cell without ever blocking or mixing
+  const layerKey = (x: number, y: number, elev: boolean) => nkey(x, y) * 2 + (elev ? 1 : 0);
   const byCell = new Map<number, typeof s.items>();
   for (const it of s.items) {
-    const k = nkey(it.x, it.y);
+    const k = layerKey(it.x, it.y, it.elev === true);
     const arr = byCell.get(k);
     if (arr) arr.push(it);
     else byCell.set(k, [it]);
@@ -687,38 +743,55 @@ function tickBelts(s: GameState, ev: SimEvents, idx: Index, dt: number, factor: 
       }
       return "blocked";
     }
-    const targetBelt = idx.belts.get(nk);
+    // Layer choice at the target cell: stay on your layer while it
+    // exists there (crossing over/under without mixing); climb onto the
+    // deck where the ground line ends under it, descend where the deck
+    // ends over a ground belt.
+    const groundBelt = idx.belts.get(nk);
+    const deckBelt = idx.elevBelts.get(nk);
+    const targetElev = it.elev === true ? Boolean(deckBelt) : !groundBelt && Boolean(deckBelt);
+    const targetBelt = targetElev ? deckBelt : groundBelt;
     if (targetBelt) {
-      const blocked = (byCell.get(nk) ?? []).some(
+      const tk = layerKey(nx, ny, targetElev);
+      const blocked = (byCell.get(tk) ?? []).some(
         (o) => o.id !== it.id && !removed.has(o.id) && o.t < 0.55,
       );
       if (blocked) return "blocked";
       // move between cell buckets
-      const from = byCell.get(nkey(it.x, it.y));
+      const from = byCell.get(layerKey(it.x, it.y, it.elev === true));
       if (from) {
         const at = from.indexOf(it);
         if (at >= 0) from.splice(at, 1);
       }
       it.x = nx;
       it.y = ny;
+      it.elev = targetElev ? true : undefined;
       it.t = Math.min(newT - 1, 0.4);
-      const to = byCell.get(nk);
+      const to = byCell.get(tk);
       if (to) to.push(it);
-      else byCell.set(nk, [it]);
+      else byCell.set(tk, [it]);
       return "moved";
     }
     return "void";
   };
 
   for (const it of ordered) {
-    const belt = idx.belts.get(nkey(it.x, it.y));
+    let belt = (it.elev === true ? idx.elevBelts : idx.belts).get(nkey(it.x, it.y));
     if (!belt) {
-      removed.add(it.id);
-      continue;
+      // layer vanished under the item (deck demolished, blueprint edge):
+      // settle onto the other layer's belt instead of losing the cargo
+      const other = (it.elev === true ? idx.belts : idx.elevBelts).get(nkey(it.x, it.y));
+      if (other) {
+        it.elev = it.elev === true ? undefined : true;
+        belt = other;
+      } else {
+        removed.add(it.id);
+        continue;
+      }
     }
     const newT = it.t + BELT_SPEED[belt.tier] * factor * dt;
     if (newT < 1) {
-      const ahead = (byCell.get(nkey(it.x, it.y)) ?? []).some(
+      const ahead = (byCell.get(layerKey(it.x, it.y, it.elev === true)) ?? []).some(
         (o) => o.id !== it.id && !removed.has(o.id) && o.t > it.t && o.t - newT < 0.45,
       );
       if (!ahead) {
@@ -743,7 +816,11 @@ function tickBelts(s: GameState, ev: SimEvents, idx: Index, dt: number, factor: 
     // points back at this cell (that lane flows into the junction)
     for (const dir of [((belt.dir + 1) % 4) as Dir, ((belt.dir + 3) % 4) as Dir, ((belt.dir + 2) % 4) as Dir]) {
       const [dx, dy] = DIR_VEC[dir] ?? [1, 0];
-      const nb = idx.belts.get(nkey(it.x + dx, it.y + dy));
+      // overflow diversion stays on the item's own layer: a deck item
+      // never drops sideways into the line it is crossing (and a ground
+      // item never climbs sideways onto a bridge)
+      const nb = (it.elev === true ? idx.elevBelts : idx.belts).get(nkey(it.x + dx, it.y + dy));
+      if (!nb && !(idx.buildings.has(nkey(it.x + dx, it.y + dy)) && it.elev !== true)) continue;
       if (nb && nb.dir === ((dir + 2) % 4)) continue;
       if (tryExit(it, dir, newT) === "moved") {
         it.hops = (it.hops ?? 0) + 1;

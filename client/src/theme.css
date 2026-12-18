@@ -105,6 +105,33 @@ body {
   background: #484e57;
 }
 
+/* Selection buttons in panels (production items, recipes, drone pair,
+   station mode): square-ish rectangles with lightly rounded corners,
+   like the yellow report box — never pills. The selected one is yellow
+   with black text, same as that box, so what the player is viewing
+   stands out; the rest stay neutral. */
+.select-btn {
+  border-radius: 0.5rem;
+  border: 2px solid rgba(255, 255, 255, 0.15);
+  background: #33383f;
+  color: rgba(255, 255, 255, 0.85);
+  font-weight: 700;
+}
+.select-btn:active {
+  background: #3f454e;
+}
+.select-btn[aria-pressed="true"] {
+  border-color: rgba(0, 0, 0, 0.65);
+  background: #c9a227;
+  color: #000;
+}
+.select-btn .select-sub {
+  color: rgba(255, 255, 255, 0.6);
+}
+.select-btn[aria-pressed="true"] .select-sub {
+  color: rgba(0, 0, 0, 0.65);
+}
+
 /* BoxFactory title logo decorations */
 @keyframes logo-spin {
   to { transform: rotate(360deg); }

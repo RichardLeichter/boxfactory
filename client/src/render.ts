@@ -38,7 +38,7 @@ export interface Ghost {
   x: number;
   y: number;
   valid: boolean;
-  kind: BuildingKind | "belt" | "belt2" | "belt3" | "belt4" | "pipe" | "rail" | "floor" | "demolish" | "cable";
+  kind: BuildingKind | "belt" | "belt2" | "belt3" | "belt4" | "beltBridge" | "pipe" | "pipeBridge" | "rail" | "floor" | "demolish" | "cable";
   dir: Dir;
   /** small cost/refund pill drawn above the ghost while aiming */
   label?: string;
@@ -55,8 +55,8 @@ export interface BlueprintPreview {
   h: number;
   valid: boolean;
   buildings: Array<{ dx: number; dy: number; kind: BuildingKind; dir: Dir }>;
-  belts: Array<{ dx: number; dy: number; dir: Dir; tier: 1 | 2 | 3 | 4 }>;
-  pipes?: Array<{ dx: number; dy: number }>;
+  belts: Array<{ dx: number; dy: number; dir: Dir; tier: 1 | 2 | 3 | 4; elev?: boolean }>;
+  pipes?: Array<{ dx: number; dy: number; elev?: boolean; dir?: Dir }>;
   floors?: Array<{ dx: number; dy: number }>;
   cables?: Array<{ ax: number; ay: number; bx: number; by: number }>;
   /** legacy flag, always false now: pasting lands directly on release */
@@ -68,6 +68,8 @@ export interface DrawOpts {
   ghost: Ghost | null;
   beltPreview: Belt[] | null;
   pipePreview: Array<{ x: number; y: number }> | null;
+  /** Elevador de cano trace: deck cells with the span direction each */
+  pipeBridgePreview: Array<{ x: number; y: number; dir: Dir }> | null;
   railPreview: Array<{ x: number; y: number }> | null;
   selectedId: number | null;
   showGrid: boolean;
@@ -169,11 +171,11 @@ const TERRAIN_BASE: Record<string, string[]> = {
   snow: ["#eef2f5", "#e6edf2", "#f4f8fa"],
   rock: ["#8d8578", "#837b6c", "#968e7f"],
   water: ["#3f7fbf", "#3977b5"],
-  ironOre: ["#9b9484", "#918a7a"],
-  copperOre: ["#9b9484", "#918a7a"],
-  coal: ["#8a867e", "#807c74"],
-  quartz: ["#9b9484", "#918a7a"],
-  goldOre: ["#9b9484", "#918a7a"],
+  ironOre: ["#938a76", "#887f6c"],
+  copperOre: ["#938a76", "#887f6c"],
+  coal: ["#7f7b72", "#75716a"],
+  quartz: ["#938a76", "#887f6c"],
+  goldOre: ["#938a76", "#887f6c"],
   oil: ["#3a3a40", "#323238"],
   oilLake: ["#232329", "#1d1d23", "#282830"],
   waterWell: ["#4a7a5c", "#437052"],
@@ -380,15 +382,31 @@ function drawTerrainCell(
     }
   }
   if (t === "ironOre" || t === "copperOre" || t === "coal" || t === "quartz" || t === "goldOre" || t === "titaniumOre" || t === "uraniumOre") {
-    const nugget = t === "ironOre" ? "#e3b18c" : t === "copperOre" ? "#e8863f" : t === "quartz" ? "#f2eefc" : t === "goldOre" ? "#ffd94a" : t === "titaniumOre" ? "#e8f2f8" : t === "uraniumOre" ? "#7ee06a" : "#26262b";
-    const nugget2 = t === "ironOre" ? "#c98f5f" : t === "copperOre" ? "#3fb8a6" : t === "quartz" ? "#b8a8f0" : t === "goldOre" ? "#d9a91f" : t === "titaniumOre" ? "#9fd8e8" : t === "uraniumOre" ? "#3a8e2e" : "#3a3a41";
-    const r = size * 0.19;
+    const nugget = t === "ironOre" ? "#eda96e" : t === "copperOre" ? "#f08a3c" : t === "quartz" ? "#f6f2ff" : t === "goldOre" ? "#ffd94a" : t === "titaniumOre" ? "#eef6fb" : t === "uraniumOre" ? "#84e86e" : "#1e1e23";
+    const nugget2 = t === "ironOre" ? "#c97a3f" : t === "copperOre" ? "#35b8a4" : t === "quartz" ? "#a892ec" : t === "goldOre" ? "#d9a91f" : t === "titaniumOre" ? "#8fd0e8" : t === "uraniumOre" ? "#2f8e26" : "#34343c";
+    const r = size * 0.21;
     for (let i = 0; i < 6; i++) {
       const hx = 0.16 + hash(gx * 7 + i, gy * 3) * 0.64;
       const hy = 0.18 + hash(gx * 3, gy * 7 + i) * 0.64;
+      const nx = x + hx * size - r / 2;
+      const ny = y + hy * size - r / 2;
+      // soft drop shadow + pale top face: the nugget lifts off the rock
+      // instead of blending into it (also reads under the night veil)
+      ctx.fillStyle = "rgba(30,24,16,0.38)";
+      ctx.fillRect(nx + r * 0.14, ny + r * 0.16, r, r * 0.85);
       ctx.fillStyle = i % 2 ? nugget2 : nugget;
-      ctx.fillRect(x + hx * size - r / 2, y + hy * size - r / 2, r, r * 0.85);
+      ctx.fillRect(nx, ny, r, r * 0.85);
+      ctx.fillStyle = "rgba(255,255,255,0.32)";
+      ctx.fillRect(nx, ny, r, Math.max(1, r * 0.24));
     }
+    // subtle rim where the vein meets other terrain: the patch edge
+    // stays defined at any zoom without a hard outline
+    ctx.fillStyle = "rgba(42,34,22,0.30)";
+    const rim = Math.max(1.5, size * 0.055);
+    if (terrainAt(gx, gy - 1) !== t) ctx.fillRect(x, y, size + 1, rim);
+    if (terrainAt(gx, gy + 1) !== t) ctx.fillRect(x, y + size - rim, size + 1, rim);
+    if (terrainAt(gx - 1, gy) !== t) ctx.fillRect(x, y, rim, size + 1);
+    if (terrainAt(gx + 1, gy) !== t) ctx.fillRect(x + size - rim, y, rim, size + 1);
   }
   if (t === "tree") {
     const cx = x + size / 2;
@@ -496,7 +514,8 @@ function drawBeltShape(
   }
   // junction overflow exits (mirrors sim routing): side/back belt that
   // does not point back into this cell, or a side/back building that can
-  // absorb items — drawn as a connecting arm + small gold arrow
+  // absorb items — drawn as a plain connecting arm, no indicator mark:
+  // the junction drawing already explains itself
   const overflowDirs: Array<[number, number]> = [];
   if (!preview) {
     for (let d = 0; d < 4; d++) {
@@ -514,9 +533,11 @@ function drawBeltShape(
   const fast = belt.tier >= 2;
   const turbo = belt.tier === 3;
   const hyper = belt.tier === 4;
-  const bodyColor = preview ? "rgba(60,64,72,0.75)" : hyper ? "#3d3348" : turbo ? "#33424a" : fast ? "#4a4038" : "#3c4048";
-  const railColor = preview ? "rgba(255,201,60,0.9)" : hyper ? "#b45ae8" : turbo ? "#2ec4d6" : fast ? "#f08c2e" : "#565b64";
-  const chevronColor = preview ? "#ffc93c" : hyper ? "#e3c2fc" : turbo ? "#a8ecf5" : fast ? "#ffd970" : "#9aa1ab";
+  const bodyColor = preview ? "rgba(60,64,72,0.75)" : hyper ? "#3d3348" : turbo ? "#33424a" : fast ? "#4a4038" : "#343942";
+  const railColor = preview ? "rgba(255,201,60,0.9)" : hyper ? "#b45ae8" : turbo ? "#2ec4d6" : fast ? "#f08c2e" : "#828a95";
+  const chevronColor = preview ? "#ffc93c" : hyper ? "#e3c2fc" : turbo ? "#a8ecf5" : fast ? "#ffd970" : "#c9d1da";
+  // dark edge so the track separates from stone/ore/dirt (and at night)
+  const edgeColor = preview ? "rgba(0,0,0,0.35)" : "rgba(12,14,18,0.55)";
   const speed = hyper ? 6.3 : turbo ? 4.2 : fast ? 2.8 : 1.4;
   const curve = beltCurve(beltMap, belt);
   if (curve) {
@@ -537,6 +558,13 @@ function drawBeltShape(
     ctx.arc(ccx, ccy, rIn, curve.a1, curve.a0, !ccw);
     ctx.closePath();
     ctx.fill();
+    ctx.strokeStyle = edgeColor;
+    ctx.lineWidth = Math.max(1.5, size * 0.045);
+    for (const r of [rIn, rOut]) {
+      ctx.beginPath();
+      ctx.arc(ccx, ccy, r, curve.a0, curve.a1, ccw);
+      ctx.stroke();
+    }
     // rails following the curve
     ctx.strokeStyle = railColor;
     ctx.lineWidth = Math.max(1.5, size * (fast ? 0.08 : 0.05));
@@ -576,6 +604,19 @@ function drawBeltShape(
       else ctx.fillRect(cx - wdt / 2, sy > 0 ? cy : y, wdt, size / 2 + 1);
     }
     ctx.fillRect(cx - size * 0.36, cy - size * 0.36, size * 0.72, size * 0.72);
+    // dark edges along the track sides (junction arms included via sides)
+    ctx.strokeStyle = edgeColor;
+    ctx.lineWidth = Math.max(1.5, size * 0.045);
+    for (const [sx, sy] of sides) {
+      const ex = -sy;
+      const ey = sx;
+      for (const sign of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + ex * sign * size * 0.36, cy + ey * sign * size * 0.36);
+        ctx.lineTo(cx + sx * size * 0.5 + ex * sign * size * 0.36, cy + sy * size * 0.5 + ey * sign * size * 0.36);
+        ctx.stroke();
+      }
+    }
     // rails — tier 2 gets bright orange rails so it reads at a glance
     ctx.strokeStyle = railColor;
     ctx.lineWidth = Math.max(1.5, size * (fast ? 0.08 : 0.05));
@@ -609,20 +650,344 @@ function drawBeltShape(
     if (vx !== 0) ctx.fillRect(vx > 0 ? cx : x, cy - wdt / 2, size / 2 + 1, wdt);
     else ctx.fillRect(cx - wdt / 2, vy > 0 ? cy : y, wdt, size / 2 + 1);
   }
-  // small gold arrows on overflow exits: "items may divert this way"
-  if (overflowDirs.length && size >= 16) {
-    ctx.strokeStyle = "rgba(255,201,60,0.95)";
-    ctx.lineWidth = Math.max(1.8, size * 0.06);
-    for (const [vx, vy] of overflowDirs) {
-      const ax = cx + vx * size * 0.38;
-      const ay = cy + vy * size * 0.38;
-      const qx = -vy;
-      const qy = vx;
+
+}
+
+// ---------- pipes & elevador de carga (raised deck) ----------
+// One coherent voxel-industrial language for every pipe cell: dark
+// outline, steel body, top-left sheen, a glass sight-channel in the
+// middle showing the fluid (colour + fill width + moving flow dashes),
+// flanged joints with bolts at every connection, an arc on curves (like
+// the belts) and a plain bolted hub on T/cross/end cells — no junction
+// indicator marks, the drawing already explains itself. Raised deck pieces (belt/pipe bridge) draw lifted
+// with pillars, a cast shadow and ramps where the span meets the ground.
+
+/** Fluid colours for the sight-channel. Water/oil are the pipe fluids
+ *  today; fuel/acid entries are ready if they ever become pipe fluids. */
+const FLUID_STYLE: Record<string, { core: string; flow: string }> = {
+  water: { core: "#2e7fd6", flow: "#a8dcff" },
+  oil: { core: "#33200f", flow: "#c98a4b" },
+  fuel: { core: "#c73e2e", flow: "#ffb03a" },
+  acid: { core: "#7ac74f", flow: "#d8ffb0" },
+};
+
+/** Building kinds a pipe can join (mirrors the sim's fluid rules). */
+const FLUID_BUILDINGS: ReadonlySet<string> = new Set([
+  "waterPump", "extractor", "tank", "bigTank", "refinery",
+  "hydroGenerator", "oilGenerator", "nuclearReactor",
+]);
+
+type PipeConnKind = "pipe" | "deck" | "ground" | "building" | "preview";
+interface PipeConn { dx: number; dy: number; kind: PipeConnKind }
+
+type PipePath =
+  | { kind: "line"; x1: number; y1: number; x2: number; y2: number }
+  | { kind: "arc"; cx: number; cy: number; r: number; a0: number; a1: number; ccw: boolean };
+
+function strokePipePaths(
+  ctx: CanvasRenderingContext2D,
+  paths: PipePath[],
+  style: string,
+  width: number,
+  ox = 0,
+  oy = 0,
+  dash?: { pattern: number[]; offset: number },
+) {
+  ctx.strokeStyle = style;
+  ctx.lineWidth = width;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  if (dash) {
+    ctx.setLineDash(dash.pattern);
+    ctx.lineDashOffset = dash.offset;
+  }
+  ctx.beginPath();
+  for (const path of paths) {
+    if (path.kind === "line") {
+      ctx.moveTo(path.x1 + ox, path.y1 + oy);
+      ctx.lineTo(path.x2 + ox, path.y2 + oy);
+    } else {
+      ctx.arc(path.cx + ox, path.cy + oy, path.r, path.a0, path.a1, path.ccw);
+    }
+  }
+  ctx.stroke();
+  if (dash) {
+    ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+  }
+}
+
+/** Flanged joint plate at a connection edge, with two bolts up close. */
+function drawFlange(
+  ctx: CanvasRenderingContext2D,
+  ex: number,
+  ey: number,
+  dx: number,
+  dy: number,
+  cell: number,
+  preview: boolean,
+  big = false,
+) {
+  const thick = cell * (big ? 0.17 : 0.13);
+  const wide = cell * (big ? 0.62 : 0.54);
+  ctx.save();
+  ctx.translate(ex, ey);
+  ctx.rotate(Math.atan2(dy, dx));
+  ctx.fillStyle = preview ? "rgba(255,201,60,0.9)" : "#66727f";
+  ctx.fillRect(-thick / 2, -wide / 2, thick, wide);
+  ctx.fillStyle = preview ? "rgba(255,240,190,0.9)" : "#aeb9c4";
+  ctx.fillRect(-thick / 2, -wide / 2, thick, wide * 0.3);
+  ctx.strokeStyle = "rgba(20,26,34,0.75)";
+  ctx.lineWidth = Math.max(1, cell * 0.03);
+  ctx.strokeRect(-thick / 2, -wide / 2, thick, wide);
+  if (cell >= 24 && !preview) {
+    ctx.fillStyle = "#39434e";
+    for (const side of [-1, 1]) {
       ctx.beginPath();
-      ctx.moveTo(ax - vx * size * 0.14 + qx * size * 0.13, ay - vy * size * 0.14 + qy * size * 0.13);
-      ctx.lineTo(ax + vx * size * 0.06, ay + vy * size * 0.06);
-      ctx.lineTo(ax - vx * size * 0.14 - qx * size * 0.13, ay - vy * size * 0.14 - qy * size * 0.13);
-      ctx.stroke();
+      ctx.arc(0, side * wide * 0.34, Math.max(1.3, cell * 0.045), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#c9d4de";
+      ctx.beginPath();
+      ctx.arc(-cell * 0.015, side * wide * 0.34 - cell * 0.015, Math.max(0.7, cell * 0.02), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#39434e";
+    }
+  }
+  ctx.restore();
+}
+
+/** Ramp wedge where a raised span meets the ground (entry/exit): a
+ *  widening apron with chevrons pointing down-slope, out of the deck. */
+function drawDeckRamp(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+  cell: number,
+  preview: boolean,
+) {
+  const px = -dy;
+  const py = dx;
+  const ex = cx + dx * cell * 0.52;
+  const ey = cy + dy * cell * 0.52;
+  ctx.fillStyle = preview ? "rgba(255,201,60,0.55)" : "#7d8894";
+  ctx.beginPath();
+  ctx.moveTo(cx + px * cell * 0.3, cy + py * cell * 0.3);
+  ctx.lineTo(ex + px * cell * 0.46, ey + py * cell * 0.46);
+  ctx.lineTo(ex - px * cell * 0.46, ey - py * cell * 0.46);
+  ctx.lineTo(cx - px * cell * 0.3, cy - py * cell * 0.3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "rgba(20,26,34,0.6)";
+  ctx.lineWidth = Math.max(1, cell * 0.03);
+  ctx.stroke();
+  ctx.strokeStyle = preview ? "#fff3c4" : "#ffd970";
+  ctx.lineWidth = Math.max(1.6, cell * 0.055);
+  ctx.lineCap = "round";
+  for (const f of [0.16, 0.36]) {
+    const bx = cx + dx * cell * f;
+    const by = cy + dy * cell * f;
+    ctx.beginPath();
+    ctx.moveTo(bx - dx * cell * 0.09 + px * cell * 0.2, by - dy * cell * 0.09 + py * cell * 0.2);
+    ctx.lineTo(bx + dx * cell * 0.07, by + dy * cell * 0.07);
+    ctx.lineTo(bx - dx * cell * 0.09 - px * cell * 0.2, by - dy * cell * 0.09 - py * cell * 0.2);
+    ctx.stroke();
+  }
+}
+
+/** Pillars + cast shadow under a raised deck cell. */
+function drawDeckSupports(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  cell: number,
+  dir: Dir,
+  preview: boolean,
+) {
+  const cx = x + cell / 2;
+  const cy = y + cell / 2;
+  const [dx, dy] = DIR_VEC[dir] ?? [1, 0];
+  const px = -dy;
+  const py = dx;
+  // cast shadow on the ground line below, shifted down-right
+  ctx.fillStyle = "rgba(0,0,0,0.32)";
+  ctx.beginPath();
+  ctx.ellipse(cx + cell * 0.1, cy + cell * 0.34, cell * 0.46, cell * 0.17, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (preview) return;
+  for (const side of [-1, 1]) {
+    const lx = cx + px * side * cell * 0.34;
+    const ly = cy + py * side * cell * 0.34;
+    ctx.fillStyle = "#4c565f";
+    ctx.fillRect(lx - cell * 0.07, ly - cell * 0.1, cell * 0.14, cell * 0.42);
+    ctx.fillStyle = "#79858f";
+    ctx.fillRect(lx - cell * 0.07, ly - cell * 0.1, cell * 0.055, cell * 0.42);
+    ctx.strokeStyle = "rgba(20,26,34,0.65)";
+    ctx.lineWidth = Math.max(1, cell * 0.028);
+    ctx.strokeRect(lx - cell * 0.07, ly - cell * 0.1, cell * 0.14, cell * 0.42);
+    // foot pad
+    ctx.fillStyle = "#39434e";
+    ctx.fillRect(lx - cell * 0.13, ly + cell * 0.3, cell * 0.26, cell * 0.09);
+  }
+  // cross brace between the pillars
+  ctx.strokeStyle = "rgba(57,67,78,0.9)";
+  ctx.lineWidth = Math.max(1.6, cell * 0.05);
+  ctx.beginPath();
+  ctx.moveTo(cx - px * cell * 0.34, cy - py * cell * 0.34 + cell * 0.24);
+  ctx.lineTo(cx + px * cell * 0.34, cy + py * cell * 0.34 + cell * 0.24);
+  ctx.stroke();
+}
+
+interface PipeDrawOpts {
+  conns: PipeConn[];
+  /** 0..1 fill of the cell */
+  fill: number;
+  fluid: string | null;
+  preview: boolean;
+  elev: boolean;
+  dir: Dir;
+  time: number;
+  /** world cell coords, for continuous flow phase across cells */
+  wx: number;
+  wy: number;
+  /** flow direction sign along the path (+1 default, -1 reversed) */
+  flowSign: number;
+}
+
+/** One pipe cell, detailed zoom: straight, arc curve, T, cross, end cap. */
+function drawPipeCellShape(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  cell: number,
+  o: PipeDrawOpts,
+) {
+  const cx = x + cell / 2;
+  const cy = y + cell / 2 - (o.elev ? cell * 0.09 : 0);
+  const dirs = o.conns;
+  const isCurve =
+    dirs.length === 2 &&
+    (dirs[0]?.dx ?? 0) * (dirs[1]?.dx ?? 0) + (dirs[0]?.dy ?? 0) * (dirs[1]?.dy ?? 0) === 0;
+  const paths: PipePath[] = [];
+  if (isCurve) {
+    const d0 = dirs[0] ?? { dx: 1, dy: 0 };
+    const d1 = dirs[1] ?? { dx: 0, dy: 1 };
+    const ccx = cx + (d0.dx + d1.dx) * cell * 0.5;
+    const ccy = cy + (d0.dy + d1.dy) * cell * 0.5;
+    const a0 = Math.atan2(cy + d0.dy * cell * 0.5 - ccy, cx + d0.dx * cell * 0.5 - ccx);
+    const a1 = Math.atan2(cy + d1.dy * cell * 0.5 - ccy, cx + d1.dx * cell * 0.5 - ccx);
+    let delta = a1 - a0;
+    while (delta > Math.PI) delta -= Math.PI * 2;
+    while (delta < -Math.PI) delta += Math.PI * 2;
+    paths.push({ kind: "arc", cx: ccx, cy: ccy, r: cell * 0.5, a0, a1, ccw: delta < 0 });
+  } else if (dirs.length === 0) {
+    paths.push({ kind: "line", x1: cx - cell * 0.3, y1: cy, x2: cx + cell * 0.3, y2: cy });
+  } else {
+    for (const d of dirs) {
+      paths.push({
+        kind: "line",
+        x1: cx,
+        y1: cy,
+        x2: cx + d.dx * cell * 0.54,
+        y2: cy + d.dy * cell * 0.54,
+      });
+    }
+  }
+  const detail = cell >= 22;
+  // layered body: shadow, outline, steel, sheen
+  strokePipePaths(ctx, paths, "rgba(0,0,0,0.30)", cell * 0.46, cell * 0.03, cell * (o.elev ? 0.16 : 0.07));
+  strokePipePaths(ctx, paths, o.preview ? "rgba(122,90,10,0.9)" : "#323b45", cell * 0.46);
+  strokePipePaths(
+    ctx, paths,
+    o.preview ? "rgba(255,201,60,0.88)" : o.elev ? "#a3b0bc" : "#93a1ae",
+    cell * 0.38,
+  );
+  if (detail) {
+    strokePipePaths(
+      ctx, paths,
+      o.preview ? "rgba(255,243,196,0.85)" : "rgba(216,228,238,0.8)",
+      cell * 0.18, -cell * 0.055, -cell * 0.07,
+    );
+    // lower shade for the voxel bevel
+    strokePipePaths(ctx, paths, "rgba(40,50,60,0.35)", cell * 0.14, cell * 0.06, cell * 0.085);
+  }
+  // glass sight-channel + fluid + flow
+  const style = o.fluid ? FLUID_STYLE[o.fluid] : undefined;
+  strokePipePaths(ctx, paths, o.preview ? "rgba(90,64,8,0.55)" : "#26313c", cell * 0.235);
+  if (style && o.fill > 0.02 && !o.preview) {
+    const wdt = cell * 0.235 * Math.min(1, 0.3 + o.fill * 0.7);
+    strokePipePaths(ctx, paths, style.core, wdt);
+    if (detail) {
+      const period = cell * 0.38;
+      const phaseCoord = dirs.length === 2 && dirs[0]?.dy !== 0 && dirs[1]?.dy !== 0
+        ? o.wy
+        : dirs.length === 2 && dirs[0]?.dx !== 0 && dirs[1]?.dx !== 0
+          ? o.wx
+          : o.wx + o.wy;
+      const offset = -((o.time * cell * 0.55 * o.flowSign + phaseCoord * cell) % period);
+      strokePipePaths(ctx, paths, style.flow, Math.max(1.6, cell * 0.1), 0, 0, {
+        pattern: [cell * 0.15, cell * 0.23],
+        offset,
+      });
+      // glass glint along the channel
+      strokePipePaths(ctx, paths, "rgba(255,255,255,0.35)", Math.max(1, cell * 0.035), -cell * 0.045, -cell * 0.05);
+    }
+  } else if (!o.preview && detail) {
+    // empty pipe: faint hollow centre so it reads as waiting, not broken
+    strokePipePaths(ctx, paths, "rgba(190,205,218,0.28)", Math.max(1.2, cell * 0.05));
+  }
+  // ramps where the deck meets the ground/building along its axis
+  if (o.elev) {
+    for (const d of dirs) {
+      if (d.kind === "ground" || d.kind === "building") {
+        drawDeckRamp(ctx, cx, cy + cell * 0.09, d.dx, d.dy, cell, o.preview);
+      }
+    }
+  }
+  // flanges at connections (pipe-to-pipe drawn once, from the east/south
+  // cell; building/preview joints always, and bigger at a machine)
+  for (const d of dirs) {
+    const onceOnly = d.kind === "pipe" || d.kind === "deck";
+    if (onceOnly && !(d.dx === 1 || d.dy === 1)) continue;
+    drawFlange(
+      ctx,
+      cx + d.dx * cell * 0.5,
+      cy + d.dy * cell * 0.5,
+      d.dx, d.dy, cell, o.preview,
+      d.kind === "building",
+    );
+  }
+  // hub on junction / end / isolated cells (straight and curve stay clean)
+  const straight =
+    dirs.length === 2 &&
+    (dirs[0]?.dx ?? 0) === -(dirs[1]?.dx ?? 0) &&
+    (dirs[0]?.dy ?? 0) === -(dirs[1]?.dy ?? 0);
+  if (!straight && !isCurve) {
+    const r = cell * (dirs.length >= 3 ? 0.27 : 0.24);
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.beginPath();
+    ctx.arc(cx + cell * 0.03, cy + cell * 0.06, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = o.preview ? "#ffc93c" : o.elev ? "#a3b0bc" : "#93a1ae";
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = o.preview ? "rgba(122,90,10,0.9)" : "#323b45";
+    ctx.lineWidth = Math.max(1.6, cell * 0.045);
+    ctx.stroke();
+    ctx.fillStyle = style && o.fill > 0.02 && !o.preview ? style.core : "#26313c";
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.52, 0, Math.PI * 2);
+    ctx.fill();
+    if (detail && !o.preview) {
+      ctx.fillStyle = "#39434e";
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + Math.PI / 4;
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(a) * r * 0.8, cy + Math.sin(a) * r * 0.8, Math.max(1.2, cell * 0.04), 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
 }
@@ -1109,22 +1474,34 @@ function drawIntakePipe(
     const [dx, dy] = DIR_VEC[dir] ?? [0, 0];
     const ex = cx + dx * size * 0.98;
     const ey = cy + dy * size * 0.98;
-    ctx.lineCap = "round";
-    ctx.strokeStyle = "#8d99a6";
-    ctx.lineWidth = Math.max(3.5, size * 0.2);
+    // same pipe language as the network: outline, steel, sheen, glass
+    // channel with flow dashes running INTO the machine, flanged joint
+    // at the machine wall and a screened intake bell in the lake
+    const path: PipePath[] = [{ kind: "line", x1: cx, y1: cy, x2: ex, y2: ey }];
+    const style = FLUID_STYLE[kind === "water" ? "water" : "oil"] ?? { core: fluid, flow: "#fff" };
+    strokePipePaths(ctx, path, "rgba(0,0,0,0.3)", size * 0.34, size * 0.02, size * 0.05);
+    strokePipePaths(ctx, path, "#323b45", size * 0.34);
+    strokePipePaths(ctx, path, "#93a1ae", size * 0.27);
+    strokePipePaths(ctx, path, "rgba(216,228,238,0.8)", size * 0.12, -size * 0.04, -size * 0.05);
+    strokePipePaths(ctx, path, "#26313c", size * 0.16);
+    strokePipePaths(ctx, path, style.core, size * 0.13);
+    const period = size * 0.3;
+    strokePipePaths(ctx, path, style.flow, Math.max(1.6, size * 0.07), 0, 0, {
+      pattern: [size * 0.11, size * 0.19],
+      // path runs centre->lake; positive offset walks dashes back in
+      offset: (time * size * 0.45) % period,
+    });
+    drawFlange(ctx, cx + dx * size * 0.44, cy + dy * size * 0.44, dx, dy, size, false, true);
+    ctx.fillStyle = "#66727f";
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(ex, ey);
+    ctx.arc(ex, ey, size * 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#323b45";
+    ctx.lineWidth = Math.max(1.4, size * 0.04);
     ctx.stroke();
-    ctx.strokeStyle = fluid;
-    ctx.lineWidth = Math.max(2, size * 0.11);
+    ctx.fillStyle = style.core;
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(ex, ey);
-    ctx.stroke();
-    ctx.fillStyle = "#6e7a88";
-    ctx.beginPath();
-    ctx.arc(ex, ey, size * 0.13, 0, Math.PI * 2);
+    ctx.arc(ex, ey, size * 0.09, 0, Math.PI * 2);
     ctx.fill();
     ripple(ex, ey);
   } else {
@@ -1421,6 +1798,7 @@ function drawBuilding(
     ctx.textBaseline = "middle";
     ctx.fillText("⚡", x + size * 0.82, y + size * 0.2);
   } else if (b.kind === "tank") {
+    // riveted steel drum: bolted rim, fluid disc with a sheen, level ticks
     ctx.fillStyle = "#c7d0d9";
     ctx.beginPath();
     ctx.arc(cx, cy, size * 0.36, 0, Math.PI * 2);
@@ -1428,12 +1806,34 @@ function drawBuilding(
     ctx.strokeStyle = st.trim;
     ctx.lineWidth = Math.max(2, size * 0.05);
     ctx.stroke();
+    ctx.strokeStyle = "rgba(82,92,102,0.65)";
+    ctx.lineWidth = Math.max(1.2, size * 0.03);
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.3, 0, Math.PI * 2);
+    ctx.stroke();
     const fill = Math.max(0, Math.min(1, b.oil / 200));
-    ctx.fillStyle = b.fluid === "water" ? "#2e7fd6" : "#2b1d10";
+    const fluidStyle = b.fluid ? FLUID_STYLE[b.fluid] : undefined;
+    ctx.fillStyle = fluidStyle?.core ?? "#2b1d10";
     ctx.beginPath();
     ctx.arc(cx, cy, size * 0.36 * Math.sqrt(fill), 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    if (fill > 0.04) {
+      ctx.strokeStyle = fluidStyle?.flow ?? "rgba(255,255,255,0.5)";
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = Math.max(1.6, size * 0.045);
+      ctx.beginPath();
+      ctx.arc(cx, cy, size * 0.36 * Math.sqrt(fill) * 0.82, Math.PI * 1.05, Math.PI * 1.55);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = "#525c66";
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 + Math.PI / 8;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * size * 0.335, cy + Math.sin(a) * size * 0.335, Math.max(1.2, size * 0.032), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "rgba(255,255,255,0.85)";
     ctx.font = `bold ${Math.max(9, size * 0.22)}px Verdana, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -1801,15 +2201,32 @@ function drawBuilding(
     ctx.lineWidth = Math.max(2, size * 0.025);
     ctx.stroke();
     const fill = Math.max(0, Math.min(1, b.oil / BIG_TANK_CAPACITY));
-    ctx.fillStyle = b.fluid === "water" ? "#2e7fd6" : "#2b1d10";
+    const fluidStyle = b.fluid ? FLUID_STYLE[b.fluid] : undefined;
+    ctx.fillStyle = fluidStyle?.core ?? "#2b1d10";
     ctx.beginPath();
     ctx.arc(cx, cy, size * 0.4 * Math.sqrt(fill), 0, Math.PI * 2);
     ctx.fill();
+    if (fill > 0.04) {
+      ctx.strokeStyle = fluidStyle?.flow ?? "rgba(255,255,255,0.5)";
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = Math.max(2, size * 0.022);
+      ctx.beginPath();
+      ctx.arc(cx, cy, size * 0.4 * Math.sqrt(fill) * 0.82, Math.PI * 1.05, Math.PI * 1.55);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
     ctx.strokeStyle = "rgba(0,0,0,0.3)";
     ctx.lineWidth = Math.max(1.5, size * 0.018);
     ctx.beginPath();
     ctx.arc(cx, cy, size * 0.3, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.fillStyle = "#525c66";
+    for (let i = 0; i < 12; i++) {
+      const a = (i * Math.PI) / 6 + Math.PI / 12;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * size * 0.375, cy + Math.sin(a) * size * 0.375, Math.max(1.4, size * 0.016), 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.fillStyle = "rgba(255,255,255,0.9)";
     ctx.font = `bold ${Math.max(10, size * 0.11)}px Verdana, sans-serif`;
     ctx.textAlign = "center";
@@ -2273,9 +2690,15 @@ export function drawOverviewStatic(
     }
     ctx.fill();
   };
-  drawDots(s.belts, "rgba(52,56,64,0.95)", dot);
-  drawDots(s.pipes, "rgba(74,163,199,0.85)", dot);
+  drawDots(s.belts.filter((b) => b.elev !== true), "rgba(128,136,146,0.95)", dot);
+  drawDots(s.pipes.filter((pp) => pp.elev !== true && pp.fluid === "water"), "rgba(74,163,199,0.9)", dot);
+  drawDots(s.pipes.filter((pp) => pp.elev !== true && pp.fluid === "oil"), "rgba(201,138,75,0.9)", dot);
+  drawDots(s.pipes.filter((pp) => pp.elev !== true && pp.fluid === null), "rgba(154,164,174,0.8)", dot);
   drawDots(s.rails, "rgba(170,175,182,0.85)", dot);
+  // raised deck (elevador) reads brighter, lifted a hair over the crossing
+  const deckDot = Math.max(1.8, dot * 1.15);
+  drawDots(s.belts.filter((b) => b.elev === true), "rgba(255,217,112,0.95)", deckDot);
+  drawDots(s.pipes.filter((pp) => pp.elev === true), "rgba(168,220,255,0.95)", deckDot);
 
   if (s.cables.length) {
     const byId = new Map(s.buildings.map((b) => [b.id, b]));
@@ -2404,7 +2827,7 @@ export function drawWorld(
     const focus = opts.ghost ?? opts.cursor;
     if (focus) {
       const size = opts.ghost && opts.ghost.kind !== "belt" && opts.ghost.kind !== "belt2" &&
-        opts.ghost.kind !== "belt3" && opts.ghost.kind !== "belt4" && opts.ghost.kind !== "pipe" && opts.ghost.kind !== "rail" &&
+        opts.ghost.kind !== "belt3" && opts.ghost.kind !== "belt4" && opts.ghost.kind !== "beltBridge" && opts.ghost.kind !== "pipe" && opts.ghost.kind !== "pipeBridge" && opts.ghost.kind !== "rail" &&
         opts.ghost.kind !== "floor" && opts.ghost.kind !== "demolish" && opts.ghost.kind !== "cable"
         ? buildingSize(opts.ghost.kind)
         : 1;
@@ -2576,8 +2999,18 @@ export function drawWorld(
     }
   }
 
+  // Layer maps: ground and raised deck (elevador de carga) share cells
+  // at crossings, so every lookup is per layer.
   const beltMap = new Map<number, Belt>();
-  if (!lod || opts.beltPreview) for (const belt of s.belts) beltMap.set(nkey(belt.x, belt.y), belt);
+  const deckBeltMap = new Map<number, Belt>();
+  for (const belt of s.belts) {
+    (belt.elev === true ? deckBeltMap : beltMap).set(nkey(belt.x, belt.y), belt);
+  }
+  const groundPipeMap = new Map<number, (typeof s.pipes)[number]>();
+  const deckPipeMap = new Map<number, (typeof s.pipes)[number]>();
+  for (const pp of s.pipes) {
+    (pp.elev === true ? deckPipeMap : groundPipeMap).set(nkey(pp.x, pp.y), pp);
+  }
   // footprint cells for junction overflow arrows (detailed zoom only)
   const buildingCells = new Map<number, Building>();
   if (beltDetail) {
@@ -2587,30 +3020,42 @@ export function drawWorld(
         for (let dx = 0; dx < size; dx++) buildingCells.set(nkey(b.x + dx, b.y + dy), b);
     }
   }
+  // fluid-machine footprint cells: where a pipe visually joins a machine
+  const fluidBuildingCells = new Map<number, Building>();
+  if (!lod) {
+    for (const b of s.buildings) {
+      if (!FLUID_BUILDINGS.has(b.kind)) continue;
+      const size = buildingSize(b.kind);
+      for (let dy = 0; dy < size; dy++)
+        for (let dx = 0; dx < size; dx++) fluidBuildingCells.set(nkey(b.x + dx, b.y + dy), b);
+    }
+  }
 
-  if (!beltDetail) {
+  const drawBatchedBelts = (belts: Belt[], elev: boolean) => {
     // Batched belt strokes: one path per tier, centre-to-centre segments
     // with round caps — corners read as real curves at any wide zoom,
-    // and thousands of belts cost 8 stroke calls instead of thousands
-    // of rects/chevrons.
-    const tierColors = ["#454a52", "#f08c2e", "#2ec4d6", "#8a4fd0"];
+    // and thousands of belts cost a handful of stroke calls. Deck belts
+    // ride lifted (offset up, pale rails) over the ground line.
+    const tierColors = ["#59616c", "#f08c2e", "#2ec4d6", "#8a4fd0"];
     const segments: Array<Array<[number, number, number, number]>> = [[], [], [], []];
-    for (const belt of s.belts) {
+    for (const belt of belts) {
       if (belt.x < x0 - 1 || belt.x > x1 + 1 || belt.y < y0 - 1 || belt.y > y1 + 1) continue;
       const [bdx, bdy] = DIR_VEC[belt.dir] ?? [1, 0];
       const p = worldToScreen(s, w, h, belt.x + 0.5, belt.y + 0.5);
-      segments[belt.tier - 1]?.push([p.x, p.y, p.x + bdx * cell, p.y + bdy * cell]);
+      const lift = elev ? Math.max(1.5, cell * 0.14) : 0;
+      segments[belt.tier - 1]?.push([p.x, p.y - lift, p.x + bdx * cell, p.y + bdy * cell - lift]);
     }
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-    // whole-map zoom: single pass (the dark under-stroke is sub-pixel)
     const passes = cell < 6 ? 1 : 2;
     for (let pass = 0; pass < passes; pass++) {
-      ctx.lineWidth = Math.max(1.2, cell * (passes === 1 ? 0.7 : pass === 0 ? 0.78 : 0.62));
+      ctx.lineWidth = Math.max(1.2, cell * (passes === 1 ? 0.7 : pass === 0 ? 0.84 : 0.62));
       for (let tier = 1; tier <= 4; tier++) {
         const segs = segments[tier - 1] ?? [];
         if (!segs.length) continue;
-        ctx.strokeStyle = passes === 2 && pass === 0 ? "#2c2f36" : (tierColors[tier - 1] ?? "#454a52");
+        ctx.strokeStyle = passes === 2 && pass === 0
+          ? (elev ? "rgba(0,0,0,0.45)" : "#20232a")
+          : (tierColors[tier - 1] ?? "#59616c");
         ctx.beginPath();
         for (const [ax, ay, bx, by] of segs) {
           ctx.moveTo(ax, ay);
@@ -2619,35 +3064,171 @@ export function drawWorld(
         ctx.stroke();
       }
     }
+    if (elev && cell >= 8) {
+      // pale deck edge so the raised line reads above the crossing
+      ctx.strokeStyle = "rgba(220,232,242,0.75)";
+      ctx.lineWidth = Math.max(1, cell * 0.1);
+      ctx.beginPath();
+      for (const segs of segments) {
+        for (const [ax, ay, bx, by] of segs) {
+          ctx.moveTo(ax, ay - cell * 0.3);
+          ctx.lineTo(bx, by - cell * 0.3);
+        }
+      }
+      ctx.stroke();
+    }
+  };
+
+  if (!beltDetail) {
+    drawBatchedBelts(s.belts.filter((b) => b.elev !== true), false);
   } else {
     for (const belt of s.belts) {
+      if (belt.elev === true) continue; // deck draws after buildings
       if (belt.x < x0 || belt.x > x1 || belt.y < y0 || belt.y > y1) continue;
       const p = worldToScreen(s, w, h, belt.x, belt.y);
       drawBeltShape(ctx, beltMap, belt, p.x, p.y, cell, beltTime, false, buildingCells);
     }
   }
 
-  // oil pipes: grey tube, dark oil core whose thickness shows the fill;
-  // wide zoom batches flat rects by fluid and builds no lookup maps
-  if (lod) {
-    if (s.pipes.length) {
-      const fluidColors: Array<[string, string | null]> = [
-        ["#2e7fd6", "water"],
-        ["#6e4a26", "oil"],
-        ["#9aa4ae", null],
-      ];
-      for (const [color, fluid] of fluidColors) {
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        for (const pp of s.pipes) {
-          if (pp.fluid !== fluid) continue;
-          if (pp.x < x0 || pp.x > x1 || pp.y < y0 || pp.y > y1) continue;
-          const p = worldToScreen(s, w, h, pp.x, pp.y);
-          ctx.rect(p.x + cell * 0.25, p.y + cell * 0.25, Math.max(1.2, cell * 0.5), Math.max(1.2, cell * 0.5));
+  // ---- pipes: refined flanged tubes with a fluid sight-channel ----
+  const pipeConns = (pp: (typeof s.pipes)[number]): PipeConn[] => {
+    const conns: PipeConn[] = [];
+    if (pp.elev === true) {
+      const [dx, dy] = DIR_VEC[pp.dir ?? 0] ?? [1, 0];
+      // ahead along the span (deck), entry from a deck cell pointing in,
+      // and ground/building joins only on the axis (span ends)
+      if (deckPipeMap.has(nkey(pp.x + dx, pp.y + dy))) conns.push({ dx, dy, kind: "deck" });
+      else if (groundPipeMap.has(nkey(pp.x + dx, pp.y + dy))) conns.push({ dx, dy, kind: "ground" });
+      else if (fluidBuildingCells.has(nkey(pp.x + dx, pp.y + dy))) conns.push({ dx, dy, kind: "building" });
+      let entry: PipeConn | null = null;
+      for (let d = 0; d < 4; d++) {
+        const [vx, vy] = DIR_VEC[d] ?? [0, 0];
+        const nb = deckPipeMap.get(nkey(pp.x - vx, pp.y - vy));
+        if (nb && nb.dir === d) entry = { dx: -vx, dy: -vy, kind: "deck" };
+      }
+      if (entry) conns.push(entry);
+      else if (groundPipeMap.has(nkey(pp.x - dx, pp.y - dy))) conns.push({ dx: -dx, dy: -dy, kind: "ground" });
+      else if (fluidBuildingCells.has(nkey(pp.x - dx, pp.y - dy))) conns.push({ dx: -dx, dy: -dy, kind: "building" });
+      return conns;
+    }
+    for (let d = 0; d < 4; d++) {
+      const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+      if (groundPipeMap.has(nkey(pp.x + dx, pp.y + dy))) conns.push({ dx, dy, kind: "pipe" });
+      else if (fluidBuildingCells.has(nkey(pp.x + dx, pp.y + dy))) conns.push({ dx, dy, kind: "building" });
+      else {
+        // a deck span ending on this ground pipe joins from above
+        const deck = deckPipeMap.get(nkey(pp.x + dx, pp.y + dy));
+        if (deck) {
+          const [ddx, ddy] = DIR_VEC[deck.dir ?? 0] ?? [1, 0];
+          if ((pp.x === deck.x + ddx && pp.y === deck.y + ddy) ||
+              (pp.x === deck.x - ddx && pp.y === deck.y - ddy)) {
+            conns.push({ dx, dy, kind: "deck" });
+          }
         }
-        ctx.fill();
       }
     }
+    return conns;
+  };
+  const pipeFlowSign = (pp: (typeof s.pipes)[number], conns: PipeConn[]): number => {
+    // flow runs from fuller to emptier along a straight run; deck spans
+    // flow along their direction; everything else defaults forward
+    if (pp.elev === true) return 1;
+    if (conns.length === 2) {
+      const a = conns[0];
+      const b = conns[1];
+      if (a && b && a.dx === -b.dx && a.dy === -b.dy) {
+        const na = groundPipeMap.get(nkey(pp.x + a.dx, pp.y + a.dy));
+        const nb = groundPipeMap.get(nkey(pp.x + b.dx, pp.y + b.dy));
+        if (na && nb && Math.abs(na.oil - nb.oil) > 0.4) {
+          // path orientation runs west->east / north->south in the
+          // dash phase; sign flips when the fuller side is downstream
+          const downstream = a.dx + a.dy > 0 ? na : nb;
+          const upstream = a.dx + a.dy > 0 ? nb : na;
+          return downstream.oil > upstream.oil ? -1 : 1;
+        }
+      }
+    }
+    return 1;
+  };
+  const drawPipeLayer = (elev: boolean) => {
+    for (const pp of s.pipes) {
+      if ((pp.elev === true) !== elev) continue;
+      if (pp.x < x0 - 1 || pp.x > x1 + 1 || pp.y < y0 - 1 || pp.y > y1 + 1) continue;
+      const p = worldToScreen(s, w, h, pp.x, pp.y);
+      const conns = pipeConns(pp);
+      drawPipeCellShape(ctx, p.x, p.y, cell, {
+        conns,
+        fill: Math.max(0, Math.min(1, pp.oil / 10)),
+        fluid: pp.fluid,
+        preview: false,
+        elev,
+        dir: pp.dir ?? 0,
+        time: opts.time,
+        wx: pp.x,
+        wy: pp.y,
+        flowSign: pipeFlowSign(pp, conns),
+      });
+    }
+  };
+  const drawBatchedPipes = (elev: boolean) => {
+    // wide zoom: batched centre-to-centre strokes grouped by fluid,
+    // dark under-stroke first; deck lifted with a pale top edge
+    const groups = new Map<string, Array<[number, number, number, number]>>();
+    const addSeg = (color: string, ax: number, ay: number, bx: number, by: number) => {
+      const arr = groups.get(color);
+      if (arr) arr.push([ax, ay, bx, by]);
+      else groups.set(color, [[ax, ay, bx, by]]);
+    };
+    const lift = elev ? Math.max(1.5, cell * 0.14) : 0;
+    for (const pp of s.pipes) {
+      if ((pp.elev === true) !== elev) continue;
+      if (pp.x < x0 - 1 || pp.x > x1 + 1 || pp.y < y0 - 1 || pp.y > y1 + 1) continue;
+      const p = worldToScreen(s, w, h, pp.x + 0.5, pp.y + 0.5);
+      const color = pp.fluid === "water" ? "#2e7fd6" : pp.fluid === "oil" ? "#8a5a2e" : "#9aa4ae";
+      let joined = false;
+      if (elev) {
+        const [dx, dy] = DIR_VEC[pp.dir ?? 0] ?? [1, 0];
+        addSeg(color, p.x - dx * cell * 0.5, p.y - dy * cell * 0.5 - lift, p.x + dx * cell * 0.5, p.y + dy * cell * 0.5 - lift);
+        joined = true;
+      } else {
+        for (const [dx, dy] of [[1, 0], [0, 1]] as const) {
+          if (!groundPipeMap.has(nkey(pp.x + dx, pp.y + dy))) continue;
+          addSeg(color, p.x, p.y, p.x + dx * cell, p.y + dy * cell);
+          joined = true;
+        }
+      }
+      if (!joined) addSeg(color, p.x - cell * 0.3, p.y - lift, p.x + cell * 0.3, p.y - lift);
+    }
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    const passes = cell < 6 ? 1 : 2;
+    for (let pass = 0; pass < passes; pass++) {
+      ctx.lineWidth = Math.max(1.2, cell * (passes === 1 ? 0.52 : pass === 0 ? 0.6 : 0.44));
+      for (const [color, segs] of groups) {
+        ctx.strokeStyle = passes === 2 && pass === 0 ? (elev ? "rgba(0,0,0,0.5)" : "#39434e") : color;
+        ctx.beginPath();
+        for (const [ax, ay, bx, by] of segs) {
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(bx, by);
+        }
+        ctx.stroke();
+      }
+    }
+    if (elev && cell >= 8) {
+      ctx.strokeStyle = "rgba(220,232,242,0.8)";
+      ctx.lineWidth = Math.max(1, cell * 0.09);
+      ctx.beginPath();
+      for (const segs of groups.values()) {
+        for (const [ax, ay, bx, by] of segs) {
+          ctx.moveTo(ax, ay - cell * 0.24);
+          ctx.lineTo(bx, by - cell * 0.24);
+        }
+      }
+      ctx.stroke();
+    }
+  };
+  if (lod) {
+    drawBatchedPipes(false);
     if (opts.pipePreview) {
       ctx.fillStyle = "rgba(255,201,60,0.85)";
       ctx.beginPath();
@@ -2657,60 +3238,31 @@ export function drawWorld(
       }
       ctx.fill();
     }
-  } else if (s.pipes.length || opts.pipePreview) {
-    const pipeMap = new Map<number, (typeof s.pipes)[number]>();
-    for (const pp of s.pipes) pipeMap.set(nkey(pp.x, pp.y), pp);
-    const buildingSet = new Set(s.buildings.map((b) => nkey(b.x, b.y)));
-    const drawPipeCell = (px: number, py: number, oil: number, preview: boolean, fluid: string | null = null) => {
-      const p = worldToScreen(s, w, h, px, py);
-      const cxp = p.x + cell / 2;
-      const cyp = p.y + cell / 2;
-      const dirs: Array<[number, number]> = [];
-      for (let d = 0; d < 4; d++) {
-        const [dx, dy] = DIR_VEC[d] ?? [0, 0];
-        if (pipeMap.has(nkey(px + dx, py + dy)) || buildingSet.has(nkey(px + dx, py + dy)) || preview) dirs.push([dx, dy]);
-      }
-      if (!dirs.length) dirs.push([1, 0], [-1, 0]);
-      ctx.lineCap = "round";
-      for (const [dx, dy] of dirs) {
-        ctx.strokeStyle = preview ? "rgba(255,201,60,0.85)" : "#9aa4ae";
-        ctx.lineWidth = cell * 0.34;
-        ctx.beginPath();
-        ctx.moveTo(cxp, cyp);
-        ctx.lineTo(cxp + dx * cell * 0.52, cyp + dy * cell * 0.52);
-        ctx.stroke();
-        if (oil > 0.05) {
-          ctx.strokeStyle = fluid === "water" ? "#2e7fd6" : "#3a2410";
-          ctx.lineWidth = cell * 0.34 * Math.min(1, oil / 10) * 0.8;
-          ctx.beginPath();
-          ctx.moveTo(cxp, cyp);
-          ctx.lineTo(cxp + dx * cell * 0.52, cyp + dy * cell * 0.52);
-          ctx.stroke();
-        }
-      }
-      ctx.fillStyle = preview ? "#ffc93c" : "#7d8894";
-      ctx.beginPath();
-      ctx.arc(cxp, cyp, cell * 0.19, 0, Math.PI * 2);
-      ctx.fill();
-      if (oil > 0.05) {
-        ctx.fillStyle = fluid === "water" ? "#2e7fd6" : "#2b1d10";
-        ctx.beginPath();
-        ctx.arc(cxp, cyp, cell * 0.13 * Math.min(1, oil / 10 + 0.3), 0, Math.PI * 2);
-        ctx.fill();
-      }
-    };
-    for (const pp of s.pipes) {
-      if (pp.x < x0 || pp.x > x1 || pp.y < y0 || pp.y > y1) continue;
-      drawPipeCell(pp.x, pp.y, pp.oil, false, pp.fluid);
-    }
+  } else {
+    drawPipeLayer(false);
     if (opts.pipePreview) {
-      for (const pp of opts.pipePreview) drawPipeCell(pp.x, pp.y, 0, true);
+      const previewSet = new Set(opts.pipePreview.map((c) => nkey(c.x, c.y)));
+      for (const c of opts.pipePreview) {
+        const conns: PipeConn[] = [];
+        for (let d = 0; d < 4; d++) {
+          const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+          if (previewSet.has(nkey(c.x + dx, c.y + dy))) conns.push({ dx, dy, kind: "preview" });
+          else if (groundPipeMap.has(nkey(c.x + dx, c.y + dy))) conns.push({ dx, dy, kind: "pipe" });
+          else if (fluidBuildingCells.has(nkey(c.x + dx, c.y + dy))) conns.push({ dx, dy, kind: "building" });
+        }
+        const p = worldToScreen(s, w, h, c.x, c.y);
+        drawPipeCellShape(ctx, p.x, p.y, cell, {
+          conns, fill: 0, fluid: null, preview: true, elev: false, dir: 0,
+          time: opts.time, wx: c.x, wy: c.y, flowSign: 1,
+        });
+      }
     }
   }
 
-  if (opts.beltPreview) {
+  if (opts.beltPreview && opts.beltPreview.some((b) => b.elev !== true)) {
+    const groundPreview = opts.beltPreview.filter((b) => b.elev !== true);
     if (beltDetail) {
-      for (const belt of opts.beltPreview) {
+      for (const belt of groundPreview) {
         const p = worldToScreen(s, w, h, belt.x, belt.y);
         drawBeltShape(ctx, beltMap, belt, p.x, p.y, cell, opts.time, true);
       }
@@ -2719,7 +3271,7 @@ export function drawWorld(
       ctx.lineWidth = Math.max(1.6, cell * 0.62);
       ctx.lineCap = "round";
       ctx.beginPath();
-      for (const belt of opts.beltPreview) {
+      for (const belt of groundPreview) {
         const [bdx, bdy] = DIR_VEC[belt.dir] ?? [1, 0];
         const p = worldToScreen(s, w, h, belt.x + 0.5, belt.y + 0.5);
         ctx.moveTo(p.x, p.y);
@@ -2729,28 +3281,40 @@ export function drawWorld(
     }
   }
 
-  // belt items: capped + stride-sampled at wide zoom (dots), full shapes
-  // up close; positions follow belt curves
-  if (cell >= 9 && s.items.length) {
+  // belt items per layer: capped + stride-sampled at wide zoom (dots),
+  // full shapes up close; positions follow belt curves; deck items ride
+  // lifted with a soft shadow on the line below
+  const drawBeltItems = (elev: boolean) => {
+    if (cell < 9 || !s.items.length) return;
+    const map = elev ? deckBeltMap : beltMap;
     const stride = Math.max(1, Math.ceil(s.items.length / MAX_ITEMS_DRAWN));
     let seen = 0;
     for (const it of s.items) {
+      if ((it.elev === true) !== elev) continue;
       if (it.x < x0 - 1 || it.x > x1 + 1 || it.y < y0 - 1 || it.y > y1 + 1) continue;
       seen += 1;
       if (stride > 1 && seen % stride !== 0) continue;
-      const belt = beltMap.get(nkey(it.x, it.y));
+      const belt = map.get(nkey(it.x, it.y));
       if (!belt) continue;
-      const pos = beltItemPos(beltMap, belt, it.t);
+      const pos = beltItemPos(map, belt, it.t);
       const p = worldToScreen(s, w, h, pos.x, pos.y);
+      const lift = elev ? cell * 0.1 : 0;
+      if (elev && beltDetail) {
+        ctx.fillStyle = "rgba(0,0,0,0.3)";
+        ctx.beginPath();
+        ctx.ellipse(p.x + cell * 0.06, p.y + cell * 0.3, cell * 0.24, cell * 0.09, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
       if (beltDetail) {
-        drawItemShape(ctx, it.item, p.x, p.y, cell * 0.62);
+        drawItemShape(ctx, it.item, p.x, p.y - lift, cell * 0.62);
       } else {
         const d = Math.max(2, cell * 0.36);
         ctx.fillStyle = ITEM_COLOR[it.item];
-        ctx.fillRect(p.x - d / 2, p.y - d / 2, d, d);
+        ctx.fillRect(p.x - d / 2, p.y - lift - d / 2, d, d);
       }
     }
-  }
+  };
+  drawBeltItems(false);
 
   if (lod) {
     // batched machine blocks grouped by colour: a handful of fills for
@@ -2831,6 +3395,154 @@ export function drawWorld(
       }
     }
   }
+
+  // ---- fluid ports: flanged stub where a pipe joins a machine/tank,
+  // drawn over the building edge so the connection reads at a glance ----
+  if (!lod && s.pipes.length) {
+    for (const pp of s.pipes) {
+      if (pp.x < x0 - 1 || pp.x > x1 + 1 || pp.y < y0 - 1 || pp.y > y1 + 1) continue;
+      const conns = pipeConns(pp);
+      for (const d of conns) {
+        if (d.kind !== "building") continue;
+        const p = worldToScreen(s, w, h, pp.x + 0.5, pp.y + 0.5);
+        const lift = pp.elev === true ? cell * 0.09 : 0;
+        const ex = p.x + d.dx * cell * 0.5;
+        const ey = p.y - lift + d.dy * cell * 0.5;
+        // stub reaching into the machine wall, fluid-coloured when full
+        const style = pp.fluid ? FLUID_STYLE[pp.fluid] : undefined;
+        ctx.strokeStyle = "#323b45";
+        ctx.lineWidth = cell * 0.34;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex + d.dx * cell * 0.22, ey + d.dy * cell * 0.22);
+        ctx.stroke();
+        ctx.strokeStyle = style && pp.oil > 0.05 ? style.core : "#26313c";
+        ctx.lineWidth = cell * 0.17;
+        ctx.beginPath();
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex + d.dx * cell * 0.22, ey + d.dy * cell * 0.22);
+        ctx.stroke();
+        drawFlange(ctx, ex + d.dx * cell * 0.08, ey + d.dy * cell * 0.08, d.dx, d.dy, cell, false, true);
+      }
+    }
+  }
+
+  // ---- raised deck (elevador de carga): belts + pipes over the ground
+  // line, pillars and shadow first, ramps where the span lands ----
+  const deckBelts = s.belts.filter((b) => b.elev === true);
+  const deckPreviewBelts = (opts.beltPreview ?? []).filter((b) => b.elev === true);
+  if (lod) {
+    if (deckBelts.length) drawBatchedBelts(deckBelts, true);
+    drawBatchedPipes(true);
+    if (deckPreviewBelts.length) {
+      ctx.strokeStyle = "rgba(255,201,60,0.9)";
+      ctx.lineWidth = Math.max(1.6, cell * 0.62);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      for (const belt of deckPreviewBelts) {
+        const [bdx, bdy] = DIR_VEC[belt.dir] ?? [1, 0];
+        const p = worldToScreen(s, w, h, belt.x + 0.5, belt.y + 0.5);
+        ctx.moveTo(p.x, p.y - cell * 0.14);
+        ctx.lineTo(p.x + bdx * cell, p.y + bdy * cell - cell * 0.14);
+      }
+      ctx.stroke();
+    }
+    if (opts.pipeBridgePreview) {
+      ctx.strokeStyle = "rgba(255,201,60,0.9)";
+      ctx.lineWidth = Math.max(1.6, cell * 0.5);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      for (const c of opts.pipeBridgePreview) {
+        const [ddx, ddy] = DIR_VEC[c.dir] ?? [1, 0];
+        const p = worldToScreen(s, w, h, c.x + 0.5, c.y + 0.5);
+        ctx.moveTo(p.x - ddx * cell * 0.5, p.y - ddy * cell * 0.5 - cell * 0.14);
+        ctx.lineTo(p.x + ddx * cell * 0.5, p.y + ddy * cell * 0.5 - cell * 0.14);
+      }
+      ctx.stroke();
+    }
+  } else {
+    // supports under every deck cell (belt + pipe), then the decks
+    for (const belt of deckBelts) {
+      if (belt.x < x0 - 1 || belt.x > x1 + 1 || belt.y < y0 - 1 || belt.y > y1 + 1) continue;
+      const p = worldToScreen(s, w, h, belt.x, belt.y);
+      drawDeckSupports(ctx, p.x, p.y, cell, belt.dir, false);
+    }
+    for (const pp of s.pipes) {
+      if (pp.elev !== true) continue;
+      if (pp.x < x0 - 1 || pp.x > x1 + 1 || pp.y < y0 - 1 || pp.y > y1 + 1) continue;
+      const p = worldToScreen(s, w, h, pp.x, pp.y);
+      drawDeckSupports(ctx, p.x, p.y, cell, pp.dir ?? 0, false);
+    }
+    for (const belt of deckBelts) {
+      if (belt.x < x0 - 1 || belt.x > x1 + 1 || belt.y < y0 - 1 || belt.y > y1 + 1) continue;
+      const p = worldToScreen(s, w, h, belt.x, belt.y);
+      const cxp = p.x + cell / 2;
+      const cyp = p.y + cell / 2;
+      // ramps: entry side (no deck belt feeding in) and exit side
+      // (front neighbour is not deck) slope down to the ground line
+      let hasDeckInput = false;
+      for (let d = 0; d < 4; d++) {
+        const [vx, vy] = DIR_VEC[d] ?? [0, 0];
+        const nb = deckBeltMap.get(nkey(belt.x - vx, belt.y - vy));
+        if (nb && nb.dir === d) hasDeckInput = true;
+      }
+      const [bdx, bdy] = DIR_VEC[belt.dir] ?? [1, 0];
+      if (!hasDeckInput) drawDeckRamp(ctx, cxp, cyp, -bdx, -bdy, cell, false);
+      if (!deckBeltMap.has(nkey(belt.x + bdx, belt.y + bdy))) {
+        drawDeckRamp(ctx, cxp, cyp, bdx, bdy, cell, false);
+      }
+      // lifted belt shape with pale side rails
+      ctx.save();
+      ctx.translate(0, -cell * 0.1);
+      drawBeltShape(ctx, deckBeltMap, belt, p.x, p.y, cell, beltTime, false);
+      ctx.restore();
+      const px = -bdy;
+      const py = bdx;
+      ctx.strokeStyle = "rgba(220,232,242,0.85)";
+      ctx.lineWidth = Math.max(1.4, cell * 0.045);
+      ctx.lineCap = "round";
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(cxp - bdx * cell * 0.5 + px * side * cell * 0.42, cyp - cell * 0.1 - bdy * cell * 0.5 + py * side * cell * 0.42);
+        ctx.lineTo(cxp + bdx * cell * 0.5 + px * side * cell * 0.42, cyp - cell * 0.1 + bdy * cell * 0.5 + py * side * cell * 0.42);
+        ctx.stroke();
+      }
+    }
+    drawPipeLayer(true);
+    // deck previews (belt bridge trace + pipe bridge trace)
+    for (const belt of deckPreviewBelts) {
+      const p = worldToScreen(s, w, h, belt.x, belt.y);
+      drawDeckSupports(ctx, p.x, p.y, cell, belt.dir, true);
+      ctx.save();
+      ctx.translate(0, -cell * 0.1);
+      const previewMap = new Map(deckPreviewBelts.map((b) => [nkey(b.x, b.y), b]));
+      drawBeltShape(ctx, previewMap, belt, p.x, p.y, cell, opts.time, true);
+      ctx.restore();
+    }
+    if (opts.pipeBridgePreview) {
+      const previewSet = new Set(opts.pipeBridgePreview.map((c) => nkey(c.x, c.y)));
+      for (const c of opts.pipeBridgePreview) {
+        const p = worldToScreen(s, w, h, c.x, c.y);
+        drawDeckSupports(ctx, p.x, p.y, cell, c.dir, true);
+        const [ddx, ddy] = DIR_VEC[c.dir] ?? [1, 0];
+        const conns: PipeConn[] = [];
+        if (previewSet.has(nkey(c.x + ddx, c.y + ddy))) conns.push({ dx: ddx, dy: ddy, kind: "preview" });
+        else if (groundPipeMap.has(nkey(c.x + ddx, c.y + ddy))) conns.push({ dx: ddx, dy: ddy, kind: "ground" });
+        else if (fluidBuildingCells.has(nkey(c.x + ddx, c.y + ddy))) conns.push({ dx: ddx, dy: ddy, kind: "building" });
+        else conns.push({ dx: ddx, dy: ddy, kind: "preview" });
+        if (previewSet.has(nkey(c.x - ddx, c.y - ddy))) conns.push({ dx: -ddx, dy: -ddy, kind: "preview" });
+        else if (groundPipeMap.has(nkey(c.x - ddx, c.y - ddy))) conns.push({ dx: -ddx, dy: -ddy, kind: "ground" });
+        else if (fluidBuildingCells.has(nkey(c.x - ddx, c.y - ddy))) conns.push({ dx: -ddx, dy: -ddy, kind: "building" });
+        else conns.push({ dx: -ddx, dy: -ddy, kind: "preview" });
+        drawPipeCellShape(ctx, p.x, p.y, cell, {
+          conns, fill: 0, fluid: null, preview: true, elev: true, dir: c.dir,
+          time: opts.time, wx: c.x, wy: c.y, flowSign: 1,
+        });
+      }
+    }
+  }
+  drawBeltItems(true);
 
   // power cables: thin sagging lines overhead; faint gold when the network
   // is generating, hairline at wide zoom so the factory stays readable
@@ -3217,18 +3929,55 @@ export function drawWorld(
       ctx.strokeRect(p.x - m, p.y - m, bp.w * cell + m * 2, bp.h * cell + m * 2);
     }
     ctx.globalAlpha = 0.8;
+    const bpBeltMap = new Map<number, Belt>();
+    const bpDeckMap = new Map<number, Belt>();
+    for (const belt of bp.belts) {
+      const placedBelt: Belt = {
+        x: bp.x + belt.dx, y: bp.y + belt.dy, dir: belt.dir, tier: belt.tier,
+        elev: belt.elev === true ? true : undefined,
+      };
+      (belt.elev === true ? bpDeckMap : bpBeltMap).set(nkey(placedBelt.x, placedBelt.y), placedBelt);
+    }
     for (const belt of bp.belts) {
       const bpPos = worldToScreen(s, w, h, bp.x + belt.dx, bp.y + belt.dy);
-      drawBeltShape(
-        ctx,
-        beltMap,
-        { x: bp.x + belt.dx, y: bp.y + belt.dy, dir: belt.dir, tier: belt.tier },
-        bpPos.x,
-        bpPos.y,
-        cell,
-        opts.time,
-        true,
-      );
+      const placedBelt: Belt = {
+        x: bp.x + belt.dx, y: bp.y + belt.dy, dir: belt.dir, tier: belt.tier,
+        elev: belt.elev === true ? true : undefined,
+      };
+      if (belt.elev === true) {
+        drawDeckSupports(ctx, bpPos.x, bpPos.y, cell, belt.dir, true);
+        ctx.save();
+        ctx.translate(0, -cell * 0.1);
+        drawBeltShape(ctx, bpDeckMap, placedBelt, bpPos.x, bpPos.y, cell, opts.time, true);
+        ctx.restore();
+      } else {
+        drawBeltShape(ctx, bpBeltMap, placedBelt, bpPos.x, bpPos.y, cell, opts.time, true);
+      }
+    }
+    if (bp.pipes?.length) {
+      const bpPipeSet = new Set(bp.pipes.filter((pp) => pp.elev !== true).map((pp) => nkey(bp.x + pp.dx, bp.y + pp.dy)));
+      const bpDeckPipeSet = new Set(bp.pipes.filter((pp) => pp.elev === true).map((pp) => nkey(bp.x + pp.dx, bp.y + pp.dy)));
+      for (const pp of bp.pipes) {
+        const wx = bp.x + pp.dx;
+        const wy = bp.y + pp.dy;
+        const bpPos = worldToScreen(s, w, h, wx, wy);
+        const conns: PipeConn[] = [];
+        if (pp.elev === true) {
+          drawDeckSupports(ctx, bpPos.x, bpPos.y, cell, pp.dir ?? 0, true);
+          const [ddx, ddy] = DIR_VEC[pp.dir ?? 0] ?? [1, 0];
+          conns.push({ dx: ddx, dy: ddy, kind: bpDeckPipeSet.has(nkey(wx + ddx, wy + ddy)) ? "preview" : "ground" });
+          conns.push({ dx: -ddx, dy: -ddy, kind: bpDeckPipeSet.has(nkey(wx - ddx, wy - ddy)) ? "preview" : "ground" });
+        } else {
+          for (let d = 0; d < 4; d++) {
+            const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+            if (bpPipeSet.has(nkey(wx + dx, wy + dy))) conns.push({ dx, dy, kind: "preview" });
+          }
+        }
+        drawPipeCellShape(ctx, bpPos.x, bpPos.y, cell, {
+          conns, fill: 0, fluid: null, preview: true, elev: pp.elev === true,
+          dir: pp.dir ?? 0, time: opts.time, wx, wy, flowSign: 1,
+        });
+      }
     }
     for (const b of bp.buildings) {
       const bpPos = worldToScreen(s, w, h, bp.x + b.dx, bp.y + b.dy);
@@ -3271,7 +4020,7 @@ export function drawWorld(
   if (opts.ghost) {
     const g = opts.ghost;
     const p = worldToScreen(s, w, h, g.x, g.y);
-    const ghostSize = g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "pipe" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable"
+    const ghostSize = g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "beltBridge" && g.kind !== "pipe" && g.kind !== "pipeBridge" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable"
       ? buildingSize(g.kind)
       : 1;
     ctx.fillStyle = g.valid ? "rgba(80,220,90,0.35)" : "rgba(229,72,77,0.45)";
@@ -3294,7 +4043,31 @@ export function drawWorld(
         ctx.fill();
       }
     }
-    if (ghostSize >= 1 && g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "pipe" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable" && !lod) {
+    if (!lod && (g.kind === "pipe" || g.kind === "pipeBridge")) {
+      const [gdx, gdy] = DIR_VEC[g.dir] ?? [1, 0];
+      if (g.kind === "pipeBridge") drawDeckSupports(ctx, p.x, p.y, cell, g.dir, true);
+      drawPipeCellShape(ctx, p.x, p.y, cell, {
+        conns: [
+          { dx: gdx, dy: gdy, kind: "preview" },
+          { dx: -gdx, dy: -gdy, kind: "preview" },
+        ],
+        fill: 0, fluid: null, preview: true, elev: g.kind === "pipeBridge",
+        dir: g.dir, time: opts.time, wx: g.x, wy: g.y, flowSign: 1,
+      });
+    }
+    if (!lod && g.kind === "beltBridge") {
+      drawDeckSupports(ctx, p.x, p.y, cell, g.dir, true);
+      ctx.save();
+      ctx.translate(0, -cell * 0.1);
+      drawBeltShape(
+        ctx,
+        new Map([[nkey(g.x, g.y), { x: g.x, y: g.y, dir: g.dir, tier: 1, elev: true }]]),
+        { x: g.x, y: g.y, dir: g.dir, tier: 1, elev: true },
+        p.x, p.y, cell, opts.time, true,
+      );
+      ctx.restore();
+    }
+    if (ghostSize >= 1 && g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "beltBridge" && g.kind !== "pipe" && g.kind !== "pipeBridge" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable" && !lod) {
       ctx.globalAlpha = 0.75;
       drawBuilding(
         ctx,
@@ -3344,8 +4117,8 @@ export function drawWorld(
   if (opts.ghost?.label && cell >= 13) {
     const g = opts.ghost;
     const label = g.label ?? "";
-    const size = g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" &&
-      g.kind !== "pipe" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable"
+    const size = g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "beltBridge" &&
+      g.kind !== "pipe" && g.kind !== "pipeBridge" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable"
       ? buildingSize(g.kind)
       : 1;
     const p = worldToScreen(s, w, h, g.x + size / 2, g.y);
