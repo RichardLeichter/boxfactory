@@ -34,7 +34,6 @@ ITEM_GROUP_LABEL,
 ITEM_LABEL,
 ITEM_SHORT,
 LEVELS,
-LEVEL2_RECIPES,
 MISSIONS,
 PIPE_BRIDGE_COST,
 PIPE_COST,
@@ -77,6 +76,7 @@ extractorTierUnlockLevel,
 fluidGeneratorAtSource,
 generatorMw,
 generatorOutputMw,
+hasSwitch,
 generatorYieldMultiplier,
 isGeneratorKind,
 yieldPercentText,
@@ -215,7 +215,7 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   cable: { label: "Cabo de energia", short: "Cabo", tip: "Arraste de um poste/gerador a outro (ou toque nos dois; D-pad: ✓ nos dois). Alcance 8 células no poste comum, 14 no grande." },
   silo: { label: "Silo grande", short: "Silo", tip: "2×2, guarda até 5.000 itens que chegam por esteira e devolve pela seta de saída. O estoque dele paga construções." },
   bigTank: { label: "Tanque grande", short: "Tanq.+", tip: "2×2, guarda até 2.000 de água ou petróleo. Canos enchem e esvaziam por qualquer lado." },
-  chest: { label: "Baú de armazenamento", short: "Baú", tip: "Baú local: guarda o que chega por esteira, aqui neste lugar. O estoque também paga construções. Para concentrar, despeje os baús numa Central." },
+  chest: { label: "Baú de armazenamento", short: "Baú", tip: "Baú local: guarda o que chega por esteira, aqui neste lugar. Se uma esteira sair do baú até uma máquina, ela puxa os itens do baú — só o que a receita aceita. O estoque também paga construções." },
   belt: { label: "Esteira", short: "Esteira", tip: "Arraste traçando o caminho, com curvas: 1 item/s. Solte para construir." },
   belt2: { label: "Esteira nível 2", short: "Esteira N2", tip: "2,5 itens/s, trilhos laranja. Arraste sobre esteiras antigas para melhorar." },
   splitter: { label: "Divisor de esteira", short: "Divisor", tip: "Entra por trás, sai repartido para frente, esquerda e direita. Gire com o botão Girar." },
@@ -1581,7 +1581,7 @@ export function App() {
       overviewDrawnRef.current = "";
       const tier = (toolRef.current === "belt4" ? 4 : toolRef.current === "belt3" ? 3 : toolRef.current === "belt2" ? 2 : 1) as 1 | 2 | 3 | 4;
       const preview = beltPathRef.current.length
-        ? pathToBelts(beltPathRef.current, dirRef.current, beltEndRef.current, tier, toolRef.current === "beltBridge")
+        ? aimSingleBelt(s, pathToBelts(beltPathRef.current, dirRef.current, beltEndRef.current, tier, toolRef.current === "beltBridge"))
         : null;
       const pipePreview = pipePathRef.current.length && toolRef.current === "pipe" ? [...pipePathRef.current] : null;
       const pipeBridgePreview = pipePathRef.current.length && toolRef.current === "pipeBridge"
@@ -3026,7 +3026,7 @@ export function App() {
     const s = gameRef.current;
     const bridge = toolRef.current === "beltBridge";
     const tier = (toolRef.current === "belt4" ? 4 : toolRef.current === "belt3" ? 3 : toolRef.current === "belt2" ? 2 : 1) as 1 | 2 | 3 | 4;
-    const belts = pathToBelts(beltPathRef.current, dirRef.current, beltEndRef.current, tier, bridge);
+    const belts = aimSingleBelt(s, pathToBelts(beltPathRef.current, dirRef.current, beltEndRef.current, tier, bridge));
     const anchor = belts[belts.length - 1];
     beltPathRef.current = [];
     beltEndRef.current = null;
@@ -5464,7 +5464,7 @@ export function App() {
             Carregando seu mundo…
           </div>
         )}
-        <div className={`ui-scale absolute left-2 top-2 flex-col gap-1.5 ${s.mapMaximized ? "hidden" : "flex"}`}>
+        <div className={`ui-scale absolute left-2 top-2 flex-col gap-1.5 ${s.mapMaximized || showTitle ? "hidden" : "flex"}`}>
           <button
             type="button"
             aria-label={sideMenuOpen ? "Minimizar menu lateral do mapa" : "Mostrar menu lateral do mapa: zoom, ver tudo, base e tela cheia"}
@@ -5535,7 +5535,7 @@ export function App() {
         )}
 
         <div
-          className={`ui-scale absolute right-2 top-2 rounded-lg border-2 border-black/65 bg-[#2b2f36]/92 px-2 py-1 text-[11px] font-bold shadow-lg ${s.mapMaximized ? "hidden" : ""}`}
+          className={`ui-scale absolute right-2 top-2 rounded-lg border-2 border-black/65 bg-[#2b2f36]/92 px-2 py-1 text-[11px] font-bold shadow-lg ${s.mapMaximized || showTitle ? "hidden" : ""}`}
           role="status"
           aria-label={`${night ? "Noite" : "Dia"} · ${biome} · nível ${s.level}, ${levelDef(s.level).name}${s.weatherOn && s.weather.kind === "rain" ? " · chuva leve" : s.weatherOn && s.weather.kind === "wind" ? " · vento" : ""}${s.creative ? " · modo criativo ativo" : ""}`}
         >
@@ -5700,15 +5700,35 @@ export function App() {
                     : ""}
                 </h2>
                 <p className="text-[12px] capitalize text-white/65">
-                  Estado: <span className={selected.state === "sem ligação" ? "font-bold text-[#f5a54a]" : selected.state.includes("sem") || selected.state.includes("bloquead") ? "font-bold text-[#ff8589]" : "font-bold text-[#8fe388]"}>{selected.state}</span>
+                  Estado: <span className={selected.off ? "font-bold text-white/60" : selected.state === "sem ligação" ? "font-bold text-[#f5a54a]" : selected.state.includes("sem") || selected.state.includes("bloquead") ? "font-bold text-[#ff8589]" : "font-bold text-[#8fe388]"}>{selected.off ? "desligada" : selected.state}</span>
                   {ROTATABLE_KINDS.includes(selected.kind) ? ` · saída para ${DIR_NAMES[selected.dir]}` : ""}
                 </p>
               </div>
               <button type="button" aria-label="Fechar painel" onClick={() => setSelected(null)} className="hud-btn shrink-0">✕</button>
             </div>
             <p className="mt-1 text-[12.5px] leading-snug text-white/75">{BUILDING_DESC[selected.kind]}</p>
-            {(ROTATABLE_KINDS.includes(selected.kind) || COPYABLE_KINDS.includes(selected.kind)) && (
+            {(ROTATABLE_KINDS.includes(selected.kind) || COPYABLE_KINDS.includes(selected.kind) || hasSwitch(selected.kind)) && (
               <div className="mt-2.5 flex flex-wrap gap-2">
+                {hasSwitch(selected.kind) && (
+                  <button
+                    type="button"
+                    aria-label={selected.off ? `Ligar ${BUILDING_LABEL[selected.kind]}` : `Desligar ${BUILDING_LABEL[selected.kind]}`}
+                    aria-pressed={!selected.off}
+                    onClick={() => {
+                      selected.off = !selected.off;
+                      if (selected.off) selected.state = "desligada";
+                      gameAudio.select();
+                      showToast(selected.off
+                        ? `⏻ ${BUILDING_LABEL[selected.kind]} desligada: não produz, não consome energia nem puxa itens. O que está dentro fica guardado.`
+                        : `⏻ ${BUILDING_LABEL[selected.kind]} ligada: retoma de onde parou.`);
+                      saveSoon();
+                      setUiTick((v) => v + 1);
+                    }}
+                    className="select-btn px-3 py-1.5 text-[13px]"
+                  >
+                    ⏻ {selected.off ? "Desligada" : "Ligada"}
+                  </button>
+                )}
                 {ROTATABLE_KINDS.includes(selected.kind) && (
                   <button
                     type="button"
@@ -5765,8 +5785,8 @@ export function App() {
               const out = generatorOutputMw(s, selected) * mult;
               const max = generatorMw(selected.kind);
               const atSource = fluidGeneratorAtSource(selected);
-              const reason =
-                selected.kind === "hydroGenerator" ? "sem água — coloque na margem/dentro do lago ou no poço, ou ligue canos de uma bomba"
+              const reason = selected.off ? "desligado no interruptor — ligue no painel para voltar a gerar"
+                : selected.kind === "hydroGenerator" ? "sem água — coloque na margem/dentro do lago ou no poço, ou ligue canos de uma bomba"
                 : selected.kind === "oilGenerator" ? "sem petróleo — coloque na margem/dentro do lago ou no poço, ou ligue canos de um extrator"
                 : selected.kind === "generator" ? "sem combustível (carvão) — a mineradora tira do nó e ele chega por esteira, pelo baú (robô leva) ou pelo botão + abaixo"
                 : selected.kind === "fuelGenerator" ? "sem combustível refinado — entregue por esteira, pelo baú (robô leva) ou pelo botão + abaixo"
@@ -5815,7 +5835,6 @@ export function App() {
                       if (selected.recipe === r.out) return true; // never take a set recipe away
                       const gate = RECIPE_GATE[r.out];
                       if (gate && !hasResearch(s, gate)) return false;
-                      if (LEVEL2_RECIPES.includes(r.out) && s.level < 2 && !s.creative) return false;
                       return true;
                     })
                     .map((r) => (
@@ -5832,8 +5851,8 @@ export function App() {
                       </button>
                     ))}
                 </div>
-                {selected.kind === "constructor" && s.level < 2 && !s.creative && (
-                  <p className="mt-1.5 text-[12px] text-[#ffd970]">Placa reforçada destrava no nível 2; cabo, motor e estrutura pedem borracha do petróleo (nível 3).</p>
+                {selected.kind === "constructor" && !s.creative && (
+                  <p className="mt-1.5 text-[12px] text-[#ffd970]">Cabo, motor e estrutura pedem borracha do petróleo (pesquisa Petróleo).</p>
                 )}
               </div>
             )}
@@ -6148,6 +6167,13 @@ export function App() {
                       ? ` · rede de centrais: ${centralTotal(s)} itens em ${centrals.length} central(is)`
                       : " · nenhuma central no mapa ainda (aba Máquinas, nível 2)"}
                   </p>
+                  <p className="mt-1 text-[12px] leading-snug text-white/65">
+                    {selected.state === "alimentando a esteira"
+                      ? "➔ Alimentando a esteira: a máquina no fim da linha está puxando itens deste baú."
+                      : selected.state === "saída aguardando a máquina"
+                        ? "➔ Esteira de saída ligada, aguardando: a máquina está cheia ou não aceita o que há no baú."
+                        : "Ligue uma esteira saindo deste baú até uma máquina e ela puxa os itens guardados — só os que a receita aceita."}
+                  </p>
                   {centrals.length > 0 && here > 0 ? (
                     <button
                       type="button"
@@ -6188,10 +6214,10 @@ export function App() {
               return (
                 <div className="mt-2">
                   <div className="h-2.5 overflow-hidden rounded bg-black/50" aria-label="Geração solar atual">
-                    <div className="h-full bg-[#ffd94a] transition-all" style={{ width: `${Math.round(solarFactor(s) * mult * 100)}%` }} />
+                    <div className="h-full bg-[#ffd94a] transition-all" style={{ width: `${selected.off ? 0 : Math.round(solarFactor(s) * mult * 100)}%` }} />
                   </div>
                   <p className="mt-1 font-mono text-[12.5px] text-white/75">
-                    Gerando agora: {Math.round(SOLAR_PEAK_MW * solarFactor(s) * mult * 10) / 10} MW de {Math.round(SOLAR_PEAK_MW * mult * 10) / 10} MW (pico ao meio-dia)
+                    {selected.off ? "Desligado no interruptor: gerando 0 MW. " : ""}Gerando agora: {selected.off ? 0 : Math.round(SOLAR_PEAK_MW * solarFactor(s) * mult * 10) / 10} MW de {Math.round(SOLAR_PEAK_MW * mult * 10) / 10} MW (pico ao meio-dia)
                     {y && mult < 1 ? ` · rendimento ${yieldPercentText(mult)} — é o ${y.rank}º painel (os 3 primeiros geram 100%; cada extra, metade do anterior)` : ""}
                     {night ? " · noite: volta ao amanhecer" : s.weatherOn && s.weather.kind === "rain" ? " · chuva reduz um pouco" : ""}
                     {" "}· baterias guardam o excedente para a noite
@@ -6622,6 +6648,25 @@ export function App() {
                   Copiar
                 </button>
               )}
+              {hasSwitch(optionsBuilding.kind) && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-label={optionsBuilding.off ? `Ligar ${BUILDING_LABEL[optionsBuilding.kind]}` : `Desligar ${BUILDING_LABEL[optionsBuilding.kind]}`}
+                  aria-pressed={!optionsBuilding.off}
+                  onClick={() => {
+                    optionsBuilding.off = !optionsBuilding.off;
+                    if (optionsBuilding.off) optionsBuilding.state = "desligada";
+                    gameAudio.select();
+                    saveSoon();
+                    setUiTick((v) => v + 1);
+                  }}
+                  className={`flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg border-2 px-1 py-1 text-[11px] font-bold ${optionsBuilding.off ? "border-white/15 bg-[#33383f] active:bg-[#3f454e]" : "border-black/65 bg-[#c9a227] text-black active:bg-[#dbb52e]"}`}
+                >
+                  <span aria-hidden className="text-[15px] leading-none">⏻</span>
+                  {optionsBuilding.off ? "Desligada" : "Ligada"}
+                </button>
+              )}
               <button
                 type="button"
                 role="menuitem"
@@ -6713,7 +6758,7 @@ export function App() {
           </div>
         )}
 
-        <div className={`absolute right-2 top-12 z-20 flex-col items-end gap-1.5 ${s.mapMaximized ? "hidden" : "flex"}`}>
+        <div className={`absolute right-2 top-12 z-20 flex-col items-end gap-1.5 ${s.mapMaximized || showTitle ? "hidden" : "flex"}`}>
           {stuckMachines.length > 0 && (
             <button
               type="button"
@@ -8084,6 +8129,7 @@ export function App() {
                 <li>Demolir devolve <b>100% do custo</b> e o conteúdo guardado. Errou? <b>↩ Desfazer</b> volta as últimas edições em sequência (até 30: construir, demolir, mover, colar blueprint), uma por toque.</li>
                 <li><b>Blueprint</b> (aba Editar): arraste um retângulo sobre um pedaço pronto — máquinas, esteiras, canos, trilhos, postes e cabos, com receitas e ajustes — e cole repetido onde quiser, girando antes. O aviso mostra o custo somado (grátis no Criativo) e a prévia fica vermelha onde não cabe.</li>
                 <li><b>📋 Copiar receita</b> no painel (ou segurar → Copiar): toque noutra máquina igual e ela recebe a mesma receita e ajustes, módulo incluso.</li>
+                <li><b>⏻ Interruptor</b> no painel de cada máquina de produção e gerador: desligada não produz, não consome nem gera energia e não puxa itens — o que está dentro fica guardado e ligar retoma de onde parou. Baús, esteiras, divisores, baterias e postes não têm interruptor.</li>
               </ul>
             </section>
 
@@ -8155,7 +8201,7 @@ export function App() {
                 <li><b>Elevador de carga</b> (nível 2, aba Transporte) e <b>elevador de cano</b> (aba Fluidos, com a pesquisa de fluidos): arraste por cima de outra esteira, cano ou trilho para cruzar <b>sem misturar</b> — sobe numa ponta, desce na outra.</li>
                 <li><b>Canos</b> levam água ou petróleo (nunca misturam) para tanques e refinaria — e podem passar <b>sobre o lago</b>. A <b>bomba</b> fica na margem ou dentro do lago azul e o <b>extrator</b> na margem ou dentro do lago preto de petróleo; encoste um cano neles até um tanque ou máquina.</li>
                 <li><b>Drone</b> voa com itens entre estações do <b>mesmo par</b>: nomeie o par no painel da estação (A com A, B com B, ou um nome seu, tipo “Minério”) e ele só se comunica com a parceira.</li>
-                <li><b>Baú</b> é local. <b>Central de estoque</b> (nível 2): todas as centrais se comunicam e compartilham o mesmo estoque — acesse de qualquer central, mesmo longe. No painel dela dá para <b>despejar todos os baús</b> na rede, retirar itens e ligar a <b>saída pela seta</b> para alimentar esteiras com o estoque compartilhado.</li>
+                <li><b>Baú</b> é local e alimenta máquinas: ligue uma esteira <b>saindo do baú</b> até a máquina e ela puxa os itens guardados (só os da receita; se a máquina encher, o baú espera). Esteira chegando no baú continua guardando nele. <b>Central de estoque</b> (nível 2): todas as centrais se comunicam e compartilham o mesmo estoque — acesse de qualquer central, mesmo longe. No painel dela dá para <b>despejar todos os baús</b> na rede, retirar itens e ligar a <b>saída pela seta</b> para alimentar esteiras com o estoque compartilhado.</li>
                 <li><b>Trem</b> (nível 4) leva até 50 itens entre estações ligadas por trilho — um trem por linha conectada.</li>
               </ul>
             </section>
@@ -8990,6 +9036,71 @@ function pathToPipeBridge(
     const dir = (next ? dirBetween(cell, next) : prev ? dirBetween(prev, cell) : null) ?? fallbackDir;
     return { x: cell.x, y: cell.y, dir };
   });
+}
+
+/** One-block belt snap: a single new belt cell placed between a
+ *  feeder (machine/chest/belt pushing into it) and a line or machine
+ *  on another side bends toward that connection when the chosen
+ *  rotation would run into empty grass — so machine → 1 block →
+ *  curve/T/machine connects directly instead of staying straight
+ *  and unconnected. A rotation that already leads somewhere, an
+ *  existing belt being re-aimed, and multi-cell traces are never
+ *  overridden. */
+function aimSingleBelt(s: GameState, belts: Belt[]): Belt[] {
+  if (belts.length !== 1) return belts;
+  const belt = belts[0];
+  if (!belt || beltAt(s, belt.x, belt.y, belt.elev === true)) return belts;
+  const elev = belt.elev === true;
+  const [fdx, fdy] = DIR_VEC[belt.dir] ?? [1, 0];
+  if (beltAt(s, belt.x + fdx, belt.y + fdy, elev) || buildingAt(s, belt.x + fdx, belt.y + fdy)) {
+    return belts; // chosen rotation already connects
+  }
+  const feeders: Dir[] = [];
+  const candidates: Dir[] = [];
+  const accepting = new Set([
+    "furnace", "constructor", "assembler", "advancedAssembler", "particleAccelerator",
+    "crusher", "arcFurnace", "generator", "fuelGenerator", "nuclearReactor",
+    "fusionReactor", "voidGenerator", "dronePad", "delivery", "silo", "chest",
+    "storageTerminal", "wasteStorage", "refinery",
+  ]);
+  for (let d = 0; d < 4; d++) {
+    const [vx, vy] = DIR_VEC[d] ?? [0, 0];
+    const nx = belt.x + vx;
+    const ny = belt.y + vy;
+    const nb = beltAt(s, nx, ny, elev);
+    if (nb) {
+      if (nb.dir === ((d + 2) % 4)) feeders.push(d as Dir);
+      else if (nb.dir === d) candidates.push(d as Dir);
+      continue;
+    }
+    const b = buildingAt(s, nx, ny);
+    if (!b) continue;
+    const [bx, by] = DIR_VEC[b.dir] ?? [1, 0];
+    const outputsHere =
+      b.kind === "chest" ||
+      ((b.kind === "miner" || b.kind === "furnace" || b.kind === "constructor" ||
+        b.kind === "assembler" || b.kind === "advancedAssembler" ||
+        b.kind === "particleAccelerator" || b.kind === "crusher" ||
+        b.kind === "arcFurnace" || b.kind === "refinery" || b.kind === "merger" ||
+        b.kind === "dronePad" || b.kind === "storageTerminal" ||
+        (b.kind === "trainStation" && b.trainMode === "unload")) &&
+        bx === -vx && by === -vy) ||
+      (b.kind === "splitter" && d !== b.dir) ||
+      (b.kind === "silo" &&
+        (b.dir === 0 ? b.x + 2 : b.dir === 2 ? b.x - 1 : b.x) === belt.x &&
+        (b.dir === 1 ? b.y + 2 : b.dir === 3 ? b.y - 1 : b.y) === belt.y);
+    if (outputsHere) feeders.push(d as Dir);
+    else if (accepting.has(b.kind) ||
+      (b.kind === "splitter" && d === b.dir) ||
+      (b.kind === "merger" && d !== ((b.dir + 2) % 4)) ||
+      b.kind === "trainStation") {
+      candidates.push(d as Dir);
+    }
+  }
+  const exits = candidates.filter((d) => !feeders.includes(d));
+  if (!feeders.length || exits.length !== 1) return belts;
+  const dir = exits[0];
+  return dir === undefined ? belts : [{ ...belt, dir }];
 }
 
 function dirBetween(a: { x: number; y: number }, b: { x: number; y: number }): Dir | null {

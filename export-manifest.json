@@ -1,18 +1,18 @@
 {
   "game": "BoxFactory",
-  "version": "v19-balanceamento-criativo-qol",
+  "version": "v20-bau-interruptor-bomba",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
   "originalFiles": 21,
   "binaryAssets": 0,
-  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css verbatim do artifact (sha256 conferidos; App sem SDK com safe-area env(), theme com #root); manual.tsx fora da lista de exportação — atualizado para novos itens (silício/bauxita/alumínio/lítio/engrenagem/motor/microprocessador/blindagem/módulos/isótopo) e números de bateria (500/2.500/12.000 MJ, 20/80/300 MW, forçada 30/120/450, eficiência 85/92/97%); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage 6 slots, slot 1 = chave antiga, migração do balanceamento no deserialize).",
+  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css verbatim do artifact (sha256 conferidos; App sem SDK com safe-area env(), theme com #root); manual.tsx fora da lista de exportação — linha do baú atualizada (máquina puxa itens do baú por esteira); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage 6 slots, slot 1 = chave antiga, migração segura no deserialize).",
   "originalSha256": {
-    "client/src/App.tsx": "adf4430ce41ff298aaf7c4a3860d37b18e91f7ab0dbc8bbcd4a58f042ed06873",
-    "client/src/game.ts": "5272abea04f7e0eac571d7fab05e8ea71e8eb5e576edbd8eb6950162d0fb30f2",
-    "client/src/sim.ts": "afa2e2ab1f100cd0726c622628212a2cc68573d9b3ab92ae0f10767ec064f351",
-    "client/src/render.ts": "a57f6f86ee935b1bb54924b0d102f3ca9038bbc285839568855e9ee1328d447a",
+    "client/src/App.tsx": "520c02e5ef3b2b9b9f2a9a2ba2a12cde4ddb377aa7b1d230955fd039fa164e52",
+    "client/src/game.ts": "2cba927b0abe63adbf71452e68a474b85c5e203225c44e2e007c507c93ae1dfe",
+    "client/src/sim.ts": "6387ef12a12d5b7ac825feb6b424fb300b16aa4055a60937a4dc425e2e15f8b1",
+    "client/src/render.ts": "addbbf874d79b6c2c5cf50262e499e57aa8fac93dfbb3f75761600ce9b52f2d9",
     "client/src/audio.ts": "b2686b3fe05f35a76672eb3f2b8a62cc3116f44da7f2e633bfe3e9352a2d7d81",
     "client/src/theme.css": "8a814c6d9a2ac8b6c96928e10275dd5c6b686d1cb78eb6fa763e23ce542da995",
     "client/src/gamepad.ts": "e270875aaa9ba7301896a9ec752c63fa4efc1e2ac85dccbb52bb091b6db6a44f",
-    "client/src/manual.tsx": "d7cbf10850930cb5bfdf94015bbb38d1ccee89f52166b45904c82943d1c2a878"
+    "client/src/manual.tsx": "be18291054b374d765b6122f1767933eeabb702819a820cdac9eb88355e075c1"
   }
 }

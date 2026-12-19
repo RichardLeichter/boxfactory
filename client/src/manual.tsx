@@ -101,7 +101,7 @@ const BUILDING_SHORT: Record<BuildingKind, string> = {
   assembler: "Receitas de 3 ingredientes: liga de titânio, célula de urânio, microprocessador, bateria, blindagem, computador quântico e reprocessamento de resíduo…",
   advancedAssembler: "Monta o Núcleo da Fábrica, o item final do nível 7.",
   particleAccelerator: "O anel que fabrica antimatéria a partir de matéria exótica, cristal e lente.",
-  chest: "Baú local: guarda o que chega por esteira, aqui neste lugar. O estoque paga construções.",
+  chest: "Baú local: guarda o que chega por esteira, aqui neste lugar. Esteira saindo do baú até uma máquina faz ela puxar os itens guardados, só os da receita. O estoque paga construções.",
   silo: "Guarda até 5.000 itens e devolve pela seta de saída. Ocupa 2×2.",
   storageTerminal: "Todas as centrais compartilham o mesmo estoque: acesse de qualquer uma, despeje os baús e alimente esteiras pela seta.",
   delivery: "Entregue objetivos e pedidos por esteira ou pelo painel. Sem prazo, só recompensa.",

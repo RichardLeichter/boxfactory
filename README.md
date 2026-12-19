@@ -31,7 +31,8 @@ Jogo de fábrica em blocos, visão de cima: extraia minério, ligue esteiras e m
 - **Misturador de esteira** — até três entradas juntadas numa saída.
 - **Elevador de carga** — esteira ou cano elevado que cruza outra linha por cima, sem misturar.
 - **Cano** — leva água ou petróleo (sem misturar) entre bomba/extrator, tanques, refinaria e geradores.
-- **Baú de armazenamento** — guarda itens da esteira; o estoque paga construções.
+- **Baú de armazenamento** — guarda itens da esteira; esteira saindo do baú até uma máquina faz ela puxar os itens guardados. O estoque paga construções.
+- **Interruptor** — cada máquina e gerador liga e desliga no painel: desligado não produz, não consome energia nem puxa itens.
 - **Silo grande** — 2×2, guarda até 5.000 itens e devolve pela saída.
 - **Tanque / tanque grande** — guardam 200 / 2.000 de água ou petróleo.
 - **Central de estoque** — centrais compartilham o mesmo estoque, acessível de qualquer uma; guarda tudo e paga construções.
