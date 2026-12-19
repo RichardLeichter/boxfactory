@@ -1,18 +1,18 @@
 {
   "game": "BoxFactory",
-  "version": "v22-cavernas",
+  "version": "v23-lua-praia-decoracao",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
   "originalFiles": 21,
   "binaryAssets": 0,
-  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css/manual.tsx verbatim do artifact (sha256 conferidos; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage 6 slots, slot 1 = chave antiga, migração segura no deserialize; mundos antigos seguem Clássico). Expansão Cavernas + info do mundo no objetivo.",
+  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/theme.css verbatim do artifact (sha256 conferidos; App sem SDK com safe-area env(), theme com #root; reversao das adaptacoes confere byte a byte); gamepad.ts inalterado; manual.tsx fora da lista de exportacao fiel do artifact, atualizado no projeto publico com itens/maquinas/categorias Lua/Praia/Decoracao a partir do game.ts exportado; api.ts/main.tsx/index.html/globals.d.ts adaptados so na camada publica (save localStorage 6 slots, slot 1 = chave antiga, listSlots devolve worldType; mundos antigos seguem Classico). Criacao com cards animados, tela inicial, padrao de botoes, decoracao, icones com textura das pecas, Lua nivel 6, Praia nivel 4, mapa proprio criativo.",
   "originalSha256": {
-    "client/src/App.tsx": "7536860d3500eb101a805e928597e26ed960fa565241e6114165e7a4dcbc857a",
-    "client/src/game.ts": "05d7c0d2780c5077d602bbb6a284c838f1fcae3ec8cba5fcc56ac5134d9a8531",
-    "client/src/sim.ts": "7da92fc0ba47c3a6ae4a75f182fb1cd059c6319fea24eed770052c278e52a664",
-    "client/src/render.ts": "f8fccca5e6ea8f8eb99628b3806f4808a8479f8ba549a4c7df75099e0c9666bf",
-    "client/src/audio.ts": "b2686b3fe05f35a76672eb3f2b8a62cc3116f44da7f2e633bfe3e9352a2d7d81",
-    "client/src/theme.css": "3cbb3b4016f4f9756cba0439513e3b289268d82ef202dde1103579b874879701",
+    "client/src/App.tsx": "425552f6d29e70149d0b2bbfe7f9c2d108be28dbb93703dea0306050f3614349",
+    "client/src/game.ts": "d3c45b9b5d2018c6128cd9c13edd8a0ef9d916b7ae2917754db185bf6137f897",
+    "client/src/sim.ts": "12a79a09b0872d9068931a38b2694c7b7a13dd73cac3f133a124e739337ed6fb",
+    "client/src/render.ts": "fe418eb78906e72100ccb14c9e851b316c60a1069a2ab7304f62aed1d4e9aac1",
+    "client/src/audio.ts": "261c6e0f637eebd72cb4b3fcd758977869fce22edd818724cb271a90da27b2bf",
+    "client/src/theme.css": "97bf31e5f381a8b10f152597729afeae6236dfb61b0ef2f486236b2617708554",
     "client/src/gamepad.ts": "e270875aaa9ba7301896a9ec752c63fa4efc1e2ac85dccbb52bb091b6db6a44f",
-    "client/src/manual.tsx": "8cd0e3e03049d39883a626f30acc343c4a5a76951681f51149da31fdfce217b3"
+    "client/src/manual.tsx": "8dcba166e1664abbad7bbfafecebc7c571ac7b64de1270f14e9aa8e6fbd894c6"
   }
 }

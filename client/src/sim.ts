@@ -2,7 +2,11 @@
 // Per-tick lookup maps keep hundreds of belts/items cheap on a phone.
 
 import {
-SOLAR_PEAK_MW,
+SOLAR_ARRAY_PEAK_MW,
+BOAT_CAPACITY,
+PORT_CAPACITY,
+WIND_PEAK_MW,
+TIDE_PEAK_MW,
 BIG_TANK_CAPACITY,
 ROBOT_HOME,
 SILO_CAPACITY,
@@ -45,6 +49,16 @@ nodePurity,
 robotLimit,
 setActiveWorld,
 getWorldType,
+getCustomTerrainVersion,
+worldWidthFor,
+worldHeightFor,
+spawnFor,
+isOceanAt,
+canGenerateTideAt,
+tideFactor,
+windFactor,
+solarPeakMw,
+cosmicRayStrike,
 buildingHeat,
 recipesForWorld,
 solarFactor,
@@ -74,6 +88,10 @@ export interface SimEvents {
   onRobotDeliver?: () => void;
   /** train leaving a station (whistle, volume by camera distance) */
   onTrainDepart?: (x: number, y: number) => void;
+  /** cosmic ray on the Moon (blocked by the Central's shield or not) */
+  onCosmicRay?: (x: number, y: number, blocked: boolean) => void;
+  /** boat leaving a port (horn, volume by camera distance) */
+  onBoatDepart?: (x: number, y: number) => void;
 }
 
 // miner seconds-per-item come from minerIntervalFor (game.ts): common
@@ -1165,6 +1183,11 @@ function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
     b.state = "desligada";
     return;
   }
+  // cosmic ray reboot (Lua, fora do escudo): pausa tudo, nada se perde
+  if ((b.zapLeft ?? 0) > 0) {
+    b.state = `raio cósmico: reiniciando ${Math.ceil(b.zapLeft ?? 0)}s`;
+    return;
+  }
   switch (b.kind) {
     case "miner": tickMiner(s, ev, idx, b, dt, factor, noPower); break;
     case "furnace": tickCrafter(s, ev, idx, b, dt, factor, recipesForWorld(FURNACE_RECIPES, s.worldType), noPower); break;
@@ -1184,9 +1207,13 @@ function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
     case "batteryBank2":
       b.state = `carga ${Math.floor(b.charge)}/${storageCapacity(b.kind)}`;
       break;
-    case "solarPanel": {
+    case "powerCentral":
+      b.state = `carga ${Math.floor(b.charge)}/${storageCapacity(b.kind)} · escudo ativo`;
+      break;
+    case "solarPanel":
+    case "solarArray": {
       const y = yields.get(b.id);
-      const mw = SOLAR_PEAK_MW * solarFactor(s) * (y?.multiplier ?? 1);
+      const mw = (b.kind === "solarArray" ? SOLAR_ARRAY_PEAK_MW : solarPeakMw(s)) * solarFactor(s) * (y?.multiplier ?? 1);
       b.state = mw < 0.5
         ? "noite: sem geração"
         : `gerando ${Math.round(mw)} MW de sol${y && y.multiplier < 1 ? ` · ${yieldPercentText(y.multiplier)} (${y.rank}º do tipo)` : ""}`;
@@ -1210,15 +1237,35 @@ function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
     case "hydroGenerator":
     case "oilGenerator": tickFluidGenerator(s, idx, b, dt, yields.get(b.id)); break;
     case "lavaGenerator": tickLavaGenerator(b, dt, yields.get(b.id)); break;
+    case "tideGenerator": {
+      const y = yields.get(b.id);
+      if (!canGenerateTideAt(b.x, b.y)) { b.state = "precisa ficar na margem do oceano"; b.burnLeft = 0; break; }
+      b.burnLeft = Math.max(b.burnLeft, 0.2);
+      const mw = TIDE_PEAK_MW * tideFactor(s) * (y?.multiplier ?? 1);
+      b.state = `gerando ${Math.round(mw)} MW da maré${y && y.multiplier < 1 ? ` · ${yieldPercentText(y.multiplier)} (${y.rank}º do tipo)` : ""}`;
+      break;
+    }
+    case "windTurbine": {
+      const y = yields.get(b.id);
+      b.burnLeft = Math.max(b.burnLeft, 0.2);
+      const mw = WIND_PEAK_MW * windFactor(s) * (y?.multiplier ?? 1);
+      b.state = mw < 1
+        ? "brisa fraca"
+        : `gerando ${Math.round(mw)} MW de vento${y && y.multiplier < 1 ? ` · ${yieldPercentText(y.multiplier)} (${y.rank}º do tipo)` : ""}`;
+      break;
+    }
     case "refinery": tickRefinery(s, ev, idx, b, dt, factor, noPower); break;
     case "tank": b.state = `${b.fluid === "water" ? "água" : "petróleo"} ${Math.floor(b.oil)}/${TANK_CAPACITY}`; break;
     case "bigTank": b.state = `${b.fluid === "water" ? "água" : "petróleo"} ${Math.floor(b.oil)}/${BIG_TANK_CAPACITY}`; break;
     case "chest": tickChest(s, ev, idx, b, dt); break;
     case "trainStation": tickStation(s, ev, idx, b, dt); break;
+    case "port": tickPort(s, ev, idx, b, dt); break;
     case "delivery": b.state = `pedido: ${s.delivery.delivered}/${s.delivery.need}`; break;
     case "lamp": b.state = "decorando"; break;
     case "fence": b.state = "decorando"; break;
     case "sign": b.state = "decorando"; break;
+    case "wall": b.state = "decorando"; break;
+    case "banner": b.state = "decorando"; break;
     case "generator":
     case "fuelGenerator":
     case "fusionReactor":
@@ -1255,28 +1302,37 @@ const ROBOT_SPEED = 3.4; // cells/s
 // Terrain passability for robots, cached per world seed: A* asks this
 // for every neighbour of every expanded cell, and terrainAt() walks the
 // procedural layout each time — one 160x160 grid per world, built once.
-let passableCache: { seed: number; ice: boolean; cave: boolean; grid: Uint8Array } | null = null;
+let passableCache: { seed: number; ice: boolean; type: string; customVersion: number; grid: Uint8Array } | null = null;
 function terrainPassable(x: number, y: number): boolean {
   const seed = getWorldSeed();
   const ice = getIceWorld();
-  const cave = getWorldType() === "cave";
-  if (!passableCache || passableCache.seed !== seed || passableCache.ice !== ice || passableCache.cave !== cave) {
+  const type = getWorldType();
+  const customVersion = getCustomTerrainVersion();
+  if (!passableCache || passableCache.seed !== seed || passableCache.ice !== ice || passableCache.type !== type || passableCache.customVersion !== customVersion) {
     const grid = new Uint8Array(160 * 160);
     for (let gy = 0; gy < 160; gy++) {
       for (let gx = 0; gx < 160; gx++) {
         const t = terrainAt(gx, gy);
-        grid[gy * 160 + gx] = t !== "tree" && t !== "water" && t !== "oilLake" && t !== "lava" && t !== "caveRock" ? 1 : 0;
+        grid[gy * 160 + gx] = t !== "tree" && t !== "water" && t !== "ocean" && t !== "oilLake" && t !== "lava" && t !== "caveRock" && t !== "moonRock" ? 1 : 0;
       }
     }
-    passableCache = { seed, ice, cave, grid };
+    passableCache = { seed, ice, type, customVersion, grid };
   }
   return passableCache.grid[y * 160 + x] === 1;
 }
 function robotPassable(blocked: Set<number>, x: number, y: number): boolean {
-  const lim = getWorldType() === "cave" ? 112 : 160;
-  if (x < 0 || y < 0 || x >= lim || y >= lim) return false;
+  const type = getWorldType();
+  if (x < 0 || y < 0 || x >= worldWidthFor(type) || y >= worldHeightFor(type)) return false;
   if (blocked.has(nkey(x, y))) return false;
   return terrainPassable(x, y);
+}
+/** Casa do robozinho em cada mundo (perto do spawn). */
+function robotHome(s: GameState, index: number): { x: number; y: number } {
+  if (s.worldType === "classic" || s.worldType === "cave") {
+    return { x: ROBOT_HOME.x + (index % 2) * 1.2, y: ROBOT_HOME.y + Math.floor(index / 2) * 1.2 };
+  }
+  const spawn = spawnFor(s.worldType);
+  return { x: spawn.x + 1 + (index % 2) * 1.2, y: spawn.y + 2 + Math.floor(index / 2) * 1.2 };
 }
 
 /** Light A* between cells; capped expansions, straight-line fallback. */
@@ -1537,7 +1593,7 @@ function robotArrive(s: GameState, ev: SimEvents, robot: Robot): void {
     robot.phase = "toTarget";
     robot.path = target
       ? robotPath(s, robot, robotStandCell(s, robot, target))
-      : robotPath(s, robot, { x: Math.floor(ROBOT_HOME.x), y: Math.floor(ROBOT_HOME.y) });
+      : robotPath(s, robot, { x: Math.floor(robotHome(s, 0).x), y: Math.floor(robotHome(s, 0).y) });
     return;
   }
   if (robot.phase === "toTarget") {
@@ -1574,7 +1630,13 @@ function robotArrive(s: GameState, ev: SimEvents, robot: Robot): void {
 
 function tickRobots(s: GameState, ev: SimEvents, dt: number): void {
   while (s.robots.length < robotLimit(s)) {
-    s.robots.push(makeRobot(s.nextId++, s.robots.length));
+    const robot = makeRobot(s.nextId++, s.robots.length);
+    if (s.worldType !== "classic" && s.worldType !== "cave") {
+      const home = robotHome(s, s.robots.length);
+      robot.x = home.x;
+      robot.y = home.y;
+    }
+    s.robots.push(robot);
   }
   s.robots.forEach((robot, slot) => {
     const active = s.robotEnabled && robot.enabled !== false;
@@ -1585,10 +1647,8 @@ function tickRobots(s: GameState, ev: SimEvents, dt: number): void {
       if (robot.phase !== "returnHome") {
         robot.resumePhase = robot.phase;
         robot.phase = "returnHome";
-        robot.path = robotPath(s, robot, {
-          x: Math.floor(ROBOT_HOME.x + (slot % 2) * 1.2),
-          y: Math.floor(ROBOT_HOME.y + Math.floor(slot / 2) * 1.2),
-        });
+        const home = robotHome(s, slot);
+        robot.path = robotPath(s, robot, { x: Math.floor(home.x), y: Math.floor(home.y) });
       }
     } else if (robot.phase === "returnHome") {
       // switched back on: resume the interrupted task from wherever it parked
@@ -1603,7 +1663,7 @@ function tickRobots(s: GameState, ev: SimEvents, dt: number): void {
         robot.path = building
           ? robotPath(s, robot, robotStandCell(s, robot, building))
           : robot.phase === "toTarget"
-            ? robotPath(s, robot, { x: Math.floor(ROBOT_HOME.x), y: Math.floor(ROBOT_HOME.y) })
+            ? robotPath(s, robot, { x: Math.floor(robotHome(s, 0).x), y: Math.floor(robotHome(s, 0).y) })
             : []; // source gone: robotArrive resets cleanly
       }
     }
@@ -1636,13 +1696,44 @@ function tickRobots(s: GameState, ev: SimEvents, dt: number): void {
 }
 
 
+/** Lua: raios cósmicos de tempos em tempos + contagem do reinício. */
+function tickCosmic(s: GameState, ev: SimEvents, dt: number): void {
+  for (const b of s.buildings) {
+    if ((b.zapLeft ?? 0) > 0) {
+      b.zapLeft = Math.max(0, (b.zapLeft ?? 0) - dt);
+      if (b.zapLeft <= 0) b.zapLeft = undefined;
+    }
+  }
+  if (s.worldType !== "moon") return;
+  if (s.cosmicNextAt === undefined) s.cosmicNextAt = s.playSeconds + 75 + Math.random() * 45;
+  if (s.playSeconds < s.cosmicNextAt) return;
+  s.cosmicNextAt = s.playSeconds + 60 + Math.random() * 50;
+  const strike = cosmicRayStrike(s);
+  if (strike) {
+    const c = { x: strike.target.x + 0.5, y: strike.target.y + 0.5 };
+    ev.onCosmicRay?.(c.x, c.y, strike.blocked);
+  }
+}
+
 // ---------- gentle weather: atmosphere only, never touches production ----------
 // Clear spells alternate with light rain or a breeze. The sky is part of the
 // save; switching weather off in settings just renders/sounds clear.
 function tickWeather(s: GameState): void {
-  if (s.worldType === "cave") {
-    // underground: no rain, no wind — the cave air stays still
+  if (s.worldType === "cave" || s.worldType === "moon") {
+    // cavernas/lua: sem chuva, sem vento — ar parado (na Lua, vácuo)
     if (s.weather.kind !== "clear") s.weather = { kind: "clear", until: s.playSeconds + 3600, intensity: 0 };
+    return;
+  }
+  if (s.worldType === "beach" && s.playSeconds >= s.weather.until) {
+    // praia: brisa do mar frequente (a turbina agradece), chuva leve rara
+    const roll = Math.random();
+    if (s.weather.kind === "clear" && roll < 0.55) {
+      s.weather = { kind: "wind", until: s.playSeconds + 60 + Math.random() * 70, intensity: 0.45 + Math.random() * 0.5 };
+    } else if (s.weather.kind === "clear" && roll < 0.68) {
+      s.weather = { kind: "rain", until: s.playSeconds + 35 + Math.random() * 40, intensity: 0.4 + Math.random() * 0.35 };
+    } else {
+      s.weather = { kind: "clear", until: s.playSeconds + 60 + Math.random() * 110, intensity: 0 };
+    }
     return;
   }
   if (s.playSeconds < s.weather.until) return;
@@ -1653,6 +1744,163 @@ function tickWeather(s: GameState): void {
     s.weather = { kind: "rain", until: s.playSeconds + 45 + Math.random() * 50, intensity: 0.45 + Math.random() * 0.4 };
   } else {
     s.weather = { kind: "wind", until: s.playSeconds + 40 + Math.random() * 45, intensity: 0.4 + Math.random() * 0.45 };
+  }
+}
+
+// ---------- barcos: carga navegando entre portos (Praia/mapa próprio) ----------
+
+/** Células de água onde um barco pode navegar/atracar. */
+function boatWaterAt(x: number, y: number): boolean {
+  return isOceanAt(x, y);
+}
+/** Célula de atracação de um porto: a água encostada nele (ou ele mesmo,
+ *  se o píer estiver dentro do oceano). */
+export function portDockCell(port: Building): { x: number; y: number } | null {
+  if (boatWaterAt(port.x, port.y)) return { x: port.x, y: port.y };
+  for (const [dx, dy] of DIR_VEC) {
+    const x = port.x + dx;
+    const y = port.y + dy;
+    if (boatWaterAt(x, y)) return { x, y };
+  }
+  return null;
+}
+/** Rota BFS sobre o oceano entre duas células de atracação. */
+function boatRoute(from: { x: number; y: number }, to: { x: number; y: number }): Array<{ x: number; y: number }> | null {
+  if (from.x === to.x && from.y === to.y) return [];
+  const w = worldWidthFor(getWorldType());
+  const h = worldHeightFor(getWorldType());
+  const prev = new Map<number, number>();
+  const queue: Array<{ x: number; y: number }> = [from];
+  prev.set(from.y * 1000 + from.x, -1);
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head]!;
+    for (const [dx, dy] of DIR_VEC) {
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const k = ny * 1000 + nx;
+      if (prev.has(k)) continue;
+      if (!(nx === to.x && ny === to.y) && !boatWaterAt(nx, ny)) continue;
+      prev.set(k, cur.y * 1000 + cur.x);
+      if (nx === to.x && ny === to.y) {
+        const path: Array<{ x: number; y: number }> = [];
+        let ck = k;
+        while (ck !== -1 && ck !== from.y * 1000 + from.x) {
+          path.push({ x: (ck % 1000) + 0.5, y: Math.floor(ck / 1000) + 0.5 });
+          ck = prev.get(ck) ?? -1;
+        }
+        path.reverse();
+        return path;
+      }
+      queue.push({ x: nx, y: ny });
+    }
+  }
+  return null;
+}
+const BOAT_SPEED = 4.5; // células/s, calmo e relaxante
+/** Barcos: como o trem, mas navegando. Carrega no porto de Carga (até
+ *  40, um item por vez, conservado), navega pelo oceano até um porto de
+ *  Descarga com espaço, descarrega e volta. Sem rota/sem porto, espera
+ *  atracado — nunca perde carga. */
+function tickBoats(s: GameState, ev: SimEvents, dt: number): void {
+  if (!s.boats.length) return;
+  const ports = s.buildings.filter((b) => b.kind === "port");
+  for (const boat of s.boats) {
+    // navegando: segue a rota
+    if (boat.path.length > 0) {
+      let budget = BOAT_SPEED * dt;
+      while (budget > 0 && boat.path.length > 0) {
+        const target = boat.path[0]!;
+        const dx = target.x - boat.x;
+        const dy = target.y - boat.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 0.001) { boat.path.shift(); continue; }
+        boat.angle = Math.atan2(dy, dx);
+        const step = Math.min(budget, dist);
+        boat.x += (dx / dist) * step;
+        boat.y += (dy / dist) * step;
+        budget -= step;
+        if (step >= dist - 0.001) boat.path.shift();
+      }
+      boat.speed = BOAT_SPEED;
+      if (boat.path.length === 0) boat.wait = 0;
+      continue;
+    }
+    boat.speed = 0;
+    const port = ports.find((b) => b.id === boat.portId) ?? null;
+    if (!port) {
+      // porto demolido com o barco fora: fica ancorado onde está
+      boat.portId = null;
+      continue;
+    }
+    boat.wait += dt;
+    const dock = portDockCell(port);
+    if (dock) {
+      boat.x = dock.x + 0.5;
+      boat.y = dock.y + 0.5;
+    }
+    const carrying = boat.cargoCount;
+    if (port.portMode === "unload" && carrying > 0 && boat.cargoItem) {
+      // descarrega um item a cada 0,25s, se couber no porto
+      if (boat.wait >= 0.25 && totalOf(port.storage) < PORT_CAPACITY) {
+        port.storage[boat.cargoItem] = (port.storage[boat.cargoItem] ?? 0) + 1;
+        boat.cargoCount -= 1;
+        if (boat.cargoCount <= 0) {
+          boat.cargoItem = null;
+          boat.cargoCount = 0;
+          s.boatDeliveries += 1;
+        }
+        boat.wait = 0;
+      }
+      continue;
+    }
+    if (port.portMode !== "unload" && carrying < BOAT_CAPACITY) {
+      // carrega um item a cada 0,25s (mesmo item da carga atual)
+      const item = boat.cargoItem ?? firstItem(port.storage);
+      if (item && (port.storage[item] ?? 0) > 0 && boat.wait >= 0.25) {
+        port.storage[item] = (port.storage[item] ?? 0) - 1;
+        boat.cargoItem = item;
+        boat.cargoCount += 1;
+        boat.wait = 0;
+        continue;
+      }
+      // nada para carregar agora: espera atracado (a menos que já
+      // tenha carga e o porto esvaziou — aí parte com o que tem)
+      if (carrying === 0) continue;
+      if (item && (port.storage[item] ?? 0) > 0) continue;
+    }
+    if (carrying === 0) {
+      // vazio num porto de Descarga: volta para um porto de Carga
+      if (port.portMode !== "unload") continue;
+      const target = ports
+        .filter((b) => b.id !== port.id && b.portMode !== "unload")
+        .sort((a, b) => Math.hypot(a.x - port.x, a.y - port.y) - Math.hypot(b.x - port.x, b.y - port.y))[0];
+      if (!target) continue;
+      const from = portDockCell(port);
+      const to = portDockCell(target);
+      if (!from || !to) continue;
+      const route = boatRoute(from, to);
+      if (!route) continue;
+      boat.path = route;
+      boat.portId = target.id;
+      boat.wait = 0;
+      ev.onBoatDepart?.(boat.x, boat.y);
+      continue;
+    }
+    // com carga: parte para o porto de Descarga mais perto com espaço
+    const target = ports
+      .filter((b) => b.id !== port.id && b.portMode === "unload" && totalOf(b.storage) + carrying <= PORT_CAPACITY)
+      .sort((a, b) => Math.hypot(a.x - port.x, a.y - port.y) - Math.hypot(b.x - port.x, b.y - port.y))[0];
+    if (!target) continue;
+    const from = portDockCell(port);
+    const to = portDockCell(target);
+    if (!from || !to) continue;
+    const route = boatRoute(from, to);
+    if (!route) continue;
+    boat.path = route;
+    boat.portId = target.id;
+    boat.wait = 0;
+    ev.onBoatDepart?.(boat.x, boat.y);
   }
 }
 
@@ -1668,6 +1916,24 @@ const TRAIN_SPEED = 6; // cells/s
 const TRAIN_DOCK_TIME = 1.4; // seconds loading/unloading at a station
 
 /** Station buffer: unload stations feed belts out of the arrow side. */
+function tickPort(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number): void {
+  const stored = totalOf(b.storage);
+  const boatHere = s.boats.some((boat) => boat.portId === b.id && boat.path.length === 0);
+  b.state = b.portMode === "unload"
+    ? `descarga · ${stored}/${PORT_CAPACITY}${boatHere ? " · barco no porto" : ""}`
+    : `carga · ${stored}/${PORT_CAPACITY}${boatHere ? " · barco no porto" : ""}`;
+  if (b.portMode !== "unload") return;
+  b.progress += dt;
+  if (b.progress < 0.4) return;
+  const item = firstItem(b.storage);
+  if (!item) { b.progress = 0; return; }
+  const [dx, dy] = DIR_VEC[b.dir] ?? [1, 0];
+  if (pushTo(s, ev, idx, item, b.x + dx, b.y + dy, b.dir)) {
+    b.storage[item] = (b.storage[item] ?? 0) - 1;
+    b.progress = 0;
+  }
+}
+
 function tickStation(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number): void {
   const stored = totalOf(b.storage);
   b.state = b.trainMode === "unload"
@@ -1923,7 +2189,9 @@ export function tick(s: GameState, ev: SimEvents, dt: number): void {
   tickDrones(s, ev, idx, dt, powerOf);
   tickRobots(s, ev, dt);
   tickTrains(s, ev, dt);
+  tickBoats(s, ev, dt);
   tickWeather(s);
+  tickCosmic(s, ev, dt);
 
   s.farAccum += dt;
   if (s.farAccum >= 0.25) {

@@ -8,8 +8,13 @@ DIR_VEC,
 ITEM_COLOR,
 SILO_CAPACITY,
 biomeAt,
+bannerColor,
 buildingCenter,
 caveDecorAt,
+moonDecorAt,
+beachDecorAt,
+getCustomTerrainVersion,
+POWER_CENTRAL_SHIELD_RADIUS,
 buildingSize,
 computePowerNetworks,
 darknessAt,
@@ -21,6 +26,7 @@ getWorldType,
 hash,
 heatAffects,
 heatAt,
+isFloorKind,
 isPowerNode,
 lakeDirAt,
 poleRadius,
@@ -34,6 +40,7 @@ type Belt,
 type Building,
 type BuildingKind,
 type Dir,
+type FloorKind,
 type GameState,
 type ItemId,
 type Train,
@@ -43,10 +50,12 @@ export interface Ghost {
   x: number;
   y: number;
   valid: boolean;
-  kind: BuildingKind | "belt" | "belt2" | "belt3" | "belt4" | "beltBridge" | "pipe" | "pipeBridge" | "rail" | "floor" | "demolish" | "cable";
+  kind: BuildingKind | "belt" | "belt2" | "belt3" | "belt4" | "beltBridge" | "pipe" | "pipeBridge" | "rail" | "floor" | "floorMetal" | "floorWood" | "floorCaveStone" | "floorCrystal" | "floorMoon" | "floorDeck" | "floorRemove" | "demolish" | "cable" | "terrainBrush";
   dir: Dir;
   /** small cost/refund pill drawn above the ghost while aiming */
   label?: string;
+  decorText?: string;
+  decorColor?: string;
   /** moving an already-placed building: area chosen and waiting for the
       ✓ Soltar aqui button (gold double frame); new construction never
       waits — it lands directly on release/tap */
@@ -59,11 +68,11 @@ export interface BlueprintPreview {
   w: number;
   h: number;
   valid: boolean;
-  buildings: Array<{ dx: number; dy: number; kind: BuildingKind; dir: Dir }>;
+  buildings: Array<{ dx: number; dy: number; kind: BuildingKind; dir: Dir; decorText?: string; decorColor?: string }>;
   belts: Array<{ dx: number; dy: number; dir: Dir; tier: 1 | 2 | 3 | 4; elev?: boolean }>;
   pipes?: Array<{ dx: number; dy: number; elev?: boolean; dir?: Dir }>;
   rails?: Array<{ dx: number; dy: number }>;
-  floors?: Array<{ dx: number; dy: number }>;
+  floors?: Array<{ dx: number; dy: number; kind?: FloorKind }>;
   cables?: Array<{ ax: number; ay: number; bx: number; by: number }>;
   /** legacy flag, always false now: pasting lands directly on release */
   locked?: boolean;
@@ -146,11 +155,13 @@ export const OVERVIEW_ENTER_CELL = 5.5;
 export const OVERVIEW_EXIT_CELL = 6.5;
 export const OVERVIEW_ENTER_VISIBLE = 150;
 export const OVERVIEW_EXIT_VISIBLE = 132;
-export function isOverviewZoom(cell: number, w: number, h: number, wasOverview: boolean, cave = false): boolean {
+export function isOverviewZoom(cell: number, w: number, h: number, wasOverview: boolean, cave = false, mapSize = 160): boolean {
   const minVisible = Math.min(w, h) / Math.max(cell, 0.01);
-  // Cavernas map is 112 wide: whole-map visible counts scale with it
-  const enterVisible = cave ? 104 : OVERVIEW_ENTER_VISIBLE;
-  const exitVisible = cave ? 92 : OVERVIEW_EXIT_VISIBLE;
+  // smaller maps (Cavernas 112, Lua 143, Praia 101): whole-map visible
+  // counts scale with the map size
+  const size = cave ? 112 : mapSize;
+  const enterVisible = size >= 160 ? OVERVIEW_ENTER_VISIBLE : Math.round(size * 0.93);
+  const exitVisible = size >= 160 ? OVERVIEW_EXIT_VISIBLE : Math.round(size * 0.82);
   if (wasOverview) return cell < OVERVIEW_EXIT_CELL || minVisible >= exitVisible;
   return cell <= OVERVIEW_ENTER_CELL || minVisible >= enterVisible;
 }
@@ -160,6 +171,14 @@ export function isOverviewZoom(cell: number, w: number, h: number, wasOverview: 
  *  their cave texture (slate-violet beds, crystal-cyan sheen, warm
  *  rims) while every connection line stays exactly where it was. */
 let caveTheme = false;
+/** Lua/Praia finishes, same pattern as caveTheme. */
+let moonTheme = false;
+let beachTheme = false;
+function setWorldThemes(type: string): void {
+  caveTheme = type === "cave";
+  moonTheme = type === "moon";
+  beachTheme = type === "beach";
+}
 
 /** Numeric cell key (offset so neighbour cells at -1/160 never collide). */
 const nkey = (x: number, y: number) => (y + 2) * 164 + (x + 2);
@@ -214,6 +233,21 @@ const TERRAIN_BASE: Record<string, string[]> = {
   lava: ["#e8541e", "#f06a24", "#e04a16"],
   caveCrystal: ["#333945", "#2e3440"],
   obsidian: ["#2c2438", "#282032"],
+  // Lua: poeira cinza-azulada, rocha escura, regolito pálido, ilmenita
+  // metálica, hélio-3 dourado brilhando no regolito
+  moonGround: ["#9aa0ab", "#9298a4", "#a4aab4", "#8b919d"],
+  moonRock: ["#5d626e", "#565b66", "#666c78"],
+  regolith: ["#c3c8d1", "#b9bfc9", "#ccd1da"],
+  ilmenite: ["#6e6a72", "#655f6b"],
+  helium3: ["#a8a29a", "#9d978e"],
+  // Praia: oceano turquesa profundo, areia molhada clara, palmeiras,
+  // sal branco, pérola rosada e coral vivo nas ilhotas
+  ocean: ["#1e7fa8", "#1c78a0", "#2287b2"],
+  beachSand: ["#f2e2b0", "#ecd9a2", "#f6e8bc"],
+  palmWood: ["#7fb069", "#74a55e"],
+  salt: ["#eef2f0", "#e2eae6"],
+  pearl: ["#a8d8c8", "#9ccdb9"],
+  coral: ["#7fc4b5", "#74b8a8"],
 };
 
 function speckle(
@@ -246,7 +280,10 @@ function drawTerrainCell(
 ) {
   const t = terrainAt(gx, gy);
   const caveOreBase = ["#3a404c", "#353b47", "#3f4552"];
-  const palette = caveTheme && (t === "ironOre" || t === "copperOre" || t === "coal" || t === "quartz" || t === "goldOre" || t === "titaniumOre" || t === "sulfur" || t === "bauxite" || t === "lithium")
+  const moonOreBase = ["#8b919d", "#828893", "#949aa6"];
+  const palette = moonTheme && (t === "ironOre" || t === "copperOre" || t === "quartz" || t === "goldOre" || t === "bauxite" || t === "lithium")
+    ? moonOreBase
+    : caveTheme && (t === "ironOre" || t === "copperOre" || t === "coal" || t === "quartz" || t === "goldOre" || t === "titaniumOre" || t === "sulfur" || t === "bauxite" || t === "lithium")
     ? caveOreBase
     : caveTheme && t === "water"
       ? ["#1e4a6e", "#1c4466", "#225276"]
@@ -256,7 +293,7 @@ function drawTerrainCell(
   const base = palette[Math.floor(hash(gx, gy) * palette.length) % palette.length] ?? "#57a639";
   ctx.fillStyle = base;
   ctx.fillRect(x, y, size + 1, size + 1);
-  if (caveTheme && t === "caveFloor") {
+  if (t === "caveFloor") {
     // cave floor: slate stone with speckles, hairline cracks and a
     // faint top light so the ground reads as carved rock, not void
     speckle(ctx, x, y, size, gx, gy, ["#4d5464", "#2e333f", "#596274", "#454c5c"], 8);
@@ -322,7 +359,7 @@ function drawTerrainCell(
         ctx.stroke();
       }
     }
-  } else if (caveTheme && t === "caveRock") {
+  } else if (t === "caveRock") {
     // solid cave wall: chunky stone blocks with seams, lit south face
     // where it meets the floor so pillars/border read with volume
     speckle(ctx, x, y, size, gx, gy, ["#333945", "#1c2029", "#3d4452"], 6);
@@ -351,7 +388,7 @@ function drawTerrainCell(
       ctx.fillStyle = "rgba(0,0,0,0.35)";
       ctx.fillRect(x + size - Math.max(2, size * 0.09), y, Math.max(2, size * 0.09), size + 1);
     }
-  } else if (caveTheme && t === "lava") {
+  } else if (t === "lava") {
     // lava pool: molten orange, dark crust plates drifting, white-hot
     // spots pulsing, basalt rim where it meets the shore
     for (let i = 0; i < 3; i++) {
@@ -389,7 +426,7 @@ function drawTerrainCell(
     if (terrainAt(gx, gy + 1) !== "lava") ctx.fillRect(x, y + size - rim, size + 1, rim);
     if (terrainAt(gx - 1, gy) !== "lava") ctx.fillRect(x, y, rim, size + 1);
     if (terrainAt(gx + 1, gy) !== "lava") ctx.fillRect(x + size - rim, y, rim, size + 1);
-  } else if (caveTheme && t === "caveCrystal") {
+  } else if (t === "caveCrystal") {
     // glowing crystal cluster: cyan + violet shards on dark stone,
     // soft halo — this is the cave's gentle light source
     speckle(ctx, x, y, size, gx, gy, ["#454c5c", "#262b36"], 5);
@@ -418,7 +455,7 @@ function drawTerrainCell(
       ctx.lineTo(x + hx * size, y + hy * size);
       ctx.stroke();
     }
-  } else if (caveTheme && t === "obsidian") {
+  } else if (t === "obsidian") {
     // obsidian: near-black violet glass shards with bright edges
     speckle(ctx, x, y, size, gx, gy, ["#3d3350", "#1e1828"], 5);
     for (let i = 0; i < 5; i++) {
@@ -439,7 +476,312 @@ function drawTerrainCell(
       ctx.lineTo(x + hx * size + size * 0.11, y + hy * size);
       ctx.stroke();
     }
-  } else if (t === "grass") { speckle(ctx, x, y, size, gx, gy, ["#6cbf4a", "#478c2e", "#63b544"]); }
+  } else if (t === "moonGround") {
+    // poeira lunar: cinza-azulado com grão fino, pedrinhas e crateras
+    // rasas (decor) — legível, nunca preto
+    speckle(ctx, x, y, size, gx, gy, ["#b2b8c2", "#7e8492", "#c0c6d0", "#6e7482"], 8);
+    if (size >= 12) {
+      const decor = moonDecorAt(gx, gy);
+      if (decor === "crater") {
+        const cx = x + size * (0.35 + hash(gx * 3, gy) * 0.3);
+        const cy = y + size * (0.4 + hash(gx, gy * 3) * 0.28);
+        ctx.fillStyle = "rgba(90,96,110,0.55)";
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, size * 0.34, size * 0.24, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(66,72,86,0.6)";
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + size * 0.03, size * 0.24, size * 0.16, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(226,232,242,0.75)";
+        ctx.lineWidth = Math.max(1.4, size * 0.045);
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, size * 0.34, size * 0.24, 0.2, Math.PI * 1.05, Math.PI * 1.95);
+        ctx.stroke();
+      } else if (decor === "pebbles") {
+        for (let i = 0; i < 3; i++) {
+          const px = x + size * (0.22 + hash(gx * 7 + i, gy * 3) * 0.56);
+          const py = y + size * (0.3 + hash(gx * 3, gy * 7 + i) * 0.46);
+          const r = size * (0.06 + hash(gx + i, gy) * 0.05);
+          ctx.fillStyle = "rgba(40,44,54,0.35)";
+          ctx.beginPath();
+          ctx.ellipse(px + r * 0.3, py + r * 0.5, r, r * 0.55, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = i % 2 ? "#7d8494" : "#8d94a4";
+          ctx.beginPath();
+          ctx.ellipse(px, py, r, r * 0.72, 0.3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "rgba(255,255,255,0.5)";
+          ctx.fillRect(px - r * 0.5, py - r * 0.55, r * 0.7, Math.max(1, r * 0.28));
+        }
+      } else if (decor === "sparkle") {
+        const tw = 0.35 + 0.4 * Math.sin(time * 2 + gx * 2.6 + gy * 1.9);
+        ctx.fillStyle = `rgba(255,255,255,${tw})`;
+        const sx = x + size * (0.3 + hash(gx * 5, gy * 7) * 0.4);
+        const sy = y + size * (0.28 + hash(gx * 7, gy * 5) * 0.4);
+        const r = Math.max(1.8, size * 0.06);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - r); ctx.lineTo(sx + r * 0.35, sy); ctx.lineTo(sx, sy + r); ctx.lineTo(sx - r * 0.35, sy);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+  } else if (t === "moonRock") {
+    // rocha lunar sólida: blocos cinza-escuros com junta e face sul clara
+    speckle(ctx, x, y, size, gx, gy, ["#767d8c", "#434854", "#858d9c"], 6);
+    ctx.strokeStyle = "rgba(24,28,38,0.65)";
+    ctx.lineWidth = Math.max(1.2, size * 0.04);
+    const seamY = 0.4 + hash(gx * 3, gy * 7) * 0.22;
+    ctx.beginPath();
+    ctx.moveTo(x, y + seamY * size);
+    ctx.lineTo(x + size + 1, y + seamY * size);
+    const seamX = 0.32 + hash(gx * 7, gy * 3) * 0.36;
+    ctx.moveTo(x + seamX * size, y);
+    ctx.lineTo(x + seamX * size, y + seamY * size);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(240,246,255,0.35)";
+    ctx.fillRect(x, y, size + 1, Math.max(1.5, size * 0.07));
+    if (terrainAt(gx, gy + 1) !== "moonRock") {
+      ctx.fillStyle = "#8d94a4";
+      ctx.fillRect(x, y + size - Math.max(2.5, size * 0.16), size + 1, Math.max(2.5, size * 0.16));
+      ctx.fillStyle = "rgba(255,255,255,0.5)";
+      ctx.fillRect(x, y + size - Math.max(2.5, size * 0.16), size + 1, Math.max(1.2, size * 0.045));
+    }
+  } else if (t === "regolith") {
+    // regolito: montinhos de poeira pálida com brilho de vidro
+    speckle(ctx, x, y, size, gx, gy, ["#dde2ea", "#a8aebc", "#eef1f6"], 7);
+    for (let i = 0; i < 3; i++) {
+      const hx = 0.24 + hash(gx * 7 + i, gy * 3) * 0.52;
+      const hy = 0.36 + hash(gx * 3, gy * 7 + i) * 0.4;
+      ctx.fillStyle = i % 2 ? "#d4dae4" : "#c9cfda";
+      ctx.beginPath();
+      ctx.ellipse(x + hx * size, y + hy * size, size * 0.24, size * 0.12, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,0.65)";
+      ctx.beginPath();
+      ctx.ellipse(x + hx * size - size * 0.05, y + hy * size - size * 0.045, size * 0.12, size * 0.05, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tw = 0.4 + 0.35 * Math.sin(time * 2.4 + gx * 2.2 + gy * 1.6);
+    ctx.fillStyle = `rgba(190,240,255,${tw})`;
+    ctx.fillRect(x + size * 0.66, y + size * 0.26, Math.max(2, size * 0.07), Math.max(2, size * 0.07));
+  } else if (t === "ilmenite") {
+    // ilmenita: cristais metálicos escuros com brilho violeta (titânio)
+    speckle(ctx, x, y, size, gx, gy, ["#8a8494", "#4c4654"], 5);
+    for (let i = 0; i < 5; i++) {
+      const hx = 0.2 + hash(gx * 7 + i, gy * 3) * 0.6;
+      const hy = 0.42 + hash(gx * 3, gy * 7 + i) * 0.42;
+      const hh = size * (0.26 + hash(gx + i, gy) * 0.3);
+      ctx.fillStyle = i % 2 ? "#5a5266" : "#3e3848";
+      ctx.beginPath();
+      ctx.moveTo(x + hx * size, y + hy * size - hh);
+      ctx.lineTo(x + hx * size + size * 0.1, y + hy * size);
+      ctx.lineTo(x + hx * size - size * 0.1, y + hy * size);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "rgba(196,170,255,0.85)";
+      ctx.lineWidth = Math.max(1, size * 0.03);
+      ctx.beginPath();
+      ctx.moveTo(x + hx * size, y + hy * size - hh);
+      ctx.lineTo(x + hx * size + size * 0.1, y + hy * size);
+      ctx.stroke();
+    }
+  } else if (t === "helium3") {
+    // hélio-3: poeira dourada brilhando devagar nos cantos da Lua
+    speckle(ctx, x, y, size, gx, gy, ["#c9c0aa", "#8d8676"], 6);
+    const pulse = 0.22 + 0.13 * Math.sin(time * 1.8 + gx * 1.7 + gy * 1.2);
+    const halo = ctx.createRadialGradient(x + size / 2, y + size / 2, 1, x + size / 2, y + size / 2, size * 0.62);
+    halo.addColorStop(0, `rgba(255,214,90,${pulse})`);
+    halo.addColorStop(1, "rgba(255,214,90,0)");
+    ctx.fillStyle = halo;
+    ctx.fillRect(x - size * 0.12, y - size * 0.12, size * 1.24, size * 1.24);
+    for (let i = 0; i < 6; i++) {
+      const hx = 0.18 + hash(gx * 7 + i, gy * 3) * 0.64;
+      const hy = 0.2 + hash(gx * 3, gy * 7 + i) * 0.6;
+      const r = size * (0.07 + hash(gx + i, gy + i) * 0.06);
+      ctx.fillStyle = i % 2 ? "#ffd94a" : "#f2b83c";
+      ctx.beginPath();
+      ctx.arc(x + hx * size, y + hy * size, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(255,255,240,0.9)";
+      ctx.fillRect(x + hx * size - r * 0.4, y + hy * size - r * 0.6, r * 0.55, Math.max(1, r * 0.3));
+    }
+  } else if (t === "ocean") {
+    // oceano: turquesa com ondas brancas andando e espuma na margem
+    for (let i = 0; i < 3; i++) {
+      const wy = 0.2 + i * 0.3 + 0.05 * Math.sin(time * 1.5 + gx * 0.8 + i * 2.2);
+      const wx = 0.08 + 0.08 * Math.sin(time * 0.9 + gy * 1.1 + i * 1.7);
+      const shimmer = 0.3 + 0.22 * Math.sin(time * 1.9 + gx * 1.4 + gy * 2 + i * 2.6);
+      ctx.fillStyle = `rgba(220,248,255,${shimmer})`;
+      ctx.beginPath();
+      ctx.ellipse(x + size * (wx + 0.26), y + size * wy, size * 0.26, Math.max(1.6, size * 0.045), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    speckle(ctx, x, y, size, gx, gy, ["#2a96c2", "#166e96"], 4);
+    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    const rim = Math.max(2, size * 0.1);
+    if (terrainAt(gx, gy - 1) !== "ocean") ctx.fillRect(x, y, size + 1, rim);
+    if (terrainAt(gx, gy + 1) !== "ocean") ctx.fillRect(x, y + size - rim, size + 1, rim);
+    if (terrainAt(gx - 1, gy) !== "ocean") ctx.fillRect(x, y, rim, size + 1);
+    if (terrainAt(gx + 1, gy) !== "ocean") ctx.fillRect(x + size - rim, y, rim, size + 1);
+  } else if (t === "beachSand") {
+    // areia molhada da margem: clara, com conchinhas e espuma na beira
+    speckle(ctx, x, y, size, gx, gy, ["#fff6d8", "#e0c88e"], 6);
+    if (size >= 12) {
+      const decor = beachDecorAt(gx, gy);
+      if (decor === "shell") {
+        const sx = x + size * (0.34 + hash(gx * 3, gy) * 0.32);
+        const sy = y + size * (0.42 + hash(gx, gy * 3) * 0.3);
+        ctx.fillStyle = "#f5c9d4";
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, size * 0.17, size * 0.13, 0.3, Math.PI, 0);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(200,120,145,0.8)";
+        ctx.lineWidth = Math.max(1, size * 0.03);
+        for (let i = -1; i <= 1; i++) {
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + i * size * 0.11, sy - size * 0.12);
+          ctx.stroke();
+        }
+      } else if (decor === "starfish") {
+        const sx = x + size * (0.36 + hash(gx * 5, gy) * 0.28);
+        const sy = y + size * (0.4 + hash(gx, gy * 5) * 0.28);
+        ctx.fillStyle = "#f08a4a";
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+          const r = i % 2 === 0 ? size * 0.2 : size * 0.09;
+          const px = sx + Math.cos(a) * r;
+          const py = sy + Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#ffd9a8";
+        ctx.beginPath();
+        ctx.arc(sx, sy, size * 0.045, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.fillStyle = "rgba(255,255,255,0.65)";
+    const rim = Math.max(2, size * 0.09);
+    if (terrainAt(gx, gy - 1) === "ocean") ctx.fillRect(x, y, size + 1, rim);
+    if (terrainAt(gx, gy + 1) === "ocean") ctx.fillRect(x, y + size - rim, size + 1, rim);
+    if (terrainAt(gx - 1, gy) === "ocean") ctx.fillRect(x, y, rim, size + 1);
+    if (terrainAt(gx + 1, gy) === "ocean") ctx.fillRect(x + size - rim, y, rim, size + 1);
+  } else if (t === "palmWood") {
+    // palmeiral: troncos curvos dourados com copas verdes e cocos
+    speckle(ctx, x, y, size, gx, gy, ["#8fc97a", "#5d9448"], 5);
+    for (let i = 0; i < 3; i++) {
+      const bx = x + size * (0.26 + hash(gx * 7 + i, gy * 3) * 0.48);
+      const by = y + size * (0.78 + hash(gx * 3, gy * 7 + i) * 0.12);
+      const lean = (hash(gx + i * 3, gy) - 0.5) * size * 0.3;
+      const topX = bx + lean;
+      const topY = by - size * (0.52 + hash(gx + i, gy + i) * 0.14);
+      ctx.strokeStyle = "#a8793c";
+      ctx.lineWidth = Math.max(2.4, size * 0.09);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.quadraticCurveTo(bx + lean * 0.3, (by + topY) / 2, topX, topY);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(255,230,180,0.55)";
+      ctx.lineWidth = Math.max(1.2, size * 0.035);
+      ctx.beginPath();
+      ctx.moveTo(bx - size * 0.02, by);
+      ctx.quadraticCurveTo(bx + lean * 0.3 - size * 0.02, (by + topY) / 2, topX - size * 0.02, topY);
+      ctx.stroke();
+      const sway = Math.sin(time * 1.4 + gx * 1.3 + gy + i * 2) * size * 0.03;
+      for (let f = 0; f < 6; f++) {
+        const a = (f / 6) * Math.PI * 2 + hash(gx + i, gy) * 1.5;
+        ctx.strokeStyle = f % 2 ? "#2f8e4a" : "#3aa85c";
+        ctx.lineWidth = Math.max(2, size * 0.065);
+        ctx.beginPath();
+        ctx.moveTo(topX, topY);
+        ctx.quadraticCurveTo(
+          topX + Math.cos(a) * size * 0.24 + sway, topY + Math.sin(a) * size * 0.14 - size * 0.08,
+          topX + Math.cos(a) * size * 0.36 + sway, topY + Math.sin(a) * size * 0.2 + size * 0.05,
+        );
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#7a5a2e";
+      ctx.beginPath();
+      ctx.arc(topX - size * 0.06, topY + size * 0.06, size * 0.055, 0, Math.PI * 2);
+      ctx.arc(topX + size * 0.07, topY + size * 0.08, size * 0.05, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (t === "salt") {
+    // salina: crosta branca brilhando com poçinhas turquesa
+    speckle(ctx, x, y, size, gx, gy, ["#ffffff", "#c9d8d2"], 7);
+    for (let i = 0; i < 2; i++) {
+      const hx = 0.28 + hash(gx * 7 + i, gy * 3) * 0.44;
+      const hy = 0.32 + hash(gx * 3, gy * 7 + i) * 0.4;
+      ctx.fillStyle = "rgba(90,200,220,0.55)";
+      ctx.beginPath();
+      ctx.ellipse(x + hx * size, y + hy * size, size * 0.2, size * 0.11, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      ctx.beginPath();
+      ctx.ellipse(x + hx * size - size * 0.06, y + hy * size - size * 0.04, size * 0.09, size * 0.04, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tw = 0.45 + 0.4 * Math.sin(time * 2.6 + gx * 2.8 + gy * 2.1);
+    ctx.fillStyle = `rgba(255,255,255,${tw})`;
+    ctx.fillRect(x + size * 0.7, y + size * 0.22, Math.max(2, size * 0.08), Math.max(2, size * 0.08));
+  } else if (t === "pearl") {
+    // banco de pérolas: conchas abertas com pérola rosada brilhando
+    speckle(ctx, x, y, size, gx, gy, ["#bfe6d8", "#7fb8a2"], 5);
+    for (let i = 0; i < 3; i++) {
+      const sx = x + size * (0.26 + hash(gx * 7 + i, gy * 3) * 0.48);
+      const sy = y + size * (0.4 + hash(gx * 3, gy * 7 + i) * 0.4);
+      ctx.fillStyle = "#e8a8bc";
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, size * 0.17, size * 0.12, 0.2, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = "#c97a96";
+      ctx.beginPath();
+      ctx.ellipse(sx, sy + size * 0.03, size * 0.17, size * 0.1, 0.2, 0, Math.PI);
+      ctx.fill();
+      const pulse = 0.5 + 0.35 * Math.sin(time * 2 + gx * 2 + gy + i * 2.4);
+      ctx.fillStyle = `rgba(255,240,246,${0.75 + pulse * 0.25})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy - size * 0.02, size * 0.075, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,0.95)";
+      ctx.fillRect(sx - size * 0.035, sy - size * 0.075, Math.max(1.6, size * 0.04), Math.max(1.6, size * 0.04));
+    }
+  } else if (t === "coral") {
+    // recife de coral: galhos rosa/laranja/violeta com pontas claras
+    speckle(ctx, x, y, size, gx, gy, ["#9ad4c2", "#5d9e8a"], 5);
+    const colors = ["#f2789f", "#f08a4a", "#b478e8"];
+    for (let i = 0; i < 4; i++) {
+      const bx = x + size * (0.22 + hash(gx * 7 + i, gy * 3) * 0.56);
+      const by = y + size * (0.8 + hash(gx * 3, gy * 7 + i) * 0.1);
+      const hh = size * (0.34 + hash(gx + i, gy) * 0.24);
+      const sway = Math.sin(time * 1.6 + gx * 1.8 + i * 2.2) * size * 0.025;
+      ctx.strokeStyle = colors[i % colors.length] ?? "#f2789f";
+      ctx.lineWidth = Math.max(2.4, size * 0.085);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.quadraticCurveTo(bx + sway, by - hh * 0.55, bx + sway * 1.6, by - hh);
+      ctx.stroke();
+      ctx.lineWidth = Math.max(1.8, size * 0.06);
+      ctx.beginPath();
+      ctx.moveTo(bx, by - hh * 0.45);
+      ctx.quadraticCurveTo(bx - size * 0.12, by - hh * 0.62, bx - size * 0.17 + sway, by - hh * 0.8);
+      ctx.moveTo(bx, by - hh * 0.6);
+      ctx.quadraticCurveTo(bx + size * 0.11, by - hh * 0.75, bx + size * 0.16 + sway, by - hh * 0.92);
+      ctx.stroke();
+      ctx.fillStyle = "#ffe8f0";
+      ctx.beginPath();
+      ctx.arc(bx + sway * 1.6, by - hh, size * 0.045, 0, Math.PI * 2);
+      ctx.arc(bx - size * 0.17 + sway, by - hh * 0.8, size * 0.038, 0, Math.PI * 2);
+      ctx.arc(bx + size * 0.16 + sway, by - hh * 0.92, size * 0.038, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (t === "grass") { speckle(ctx, x, y, size, gx, gy, beachTheme ? ["#8fd86a", "#5da844", "#7cc95c"] : ["#6cbf4a", "#478c2e", "#63b544"]); }
   else if (t === "dirt") speckle(ctx, x, y, size, gx, gy, ["#a06a3c", "#6e4525"]);
   else if (t === "sand") speckle(ctx, x, y, size, gx, gy, ["#efd794", "#d4b45e"], 5);
   else if (t === "snow") speckle(ctx, x, y, size, gx, gy, ["#ffffff", "#dbe7ef"], 5);
@@ -952,11 +1294,11 @@ function drawBeltShape(
   const fast = belt.tier >= 2;
   const turbo = belt.tier === 3;
   const hyper = belt.tier === 4;
-  const bodyColor = preview ? "rgba(60,64,72,0.75)" : caveTheme ? (turbo ? "#2e3a44" : fast ? "#3a3444" : "#2f2c3d") : hyper ? "#3d3348" : turbo ? "#33424a" : fast ? "#4a4038" : "#343942";
+  const bodyColor = preview ? "rgba(60,64,72,0.75)" : caveTheme ? (turbo ? "#2e3a44" : fast ? "#3a3444" : "#2f2c3d") : moonTheme ? (turbo ? "#2e3a4c" : fast ? "#363d4e" : "#2c3342") : beachTheme ? (turbo ? "#2e4448" : fast ? "#3d4a3e" : "#33413c") : hyper ? "#3d3348" : turbo ? "#33424a" : fast ? "#4a4038" : "#343942";
   const railColor = preview ? "rgba(255,201,60,0.9)" : hyper ? "#b45ae8" : turbo ? "#2ec4d6" : fast ? "#f08c2e" : "#828a95";
-  const chevronColor = preview ? "#ffc93c" : hyper ? "#e3c2fc" : turbo ? "#a8ecf5" : fast ? "#ffd970" : caveTheme ? "#b8f4ec" : "#c9d1da";
+  const chevronColor = preview ? "#ffc93c" : hyper ? "#e3c2fc" : turbo ? "#a8ecf5" : fast ? "#ffd970" : caveTheme ? "#b8f4ec" : moonTheme ? "#c8dcf5" : beachTheme ? "#b8f0e8" : "#c9d1da";
   // dark edge so the track separates from stone/ore/dirt (and at night)
-  const edgeColor = preview ? "rgba(0,0,0,0.35)" : caveTheme ? "rgba(74,232,216,0.28)" : "rgba(12,14,18,0.55)";
+  const edgeColor = preview ? "rgba(0,0,0,0.35)" : caveTheme ? "rgba(74,232,216,0.28)" : moonTheme ? "rgba(160,200,255,0.3)" : beachTheme ? "rgba(64,200,220,0.3)" : "rgba(12,14,18,0.55)";
   const speed = hyper ? 6.3 : turbo ? 4.2 : fast ? 2.8 : 1.4;
   // Every side the track body reaches: exit, feeding inputs, the back
   // extension and genuine branch arms. The cell draws as ONE union of
@@ -1903,7 +2245,56 @@ export function drawItemShape(
   ctx.fillStyle = ITEM_COLOR[item];
   ctx.strokeStyle = "rgba(0,0,0,0.45)";
   ctx.lineWidth = Math.max(1, u * 0.05);
-  if (item === "factoryCore") {
+  if (item === "lunarCore" || item === "beachCore") {
+    // finais das expansões: núcleo prateado com anel / farol em miniatura
+    if (item === "lunarCore") {
+      const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, u * 0.42);
+      grad.addColorStop(0, "#ffffff");
+      grad.addColorStop(0.55, "#c9d4e2");
+      grad.addColorStop(1, "#7d8aa0");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, u * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = "#ffd94a";
+      ctx.lineWidth = Math.max(2, u * 0.07);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, u * 0.46, u * 0.18, -0.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#5d6a80";
+      ctx.beginPath();
+      ctx.arc(cx - u * 0.12, cy - u * 0.08, u * 0.07, 0, Math.PI * 2);
+      ctx.arc(cx + u * 0.14, cy + u * 0.1, u * 0.055, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = "#f5f0e6";
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 0.2, cy + u * 0.38);
+      ctx.lineTo(cx - u * 0.12, cy - u * 0.18);
+      ctx.lineTo(cx + u * 0.12, cy - u * 0.18);
+      ctx.lineTo(cx + u * 0.2, cy + u * 0.38);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#e5484d";
+      ctx.fillRect(cx - u * 0.155, cy - u * 0.02, u * 0.31, u * 0.13);
+      ctx.fillRect(cx - u * 0.185, cy + u * 0.24, u * 0.37, u * 0.13);
+      ctx.fillStyle = "#2e3238";
+      ctx.fillRect(cx - u * 0.16, cy - u * 0.32, u * 0.32, u * 0.14);
+      ctx.fillStyle = "#ffd94a";
+      ctx.beginPath();
+      ctx.arc(cx, cy - u * 0.25, u * 0.075, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(255,217,74,0.4)";
+      ctx.beginPath();
+      ctx.moveTo(cx + u * 0.08, cy - u * 0.28);
+      ctx.lineTo(cx + u * 0.48, cy - u * 0.42);
+      ctx.lineTo(cx + u * 0.48, cy - u * 0.08);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (item === "factoryCore") {
     const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, u * 0.42);
     grad.addColorStop(0, "#fff6c8");
     grad.addColorStop(0.55, "#ffd94a");
@@ -1981,6 +2372,83 @@ export function drawItemShape(
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText("☢", cx, cy);
+  } else if (item === "regolith" || item === "ilmenite" || item === "salt" || item === "palmWood" || item === "pearl" || item === "coral" || item === "helium3") {
+    if (item === "palmWood") {
+      // tronco de palmeira com anéis e copa
+      ctx.fillRect(cx - u * 0.13, cy - u * 0.18, u * 0.26, u * 0.52);
+      ctx.strokeRect(cx - u * 0.13, cy - u * 0.18, u * 0.26, u * 0.52);
+      ctx.fillStyle = "#7a5a2e";
+      for (const f of [-0.05, 0.1, 0.24]) ctx.fillRect(cx - u * 0.13, cy + u * f, u * 0.26, u * 0.05);
+      ctx.strokeStyle = "#2f8e4a";
+      ctx.lineWidth = Math.max(2, u * 0.08);
+      ctx.lineCap = "round";
+      for (const a of [-2.6, -1.9, -1.2, -0.5]) {
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - u * 0.2);
+        ctx.quadraticCurveTo(cx + Math.cos(a) * u * 0.3, cy - u * 0.2 + Math.sin(a) * u * 0.24, cx + Math.cos(a) * u * 0.42, cy - u * 0.08 + Math.sin(a) * u * 0.2);
+        ctx.stroke();
+      }
+    } else if (item === "pearl") {
+      ctx.fillStyle = "#e8a8bc";
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + u * 0.08, u * 0.38, u * 0.26, 0, Math.PI, 0);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#fff0f6";
+      ctx.beginPath();
+      ctx.arc(cx, cy - u * 0.06, u * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "rgba(255,255,255,0.95)";
+      ctx.beginPath();
+      ctx.arc(cx - u * 0.07, cy - u * 0.14, u * 0.06, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (item === "coral") {
+      ctx.strokeStyle = ITEM_COLOR.coral;
+      ctx.lineWidth = Math.max(2.5, u * 0.13);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + u * 0.36);
+      ctx.quadraticCurveTo(cx - u * 0.05, cy, cx + u * 0.04, cy - u * 0.36);
+      ctx.moveTo(cx, cy + u * 0.05);
+      ctx.quadraticCurveTo(cx - u * 0.24, cy - u * 0.08, cx - u * 0.3, cy - u * 0.28);
+      ctx.moveTo(cx, cy - u * 0.12);
+      ctx.quadraticCurveTo(cx + u * 0.22, cy - u * 0.2, cx + u * 0.3, cy - u * 0.38);
+      ctx.stroke();
+      ctx.fillStyle = "#ffe8f0";
+      for (const [ox, oy] of [[0.04, -0.36], [-0.3, -0.28], [0.3, -0.38]] as const) {
+        ctx.beginPath();
+        ctx.arc(cx + ox * u, cy + oy * u, u * 0.06, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (item === "helium3") {
+      const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, u * 0.4);
+      grad.addColorStop(0, "#fff6c8");
+      grad.addColorStop(0.6, "#ffd94a");
+      grad.addColorStop(1, "#d9a91f");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, u * 0.32, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(160,110,20,0.8)";
+      ctx.lineWidth = Math.max(1.5, u * 0.05);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, u * 0.42, u * 0.16, -0.4, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      // regolito/ilmenita/sal: montinho com grãos
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 0.38, cy + u * 0.28);
+      ctx.quadraticCurveTo(cx, cy - u * 0.44, cx + u * 0.38, cy + u * 0.28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = item === "ilmenite" ? "#c4aaff" : item === "salt" ? "#9ad4e8" : "#ffffff";
+      for (const [ox, oy] of [[-0.16, 0.06], [0.06, -0.12], [0.2, 0.14], [-0.02, 0.18]] as const) {
+        ctx.fillRect(cx + ox * u, cy + oy * u, u * 0.08, u * 0.08);
+      }
+    }
   } else if (item === "ironOre" || item === "copperOre" || item === "coal" || item === "quartz" || item === "goldOre" || item === "titaniumOre" || item === "uraniumOre") {
     ctx.beginPath();
     ctx.moveTo(cx - u * 0.34, cy + u * 0.22);
@@ -2052,6 +2520,87 @@ export function drawItemShape(
     ctx.stroke();
     ctx.fillStyle = "rgba(255,255,255,0.35)";
     ctx.fillRect(cx - u * 0.24, cy - u * 0.2, u * 0.48, u * 0.1);
+  } else if (item === "shieldPlate" || item === "moonAlloy" || item === "sailCloth" || item === "compass") {
+    if (item === "compass") {
+      ctx.fillStyle = "#c9a227";
+      ctx.beginPath();
+      ctx.arc(cx, cy, u * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#f5f0e6";
+      ctx.beginPath();
+      ctx.arc(cx, cy, u * 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#e5484d";
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - u * 0.26);
+      ctx.lineTo(cx + u * 0.08, cy);
+      ctx.lineTo(cx - u * 0.08, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#3a6ab5";
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + u * 0.26);
+      ctx.lineTo(cx + u * 0.08, cy);
+      ctx.lineTo(cx - u * 0.08, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#2e3238";
+      ctx.beginPath();
+      ctx.arc(cx, cy, u * 0.055, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (item === "sailCloth") {
+      // vela triangular no mastro
+      ctx.strokeStyle = "#7a5a2e";
+      ctx.lineWidth = Math.max(2, u * 0.07);
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 0.3, cy - u * 0.4);
+      ctx.lineTo(cx - u * 0.3, cy + u * 0.38);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 0.26, cy - u * 0.36);
+      ctx.quadraticCurveTo(cx + u * 0.3, cy - u * 0.05, cx - u * 0.26, cy + u * 0.32);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "rgba(0,0,0,0.45)";
+      ctx.lineWidth = Math.max(1, u * 0.05);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(160,120,60,0.7)";
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 0.26, cy - u * 0.1);
+      ctx.quadraticCurveTo(cx + u * 0.12, cy - u * 0.02, cx - u * 0.26, cy + u * 0.08);
+      ctx.stroke();
+    } else {
+      // placa de blindagem / liga lunar: placa com anel de escudo ou lua
+      ctx.fillRect(cx - u * 0.38, cy - u * 0.3, u * 0.76, u * 0.6);
+      ctx.strokeRect(cx - u * 0.38, cy - u * 0.3, u * 0.76, u * 0.6);
+      if (item === "shieldPlate") {
+        ctx.strokeStyle = "#7ad6f5";
+        ctx.lineWidth = Math.max(2, u * 0.08);
+        ctx.beginPath();
+        ctx.arc(cx, cy, u * 0.2, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = "#dff6ff";
+        ctx.beginPath();
+        ctx.arc(cx, cy, u * 0.07, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = "#f5f0d8";
+        ctx.beginPath();
+        ctx.arc(cx + u * 0.04, cy, u * 0.19, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = ITEM_COLOR.moonAlloy;
+        ctx.beginPath();
+        ctx.arc(cx + u * 0.13, cy - u * 0.05, u * 0.16, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = "#5d6a76";
+      for (const [ox, oy] of [[-0.28, -0.18], [0.28, -0.18], [-0.28, 0.18], [0.28, 0.18]] as const) {
+        ctx.beginPath();
+        ctx.arc(cx + ox * u, cy + oy * u, u * 0.05, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   } else if (item === "ironPlate" || item === "reinforcedPlate" || item === "titaniumAlloy") {
     ctx.fillRect(cx - u * 0.38, cy - u * 0.28, u * 0.76, u * 0.56);
     ctx.strokeRect(cx - u * 0.38, cy - u * 0.28, u * 0.76, u * 0.56);
@@ -2116,8 +2665,8 @@ export function drawItemShape(
     for (const [ox, oy] of [[-0.14, 0.05], [0.08, -0.08], [0.18, 0.12]] as const) {
       ctx.fillRect(cx + ox * u, cy + oy * u, u * 0.07, u * 0.07);
     }
-  } else if (item === "glass" || item === "temperedGlass") {
-    ctx.globalAlpha = item === "glass" ? 0.75 : 0.95;
+  } else if (item === "glass" || item === "temperedGlass" || item === "lunarGlass" || item === "seaGlass") {
+    ctx.globalAlpha = item === "glass" || item === "seaGlass" ? 0.8 : 0.95;
     ctx.fillRect(cx - u * 0.34, cy - u * 0.3, u * 0.68, u * 0.6);
     ctx.globalAlpha = 1;
     ctx.strokeRect(cx - u * 0.34, cy - u * 0.3, u * 0.68, u * 0.6);
@@ -2501,6 +3050,8 @@ const BUILDING_STYLE: Record<BuildingKind, { body: string; top: string; trim: st
   lamp: { body: "#4a4f57", top: "#666d78", trim: "#2e3238" },
   fence: { body: "#8a6a45", top: "#a9855a", trim: "#5f472c" },
   sign: { body: "#9a7a4a", top: "#bfa06a", trim: "#6e552f" },
+  wall: { body: "#7d8894", top: "#a7b2bd", trim: "#454e59" },
+  banner: { body: "#6e5638", top: "#c9a227", trim: "#46371f" },
   waterPump: { body: "#3e6e9e", top: "#5b93c4", trim: "#2a4c6e" },
   hydroGenerator: { body: "#2e7a8e", top: "#45a3b8", trim: "#1f5463" },
   oilGenerator: { body: "#4a3a2b", top: "#6e563c", trim: "#33261a" },
@@ -2524,6 +3075,11 @@ const BUILDING_STYLE: Record<BuildingKind, { body: string; top: string; trim: st
   arcFurnace: { body: "#4a5a6e", top: "#64788e", trim: "#2e3a48" },
   particleAccelerator: { body: "#3a2456", top: "#55357e", trim: "#241539" },
   lavaGenerator: { body: "#4a3226", top: "#6e4a33", trim: "#2e1e14" },
+  solarArray: { body: "#24365e", top: "#33549a", trim: "#16233e" },
+  powerCentral: { body: "#3a4a63", top: "#52688c", trim: "#26334a" },
+  tideGenerator: { body: "#1e6e7a", top: "#2e96a8", trim: "#144a52" },
+  windTurbine: { body: "#e8e2d4", top: "#f5f0e6", trim: "#b5ab94" },
+  port: { body: "#7a5a38", top: "#9a7448", trim: "#523d24" },
 };
 
 function drawArrow(
@@ -2627,6 +3183,534 @@ function drawIntakePipe(
   }
 }
 
+/** Floor variant colours at wide zoom (LOD / overview). */
+const FLOOR_LOD: Record<FloorKind, [string, string]> = {
+  concrete: ["#757c85", "#6a7078"],
+  metal: ["#5d7186", "#52657a"],
+  wood: ["#9a6a35", "#8a5f2e"],
+  caveStone: ["#554e66", "#4a4458"],
+  crystal: ["#2e7a9e", "#256b8a"],
+  moonStone: ["#8d94a4", "#7d8494"],
+  deck: ["#b5854d", "#a8793c"],
+};
+
+/**
+ * One painted floor cell in the game's voxel language. `same` says which
+ * neighbours wear the SAME variant: the sector contour (dark edge + gold
+ * or crystal-cyan trim on the south) only draws where the sector really
+ * ends, so a painted area reads as one floor, never striped per tile.
+ */
+function drawFloorTile(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  kind: FloorKind,
+  gx: number,
+  gy: number,
+  same: { n: boolean; s: boolean; w: boolean; e: boolean } = { n: false, s: false, w: false, e: false },
+) {
+  const parity = (gx + gy) % 2 === 0;
+  const detail = size >= 18;
+  if (kind === "concrete") {
+    ctx.fillStyle = caveTheme ? (parity ? "#4c465c" : "#443e54") : parity ? "#767d86" : "#6d747d";
+    ctx.fillRect(x, y, size + 1, size + 1);
+    ctx.fillStyle = "rgba(255,255,255,0.10)";
+    ctx.fillRect(x, y, size + 1, Math.max(1.5, size * 0.07));
+    ctx.fillStyle = "rgba(0,0,0,0.16)";
+    ctx.fillRect(x, y + size - Math.max(1.5, size * 0.08), size + 1, Math.max(1.5, size * 0.08));
+    if (detail) {
+      speckle(ctx, x, y, size, gx, gy, caveTheme ? ["#5a5470", "#3a3548", "#655e7d"] : ["#868e98", "#5f666f", "#7d848d"], 6);
+      ctx.strokeStyle = "rgba(0,0,0,0.20)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + size * 0.14, y + size * 0.14, size * 0.72, size * 0.72);
+    }
+  } else if (kind === "metal") {
+    ctx.fillStyle = parity ? "#5d7186" : "#52657a";
+    ctx.fillRect(x, y, size + 1, size + 1);
+    const sheen = ctx.createLinearGradient(x, y, x + size, y + size);
+    sheen.addColorStop(0, "rgba(255,255,255,0.20)");
+    sheen.addColorStop(0.45, "rgba(255,255,255,0.02)");
+    sheen.addColorStop(1, "rgba(0,0,0,0.20)");
+    ctx.fillStyle = sheen;
+    ctx.fillRect(x, y, size + 1, size + 1);
+    ctx.strokeStyle = "rgba(20,28,38,0.55)";
+    ctx.lineWidth = Math.max(1, size * 0.035);
+    ctx.strokeRect(x + size * 0.08, y + size * 0.08, size * 0.84, size * 0.84);
+    if (detail) {
+      ctx.strokeStyle = "rgba(216,228,238,0.35)";
+      ctx.lineWidth = 1;
+      for (const f of [0.34, 0.5, 0.66]) {
+        ctx.beginPath();
+        ctx.moveTo(x + size * 0.12, y + size * f);
+        ctx.lineTo(x + size * 0.88, y + size * f);
+        ctx.stroke();
+      }
+      for (const [ox, oy] of [[0.16, 0.16], [0.84, 0.16], [0.16, 0.84], [0.84, 0.84]] as const) {
+        drawRivet(ctx, x + ox * size, y + oy * size, Math.max(1.6, size * 0.045));
+      }
+    }
+  } else if (kind === "wood") {
+    const planks = ["#a06a35", "#96652f", "#aa733b", "#8f5f2c"];
+    const ph = size / 4;
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = planks[(i + (parity ? 0 : 1)) % planks.length] ?? "#96652f";
+      ctx.fillRect(x, y + i * ph, size + 1, ph + 1);
+      ctx.fillStyle = "rgba(255,230,190,0.13)";
+      ctx.fillRect(x, y + i * ph, size + 1, Math.max(1, ph * 0.16));
+      ctx.fillStyle = "rgba(0,0,0,0.28)";
+      ctx.fillRect(x, y + (i + 1) * ph - Math.max(1, size * 0.025), size + 1, Math.max(1, size * 0.025));
+    }
+    if (detail) {
+      ctx.strokeStyle = "rgba(90,55,20,0.55)";
+      ctx.lineWidth = Math.max(1, size * 0.028);
+      for (let i = 0; i < 4; i++) {
+        const gy0 = y + (i + 0.5) * ph;
+        const wob = (hash(gx * 7 + i, gy * 11) - 0.5) * ph * 0.3;
+        ctx.beginPath();
+        ctx.moveTo(x + size * 0.06, gy0 + wob);
+        ctx.quadraticCurveTo(x + size * 0.5, gy0 - wob, x + size * 0.94, gy0 + wob * 0.5);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#5d4020";
+      for (const [ox, oy] of [[0.1, 0.12], [0.9, 0.12], [0.1, 0.88], [0.9, 0.88]] as const) {
+        ctx.beginPath();
+        ctx.arc(x + ox * size, y + oy * size, Math.max(1.2, size * 0.032), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (kind === "caveStone") {
+    ctx.fillStyle = parity ? "#554e66" : "#4a4458";
+    ctx.fillRect(x, y, size + 1, size + 1);
+    ctx.fillStyle = "rgba(165,243,252,0.10)";
+    ctx.fillRect(x, y, size + 1, Math.max(1.5, size * 0.07));
+    if (detail) {
+      speckle(ctx, x, y, size, gx, gy, ["#655e7d", "#3d374c", "#71688c"], 6);
+      ctx.strokeStyle = "rgba(24,20,36,0.65)";
+      ctx.lineWidth = Math.max(1, size * 0.032);
+      const jx = 0.3 + hash(gx, gy) * 0.4;
+      ctx.beginPath();
+      ctx.moveTo(x + size * jx, y);
+      ctx.lineTo(x + size * (jx + 0.12), y + size * 0.45);
+      ctx.lineTo(x + size * (jx - 0.05), y + size);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x, y + size * 0.62);
+      ctx.lineTo(x + size * (jx + 0.05), y + size * 0.55);
+      ctx.lineTo(x + size, y + size * 0.7);
+      ctx.stroke();
+      ctx.fillStyle = "rgba(103,232,249,0.8)";
+      const sx = x + (0.2 + hash(gx * 3, gy * 5) * 0.6) * size;
+      const sy = y + (0.2 + hash(gx * 5, gy * 3) * 0.6) * size;
+      ctx.fillRect(sx, sy, Math.max(1.6, size * 0.045), Math.max(1.6, size * 0.045));
+    }
+  } else if (kind === "moonStone") {
+    // piso lunar: laje cinza com craterinhas e brilho de poeira
+    ctx.fillStyle = parity ? "#8d94a4" : "#7d8494";
+    ctx.fillRect(x, y, size + 1, size + 1);
+    ctx.fillStyle = "rgba(255,255,255,0.22)";
+    ctx.fillRect(x, y, size + 1, Math.max(1.5, size * 0.07));
+    if (detail) {
+      speckle(ctx, x, y, size, gx, gy, ["#a8aebc", "#5d6474", "#c0c6d0"], 6);
+      const cx = x + size * (0.34 + hash(gx * 3, gy * 5) * 0.32);
+      const cy = y + size * (0.38 + hash(gx * 5, gy * 3) * 0.3);
+      ctx.fillStyle = "rgba(70,76,90,0.55)";
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, size * 0.2, size * 0.14, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(240,246,255,0.7)";
+      ctx.lineWidth = Math.max(1.2, size * 0.04);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, size * 0.2, size * 0.14, 0.2, Math.PI * 1.05, Math.PI * 1.95);
+      ctx.stroke();
+    }
+  } else if (kind === "deck") {
+    // piso de deck: tábuas claras de píer com veios e pregos
+    const planks = ["#c49a5e", "#b5854d", "#cda66c", "#ad7c42"];
+    const ph = size / 4;
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = planks[(i + (parity ? 0 : 2)) % planks.length] ?? "#b5854d";
+      ctx.fillRect(x, y + i * ph, size + 1, ph + 1);
+      ctx.fillStyle = "rgba(255,240,210,0.2)";
+      ctx.fillRect(x, y + i * ph, size + 1, Math.max(1, ph * 0.18));
+      ctx.fillStyle = "rgba(70,45,18,0.4)";
+      ctx.fillRect(x, y + (i + 1) * ph - Math.max(1, size * 0.028), size + 1, Math.max(1, size * 0.028));
+    }
+    if (detail) {
+      ctx.strokeStyle = "rgba(120,80,35,0.55)";
+      ctx.lineWidth = Math.max(1, size * 0.028);
+      for (let i = 0; i < 4; i++) {
+        const gy0 = y + (i + 0.5) * ph;
+        ctx.beginPath();
+        ctx.moveTo(x + size * 0.05, gy0);
+        ctx.quadraticCurveTo(x + size * 0.5, gy0 + (hash(gx * 7 + i, gy * 11) - 0.5) * ph * 0.35, x + size * 0.95, gy0);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#6e4a22";
+      for (const [ox, oy] of [[0.1, 0.12], [0.9, 0.12], [0.1, 0.88], [0.9, 0.88]] as const) {
+        ctx.beginPath();
+        ctx.arc(x + ox * size, y + oy * size, Math.max(1.2, size * 0.034), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else {
+    // crystal: faceted cyan/violet slab with a controlled glow
+    ctx.fillStyle = parity ? "#2a5a7a" : "#264e6e";
+    ctx.fillRect(x, y, size + 1, size + 1);
+    const cx = x + size / 2;
+    const cy = y + size / 2;
+    const facets: Array<[string, Array<[number, number]>]> = [
+      ["#3aa8c9", [[0, 0], [1, 0], [0.5, 0.5]]],
+      ["#7a5ae8", [[1, 0], [1, 1], [0.5, 0.5]]],
+      ["#2e7a9e", [[1, 1], [0, 1], [0.5, 0.5]]],
+      ["#4ac9d8", [[0, 1], [0, 0], [0.5, 0.5]]],
+    ];
+    for (const [color, pts] of facets) {
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      pts.forEach(([fx, fy], i) => {
+        if (i === 0) ctx.moveTo(x + fx * size, y + fy * size);
+        else ctx.lineTo(x + fx * size, y + fy * size);
+      });
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = "rgba(190,250,255,0.65)";
+    ctx.lineWidth = Math.max(1, size * 0.03);
+    ctx.beginPath();
+    ctx.moveTo(x, y); ctx.lineTo(cx, cy); ctx.lineTo(x + size, y);
+    ctx.moveTo(x, y + size); ctx.lineTo(cx, cy); ctx.lineTo(x + size, y + size);
+    ctx.stroke();
+    if (detail) {
+      ctx.fillStyle = "rgba(255,255,255,0.9)";
+      const sx = x + (0.25 + hash(gx * 7, gy * 3) * 0.5) * size;
+      const sy = y + (0.2 + hash(gx * 3, gy * 7) * 0.45) * size;
+      const r = Math.max(1.6, size * 0.05);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - r); ctx.lineTo(sx + r * 0.35, sy); ctx.lineTo(sx, sy + r); ctx.lineTo(sx - r * 0.35, sy);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  // sector contour: only where this variant really ends
+  const trim = caveTheme || kind === "crystal" || kind === "caveStone" ? "rgba(74,232,216,0.65)"
+    : moonTheme || kind === "moonStone" ? "rgba(160,200,255,0.7)"
+    : beachTheme || kind === "deck" ? "rgba(64,200,220,0.65)"
+    : "rgba(255,201,60,0.55)";
+  ctx.fillStyle = "rgba(0,0,0,0.38)";
+  const edge = Math.max(1.5, size * 0.045);
+  if (!same.n) ctx.fillRect(x, y, size + 1, edge);
+  if (!same.w) ctx.fillRect(x, y, edge, size + 1);
+  if (!same.e) ctx.fillRect(x + size - edge + 1, y, edge, size + 1);
+  if (!same.s) {
+    ctx.fillStyle = trim;
+    ctx.fillRect(x, y + size - Math.max(2, size * 0.07) + 1, size + 1, Math.max(2, size * 0.07));
+  }
+}
+
+/** Neighbour directions for a connected decor piece (wall/fence):
+ *  [east, south, west, north] — same kind touching that side. */
+type DecorDirs = [boolean, boolean, boolean, boolean];
+
+/**
+ * Wall / fence as ONE continuous piece: arms reach the shared cell edge
+ * wherever the same kind touches, corners/T/crosses join with no gap and
+ * no double post; a free end gets a finished cap/post. Isolated pieces
+ * draw as a short finished segment.
+ */
+function drawConnectedDecor(
+  ctx: CanvasRenderingContext2D,
+  kind: "wall" | "fence",
+  x: number,
+  y: number,
+  size: number,
+  dirs: DecorDirs,
+  time: number,
+  id: number,
+) {
+  const cx = x + size / 2;
+  const cy = y + size / 2;
+  const any = dirs.some(Boolean);
+  const eff: DecorDirs = any ? dirs : [true, false, true, false];
+  const vec: Array<[number, number]> = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  // ground shadow under the whole union
+  ctx.fillStyle = "rgba(0,0,0,0.30)";
+  const shadowArm = (wdt: number, ox: number, oy: number) => {
+    ctx.fillRect(cx - wdt / 2 + ox, cy - wdt / 2 + oy, wdt, wdt);
+    eff.forEach((on, d) => {
+      if (!on) return;
+      const [vx, vy] = vec[d] ?? [0, 0];
+      const reach = any ? size / 2 : size * 0.44;
+      if (vx !== 0) ctx.fillRect(vx > 0 ? cx + ox : cx - reach + ox, cy - wdt / 2 + oy, reach, wdt);
+      else ctx.fillRect(cx - wdt / 2 + ox, vy > 0 ? cy + oy : cy - reach + oy, wdt, reach);
+    });
+  };
+  if (kind === "wall") {
+    const bodyW = size * 0.6;
+    const capW = size * 0.44;
+    shadowArm(bodyW, size * 0.05, size * 0.09);
+    const arm = (wdt: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(cx - wdt / 2, cy - wdt / 2, wdt, wdt);
+      eff.forEach((on, d) => {
+        if (!on) return;
+        const [vx, vy] = vec[d] ?? [0, 0];
+        const reach = any ? size / 2 + 1 : size * 0.44;
+        if (vx !== 0) ctx.fillRect(vx > 0 ? cx : cx - reach, cy - wdt / 2, reach, wdt);
+        else ctx.fillRect(cx - wdt / 2, vy > 0 ? cy : cy - reach, wdt, reach);
+      });
+    };
+    arm(bodyW, caveTheme ? "#4a425e" : "#6e7885");
+    arm(capW, caveTheme ? "#655a80" : "#93a1ae");
+    // top sheen along the cap
+    ctx.fillStyle = caveTheme ? "rgba(165,243,252,0.28)" : "rgba(255,255,255,0.28)";
+    const sheenW = size * 0.16;
+    ctx.fillRect(cx - capW / 2, cy - capW / 2, capW, sheenW);
+    eff.forEach((on, d) => {
+      if (!on) return;
+      const [vx, vy] = vec[d] ?? [0, 0];
+      const reach = any ? size / 2 + 1 : size * 0.44;
+      if (vx !== 0) ctx.fillRect(vx > 0 ? cx : cx - reach, cy - capW / 2, reach, sheenW);
+      else if (vy < 0) ctx.fillRect(cx - capW / 2, cy - reach, sheenW, reach);
+      else ctx.fillRect(cx - capW / 2, cy, sheenW, reach);
+    });
+    // outer contour only (never a line across a joint)
+    ctx.strokeStyle = caveTheme ? "rgba(20,16,32,0.8)" : "rgba(24,30,38,0.75)";
+    ctx.lineWidth = Math.max(1.4, size * 0.04);
+    ctx.lineCap = "butt";
+    const half = bodyW / 2;
+    const seg = (x1: number, y1: number, x2: number, y2: number) => {
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    };
+    eff.forEach((on, d) => {
+      const [vx, vy] = vec[d] ?? [0, 0];
+      const px = -vy;
+      const py = vx;
+      const reach = any ? size / 2 + 1 : size * 0.44;
+      if (on) {
+        for (const sign of [-1, 1]) {
+          seg(cx + vx * half + px * sign * half, cy + vy * half + py * sign * half,
+              cx + vx * reach + px * sign * half, cy + vy * reach + py * sign * half);
+        }
+        if (!any) seg(cx + vx * reach - px * half, cy + vy * reach - py * half,
+                      cx + vx * reach + px * half, cy + vy * reach + py * half);
+      } else {
+        seg(cx + vx * half - px * half, cy + vy * half - py * half,
+            cx + vx * half + px * half, cy + vy * half + py * half);
+      }
+    });
+    if (size >= 20) {
+      // brick joints on the cap + a rivet/crystal stud at the centre
+      ctx.strokeStyle = "rgba(0,0,0,0.28)";
+      ctx.lineWidth = 1;
+      eff.forEach((on, d) => {
+        if (!on) return;
+        const [vx, vy] = vec[d] ?? [0, 0];
+        const px = -vy;
+        const py = vx;
+        const jx = cx + vx * size * 0.32;
+        const jy = cy + vy * size * 0.32;
+        seg(jx - px * capW / 2, jy - py * capW / 2, jx + px * capW / 2, jy + py * capW / 2);
+      });
+      if (caveTheme) {
+        ctx.fillStyle = `rgba(103,232,249,${0.65 + Math.sin(time * 2.4 + id) * 0.25})`;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - size * 0.09);
+        ctx.lineTo(cx + size * 0.06, cy);
+        ctx.lineTo(cx, cy + size * 0.09);
+        ctx.lineTo(cx - size * 0.06, cy);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        drawRivet(ctx, cx, cy, Math.max(1.8, size * 0.05));
+      }
+    }
+    return;
+  }
+  // fence: two wooden rails per connection + posts on the shared edges
+  shadowArm(size * 0.52, size * 0.04, size * 0.08);
+  const railOff = size * 0.17;
+  const railW = size * 0.13;
+  const rail = (d: number) => {
+    const [vx, vy] = vec[d] ?? [0, 0];
+    const px = -vy;
+    const py = vx;
+    const reach = any ? size / 2 + 1 : size * 0.44;
+    for (const sign of [-1, 1]) {
+      const ox = px * sign * railOff;
+      const oy = py * sign * railOff;
+      ctx.fillStyle = caveTheme ? "#5a4a68" : "#a9855a";
+      if (vx !== 0) ctx.fillRect(vx > 0 ? cx : cx - reach, cy + oy - railW / 2, reach, railW);
+      else ctx.fillRect(cx + ox - railW / 2, vy > 0 ? cy : cy - reach, railW, reach);
+      ctx.fillStyle = caveTheme ? "rgba(165,243,252,0.30)" : "rgba(255,235,200,0.35)";
+      if (vx !== 0) ctx.fillRect(vx > 0 ? cx : cx - reach, cy + oy - railW / 2, reach, Math.max(1, railW * 0.3));
+      else ctx.fillRect(cx + ox - railW / 2, vy > 0 ? cy : cy - reach, Math.max(1, railW * 0.3), reach);
+    }
+  };
+  eff.forEach((on, d) => { if (on) rail(d); });
+  const post = (px: number, py: number) => {
+    const wdt = size * 0.17;
+    ctx.fillStyle = caveTheme ? "#463a56" : "#6e4f2e";
+    ctx.fillRect(px - wdt / 2, py - wdt / 2, wdt, wdt);
+    ctx.fillStyle = caveTheme ? "#6a5a84" : "#8a6a45";
+    ctx.fillRect(px - wdt / 2, py - wdt / 2, wdt, wdt * 0.38);
+    ctx.strokeStyle = "rgba(0,0,0,0.5)";
+    ctx.lineWidth = Math.max(1, size * 0.03);
+    ctx.strokeRect(px - wdt / 2, py - wdt / 2, wdt, wdt);
+    if (size >= 22) {
+      ctx.fillStyle = caveTheme ? "#67e8f9" : "#d8dee6";
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(1.2, size * 0.032), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+  post(cx, cy);
+  eff.forEach((on, d) => {
+    const [vx, vy] = vec[d] ?? [0, 0];
+    if (on && any) post(cx + vx * size / 2, cy + vy * size / 2);
+    else if (on && !any) post(cx + vx * size * 0.44, cy + vy * size * 0.44);
+  });
+}
+
+/** Sign with the player's own text, wrapped and shrunk to stay legible. */
+function drawSignDecor(ctx: CanvasRenderingContext2D, b: Building, x: number, y: number, size: number) {
+  const cx = x + size / 2;
+  ctx.fillStyle = "rgba(0,0,0,0.30)";
+  ctx.beginPath();
+  ctx.ellipse(cx + size * 0.06, y + size * 0.9, size * 0.3, size * 0.1, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = caveTheme ? "#463a56" : "#6e4f2e";
+  ctx.fillRect(cx - size * 0.05, y + size * 0.52, size * 0.1, size * 0.4);
+  ctx.fillStyle = caveTheme ? "#5a4a68" : "#8a6a45";
+  ctx.fillRect(cx - size * 0.05, y + size * 0.52, size * 0.04, size * 0.4);
+  const bx = x + size * 0.07;
+  const by = y + size * 0.08;
+  const bw = size * 0.86;
+  const bh = size * 0.5;
+  ctx.fillStyle = caveTheme ? "#3d3450" : "#7a5a34";
+  ctx.fillRect(bx, by, bw, bh);
+  ctx.fillStyle = caveTheme ? "#e8e2f5" : "#f2e3b3";
+  ctx.fillRect(bx + size * 0.045, by + size * 0.045, bw - size * 0.09, bh - size * 0.09);
+  ctx.strokeStyle = caveTheme ? "rgba(103,232,249,0.55)" : "rgba(90,60,20,0.65)";
+  ctx.lineWidth = Math.max(1.2, size * 0.032);
+  ctx.strokeRect(bx + size * 0.045, by + size * 0.045, bw - size * 0.09, bh - size * 0.09);
+  const text = (b.decorText ?? "").trim();
+  if (!text || size < 15) {
+    ctx.fillStyle = caveTheme ? "rgba(90,74,120,0.8)" : "rgba(122,90,52,0.75)";
+    ctx.fillRect(bx + bw * 0.16, by + bh * 0.3, bw * 0.68, Math.max(2, size * 0.055));
+    ctx.fillRect(bx + bw * 0.16, by + bh * 0.58, bw * 0.46, Math.max(2, size * 0.055));
+    return;
+  }
+  const maxW = bw - size * 0.16;
+  let fontPx = Math.max(8, size * 0.21);
+  const wrap = (px: number): string[] => {
+    ctx.font = `bold ${px}px Verdana, sans-serif`;
+    const words = text.split(/\s+/);
+    const lines: string[] = [];
+    let line = "";
+    for (const word of words) {
+      const trial = line ? `${line} ${word}` : word;
+      if (ctx.measureText(trial).width <= maxW || !line) line = trial;
+      else { lines.push(line); line = word; }
+      if (lines.length >= 3) break;
+    }
+    if (line && lines.length < 3) lines.push(line);
+    return lines.slice(0, 3);
+  };
+  let lines = wrap(fontPx);
+  while (fontPx > 7 && (lines.length > 2 || lines.some((l) => ctx.measureText(l).width > maxW))) {
+    fontPx -= 1;
+    lines = wrap(fontPx);
+  }
+  ctx.font = `bold ${fontPx}px Verdana, sans-serif`;
+  ctx.fillStyle = caveTheme ? "#2c2440" : "#4a3418";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const lineH = fontPx * 1.12;
+  const startY = by + bh / 2 - ((lines.length - 1) * lineH) / 2;
+  lines.forEach((line, i) => {
+    const shown = ctx.measureText(line).width > maxW ? `${line.slice(0, Math.max(1, Math.floor(line.length * maxW / ctx.measureText(line).width) - 1))}…` : line;
+    ctx.fillText(shown, cx, startY + i * lineH);
+  });
+}
+
+/** Coloured banner/standard marking a sector, cloth waving gently. */
+function drawBannerDecor(ctx: CanvasRenderingContext2D, b: Building, x: number, y: number, size: number, time: number) {
+  const color = bannerColor(b.decorColor);
+  const mx = x + size * 0.3;
+  ctx.fillStyle = "rgba(0,0,0,0.30)";
+  ctx.beginPath();
+  ctx.ellipse(x + size * 0.52, y + size * 0.92, size * 0.36, size * 0.1, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // stone/metal base
+  ctx.fillStyle = caveTheme ? "#4a425e" : "#6e7885";
+  ctx.fillRect(mx - size * 0.16, y + size * 0.8, size * 0.32, size * 0.13);
+  ctx.fillStyle = caveTheme ? "#655a80" : "#93a1ae";
+  ctx.fillRect(mx - size * 0.16, y + size * 0.8, size * 0.32, size * 0.05);
+  ctx.strokeStyle = "rgba(0,0,0,0.5)";
+  ctx.lineWidth = Math.max(1, size * 0.03);
+  ctx.strokeRect(mx - size * 0.16, y + size * 0.8, size * 0.32, size * 0.13);
+  // mast + finial + crossbar
+  ctx.fillStyle = caveTheme ? "#463a56" : "#6e4f2e";
+  ctx.fillRect(mx - size * 0.035, y + size * 0.1, size * 0.07, size * 0.72);
+  ctx.fillStyle = caveTheme ? "#67e8f9" : "#ffd94a";
+  ctx.beginPath();
+  ctx.arc(mx, y + size * 0.08, Math.max(2, size * 0.055), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(0,0,0,0.45)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = caveTheme ? "#463a56" : "#6e4f2e";
+  ctx.fillRect(mx, y + size * 0.14, size * 0.58, size * 0.05);
+  // waving cloth with folds and a light emblem
+  const wave = Math.sin(time * 2.6 + b.id * 1.7) * size * 0.035;
+  const top = y + size * 0.19;
+  const bottom = y + size * 0.62;
+  const right = x + size * 0.9;
+  ctx.fillStyle = color.hex;
+  ctx.beginPath();
+  ctx.moveTo(mx + size * 0.03, top);
+  ctx.quadraticCurveTo(x + size * 0.62, top + wave, right, top + size * 0.05 + wave);
+  ctx.quadraticCurveTo(x + size * 0.66, (top + bottom) / 2 + wave * 0.6, right - size * 0.04, bottom + wave);
+  ctx.quadraticCurveTo(x + size * 0.6, bottom - size * 0.04 - wave, mx + size * 0.03, bottom);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = color.dark;
+  ctx.lineWidth = Math.max(1.2, size * 0.035);
+  ctx.stroke();
+  ctx.fillStyle = color.dark;
+  ctx.globalAlpha = 0.45;
+  ctx.beginPath();
+  ctx.moveTo(x + size * 0.52, top + size * 0.02);
+  ctx.quadraticCurveTo(x + size * 0.56, (top + bottom) / 2, x + size * 0.52, bottom - size * 0.02);
+  ctx.lineTo(x + size * 0.62, bottom - size * 0.03);
+  ctx.quadraticCurveTo(x + size * 0.66, (top + bottom) / 2, x + size * 0.62, top + size * 0.03);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = color.light;
+  const ex = x + size * 0.62;
+  const ey = (top + bottom) / 2 + wave * 0.4;
+  const er = size * 0.11;
+  ctx.beginPath();
+  ctx.moveTo(ex, ey - er);
+  ctx.lineTo(ex + er * 0.72, ey);
+  ctx.lineTo(ex, ey + er);
+  ctx.lineTo(ex - er * 0.72, ey);
+  ctx.closePath();
+  ctx.fill();
+  if (caveTheme) {
+    ctx.strokeStyle = "rgba(103,232,249,0.5)";
+    ctx.lineWidth = Math.max(1, size * 0.025);
+    ctx.beginPath();
+    ctx.moveTo(mx + size * 0.03, top);
+    ctx.quadraticCurveTo(x + size * 0.62, top + wave, right, top + size * 0.05 + wave);
+    ctx.stroke();
+  }
+}
+
 function drawBuilding(
   ctx: CanvasRenderingContext2D,
   b: Building,
@@ -2639,8 +3723,23 @@ function drawBuilding(
   sun = 0.7,
   showBottlenecks = true,
   occupied?: (x: number, y: number) => boolean,
+  decorDirs?: DecorDirs,
 ) {
   const st = BUILDING_STYLE[b.kind];
+  if (b.kind === "wall" || b.kind === "fence" || b.kind === "sign" || b.kind === "banner") {
+    if (b.kind === "wall" || b.kind === "fence") {
+      drawConnectedDecor(ctx, b.kind, x, y, size, decorDirs ?? [false, false, false, false], time, b.id);
+    } else if (b.kind === "sign") drawSignDecor(ctx, b, x, y, size);
+    else drawBannerDecor(ctx, b, x, y, size, time);
+    if (selected) {
+      ctx.strokeStyle = "#ffc93c";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(x + 2, y + 2, size - 4, size - 4);
+      ctx.setLineDash([]);
+    }
+    return;
+  }
   if (b.kind === "powerPole" || b.kind === "bigPowerPole") {
     // wooden pole with crossarm + insulators; no box, cables do the talking
     const big = b.kind === "bigPowerPole";
@@ -2664,7 +3763,7 @@ function drawBuilding(
       ctx.fillRect(cxp - armW / 2, y + size * ay, armW, size * 0.09);
       ctx.strokeRect(cxp - armW / 2, y + size * ay, armW, size * 0.09);
       for (const ox of [-0.38, 0, 0.38]) {
-        ctx.fillStyle = powered ? (caveTheme ? "#4ae8d8" : "#ffd94a") : "#c7d0d9";
+        ctx.fillStyle = powered ? (caveTheme ? "#4ae8d8" : moonTheme ? "#a8d8ff" : beachTheme ? "#40c8dc" : "#ffd94a") : "#c7d0d9";
         ctx.beginPath();
         ctx.arc(cxp + ox * size * (big ? 1.1 : 1), y + size * ay - size * 0.035, size * 0.055, 0, Math.PI * 2);
         ctx.fill();
@@ -2721,6 +3820,22 @@ function drawBuilding(
     ctx.lineWidth = Math.max(1, size * 0.028);
     ctx.strokeRect(x + inset + size * 0.045, y + inset + size * 0.045, size - inset * 2 - size * 0.09, size - inset * 2 - size * 0.09);
     ctx.fillStyle = "rgba(255,122,46,0.30)";
+    ctx.fillRect(x + inset, y + size - inset - Math.max(2, size * 0.05), size - inset * 2, Math.max(2, size * 0.05));
+  }
+  if (moonTheme) {
+    // lua: fio prateado-azulado por dentro da moldura + base de poeira
+    ctx.strokeStyle = "rgba(160,200,255,0.4)";
+    ctx.lineWidth = Math.max(1, size * 0.028);
+    ctx.strokeRect(x + inset + size * 0.045, y + inset + size * 0.045, size - inset * 2 - size * 0.09, size - inset * 2 - size * 0.09);
+    ctx.fillStyle = "rgba(200,210,228,0.35)";
+    ctx.fillRect(x + inset, y + size - inset - Math.max(2, size * 0.05), size - inset * 2, Math.max(2, size * 0.05));
+  }
+  if (beachTheme) {
+    // praia: fio turquesa + base areia, o conjunto lê como um só
+    ctx.strokeStyle = "rgba(64,200,220,0.4)";
+    ctx.lineWidth = Math.max(1, size * 0.028);
+    ctx.strokeRect(x + inset + size * 0.045, y + inset + size * 0.045, size - inset * 2 - size * 0.09, size - inset * 2 - size * 0.09);
+    ctx.fillStyle = "rgba(242,226,176,0.4)";
     ctx.fillRect(x + inset, y + size - inset - Math.max(2, size * 0.05), size - inset * 2, Math.max(2, size * 0.05));
   }
 
@@ -3122,24 +4237,6 @@ function drawBuilding(
     ctx.strokeStyle = "#8a6d1f";
     ctx.lineWidth = Math.max(2, size * 0.05);
     ctx.stroke();
-  } else if (b.kind === "fence") {
-    // rails run edge to edge and posts sit on the borders, so a row
-    // of fences reads as one continuous fence with shared posts
-    ctx.fillStyle = "#a9855a";
-    for (const oy of [0.3, 0.58]) ctx.fillRect(x, y + oy * size, size + 1, size * 0.11);
-    ctx.fillStyle = "#6e4f2e";
-    for (const ox of [0, 0.5, 1]) ctx.fillRect(x + ox * size - size * 0.05, y + size * 0.16, size * 0.1, size * 0.68);
-  } else if (b.kind === "sign") {
-    ctx.fillStyle = "#6e4f2e";
-    ctx.fillRect(cx - size * 0.045, cy + size * 0.02, size * 0.09, size * 0.34);
-    ctx.fillStyle = "#e8d9ae";
-    ctx.fillRect(cx - size * 0.34, cy - size * 0.34, size * 0.68, size * 0.4);
-    ctx.strokeStyle = st.trim;
-    ctx.lineWidth = Math.max(2, size * 0.05);
-    ctx.strokeRect(cx - size * 0.34, cy - size * 0.34, size * 0.68, size * 0.4);
-    ctx.fillStyle = "#5f472c";
-    ctx.fillRect(cx - size * 0.24, cy - size * 0.22, size * 0.48, size * 0.07);
-    ctx.fillRect(cx - size * 0.24, cy - size * 0.07, size * 0.34, size * 0.07);
   } else if (b.kind === "assembler" || b.kind === "advancedAssembler") {
     // two robot arms over a work plate
     ctx.fillStyle = "rgba(0,0,0,0.3)";
@@ -3254,7 +4351,7 @@ function drawBuilding(
     ctx.beginPath();
     ctx.arc(cx, cy, size * pulse * 0.55, 0, Math.PI * 2);
     ctx.fill();
-  } else if (b.kind === "solarPanel") {
+  } else if (b.kind === "solarPanel" || b.kind === "solarArray") {
     // tilted blue photovoltaic panel on a stand; cells brighten with the
     // sun and a soft glint sweeps while it generates
     ctx.fillStyle = "#3a4149";
@@ -3274,25 +4371,27 @@ function drawBuilding(
     ctx.closePath();
     ctx.fillStyle = `rgb(${Math.round(28 + 40 * bright)},${Math.round(70 + 70 * bright)},${Math.round(150 + 90 * bright)})`;
     ctx.fill();
-    ctx.strokeStyle = "#c7d0d9";
-    ctx.lineWidth = Math.max(1.8, size * 0.045);
+    ctx.strokeStyle = b.kind === "solarArray" ? "#ffd94a" : "#c7d0d9";
+    ctx.lineWidth = Math.max(1.8, size * (b.kind === "solarArray" ? 0.06 : 0.045));
     ctx.stroke();
-    // cell grid following the tilt
+    // cell grid following the tilt (matriz lunar: grade mais densa)
     ctx.strokeStyle = "rgba(210,235,255,0.55)";
     ctx.lineWidth = Math.max(1, size * 0.025);
-    for (let i = 1; i < 4; i++) {
-      const fx = px0 + ((px1 - px0) * i) / 4;
-      const drop = tilt * (1 - i / 4);
+    const cols = b.kind === "solarArray" ? 6 : 4;
+    for (let i = 1; i < cols; i++) {
+      const fx = px0 + ((px1 - px0) * i) / cols;
+      const drop = tilt * (1 - i / cols);
       ctx.beginPath();
       ctx.moveTo(fx, py0 + drop);
       ctx.lineTo(fx, py1 - tilt + drop);
       ctx.stroke();
     }
-    for (let i = 1; i < 3; i++) {
-      const fy = py0 + ((py1 - py0) * i) / 3;
+    const rows = b.kind === "solarArray" ? 4 : 3;
+    for (let i = 1; i < rows; i++) {
+      const fy = py0 + ((py1 - py0) * i) / rows;
       ctx.beginPath();
-      ctx.moveTo(px0, fy + tilt * (1 - i / 3));
-      ctx.lineTo(px1, fy - tilt * (i / 3));
+      ctx.moveTo(px0, fy + tilt * (1 - i / rows));
+      ctx.lineTo(px1, fy - tilt * (i / rows));
       ctx.stroke();
     }
     if (sun > 0.04) {
@@ -3464,6 +4563,216 @@ function drawBuilding(
     ctx.strokeText(bigLabel, cx, cy);
     ctx.fillStyle = "#ffffff";
     ctx.fillText(bigLabel, cx, cy);
+  } else if (b.kind === "powerCentral") {
+    // central de energia: cofre de carga com anel de escudo pulsante e
+    // núcleo dourado — o coração elétrico e antirradiação da base lunar
+    const cap = storageCapacity(b.kind);
+    const fill = Math.max(0, Math.min(1, b.charge / cap));
+    ctx.fillStyle = "#232c3d";
+    ctx.fillRect(cx - size * 0.3, cy - size * 0.36, size * 0.6, size * 0.72);
+    ctx.strokeStyle = st.trim;
+    ctx.lineWidth = Math.max(2, size * 0.05);
+    ctx.strokeRect(cx - size * 0.3, cy - size * 0.36, size * 0.6, size * 0.72);
+    // shield ring (pulsing, hex-ish ticks)
+    const pulse = 0.55 + 0.3 * Math.sin(time * 2.2 + b.id);
+    ctx.strokeStyle = `rgba(122,214,245,${pulse})`;
+    ctx.lineWidth = Math.max(2.2, size * 0.06);
+    ctx.beginPath();
+    ctx.arc(cx, cy - size * 0.08, size * 0.24, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(122,214,245,${pulse * 0.55})`;
+    ctx.lineWidth = Math.max(1.4, size * 0.035);
+    ctx.beginPath();
+    ctx.arc(cx, cy - size * 0.08, size * 0.32, time * 0.7, time * 0.7 + Math.PI * 1.4);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy - size * 0.08, size * 0.32, time * 0.7 + Math.PI, time * 0.7 + Math.PI * 2.4);
+    ctx.stroke();
+    const coreGrad = ctx.createRadialGradient(cx, cy - size * 0.08, 1, cx, cy - size * 0.08, size * 0.16);
+    coreGrad.addColorStop(0, "#fff6c8");
+    coreGrad.addColorStop(0.6, "#ffd94a");
+    coreGrad.addColorStop(1, "#c9a227");
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy - size * 0.08, size * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#8a6d1f";
+    ctx.lineWidth = Math.max(1.4, size * 0.04);
+    ctx.stroke();
+    // charge bar + percent
+    ctx.fillStyle = "#141a26";
+    ctx.fillRect(cx - size * 0.24, cy + size * 0.22, size * 0.48, size * 0.11);
+    ctx.fillStyle = fill > 0.25 ? "#7ee08a" : "#ffb84a";
+    ctx.fillRect(cx - size * 0.24, cy + size * 0.22, size * 0.48 * fill, size * 0.11);
+    ctx.strokeStyle = "rgba(255,255,255,0.35)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx - size * 0.24, cy + size * 0.22, size * 0.48, size * 0.11);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `bold ${Math.max(8, size * 0.13)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`${Math.round(fill * 100)}%`, cx, cy + size * 0.275);
+  } else if (b.kind === "tideGenerator") {
+    // gerador de maré: boia turquesa com turbina girando na água e
+    // ondinhas saindo — a maré nunca para
+    ctx.fillStyle = "rgba(30,127,168,0.5)";
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + size * 0.3, size * 0.44, size * 0.16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    for (let i = 0; i < 2; i++) {
+      const phase = (time * 0.5 + i * 0.5 + (b.id % 5) * 0.17) % 1;
+      ctx.strokeStyle = `rgba(220,248,255,${0.6 * (1 - phase)})`;
+      ctx.lineWidth = Math.max(1.6, size * 0.045);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + size * 0.3, size * (0.2 + phase * 0.3), size * (0.07 + phase * 0.11), 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    const bob = Math.sin(time * 1.8 + b.id * 1.7) * size * 0.025;
+    ctx.fillStyle = "#e5484d";
+    ctx.fillRect(cx - size * 0.3, cy + size * 0.12 + bob, size * 0.6, size * 0.14);
+    ctx.fillStyle = "#f5f0e6";
+    ctx.fillRect(cx - size * 0.3, cy + size * 0.12 + bob, size * 0.6, size * 0.05);
+    ctx.strokeStyle = st.trim;
+    ctx.lineWidth = Math.max(1.6, size * 0.04);
+    ctx.strokeRect(cx - size * 0.3, cy + size * 0.12 + bob, size * 0.6, size * 0.14);
+    // turbine wheel
+    const a = time * 2.6 + b.id;
+    ctx.strokeStyle = "#dff6ff";
+    ctx.lineWidth = Math.max(2.4, size * 0.07);
+    ctx.lineCap = "round";
+    for (let i = 0; i < 6; i++) {
+      const ang = a + (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - size * 0.08 + bob);
+      ctx.lineTo(cx + Math.cos(ang) * size * 0.24, cy - size * 0.08 + bob + Math.sin(ang) * size * 0.24);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#ffd94a";
+    ctx.beginPath();
+    ctx.arc(cx, cy - size * 0.08 + bob, size * 0.09, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#8a6d1f";
+    ctx.lineWidth = Math.max(1.4, size * 0.04);
+    ctx.stroke();
+    ctx.fillStyle = "#3a4149";
+    ctx.fillRect(cx - size * 0.04, cy + size * 0.02 + bob, size * 0.08, size * 0.12);
+  } else if (b.kind === "windTurbine") {
+    // turbina eólica: torre clara, três pás girando com o vento e
+    // faixinha turquesa na base
+    ctx.fillStyle = "rgba(0,0,0,0.22)";
+    ctx.beginPath();
+    ctx.ellipse(cx + size * 0.06, y + size * 0.92, size * 0.3, size * 0.09, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#e8e2d4";
+    ctx.beginPath();
+    ctx.moveTo(cx - size * 0.09, y + size * 0.92);
+    ctx.lineTo(cx - size * 0.035, cy - size * 0.05);
+    ctx.lineTo(cx + size * 0.035, cy - size * 0.05);
+    ctx.lineTo(cx + size * 0.09, y + size * 0.92);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#b5ab94";
+    ctx.lineWidth = Math.max(1.4, size * 0.035);
+    ctx.stroke();
+    ctx.fillStyle = "#2e96a8";
+    ctx.fillRect(cx - size * 0.075, y + size * 0.78, size * 0.15, size * 0.07);
+    const spin = powered ? time * 3.4 : time * 0.7;
+    for (let i = 0; i < 3; i++) {
+      const ang = spin + (i * Math.PI * 2) / 3 + b.id;
+      const tipX = cx + Math.cos(ang) * size * 0.4;
+      const tipY = cy - size * 0.12 + Math.sin(ang) * size * 0.4;
+      ctx.fillStyle = "#f5f0e6";
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - size * 0.12);
+      ctx.lineTo(cx + Math.cos(ang + 0.32) * size * 0.16, cy - size * 0.12 + Math.sin(ang + 0.32) * size * 0.16);
+      ctx.lineTo(tipX, tipY);
+      ctx.lineTo(cx + Math.cos(ang - 0.18) * size * 0.16, cy - size * 0.12 + Math.sin(ang - 0.18) * size * 0.16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "#b5ab94";
+      ctx.lineWidth = Math.max(1.2, size * 0.03);
+      ctx.stroke();
+      ctx.fillStyle = "#e5484d";
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, size * 0.045, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#2e96a8";
+    ctx.beginPath();
+    ctx.arc(cx, cy - size * 0.12, size * 0.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#144a52";
+    ctx.lineWidth = Math.max(1.4, size * 0.04);
+    ctx.stroke();
+    ctx.fillStyle = "#dff6ff";
+    ctx.beginPath();
+    ctx.arc(cx - size * 0.03, cy - size * 0.15, size * 0.035, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (b.kind === "port") {
+    // porto: píer de deck sobre a margem, guindaste com caixas, bóia e
+    // faixa CARGA/DESCARGA como a estação de trem
+    const planks = ["#c49a5e", "#b5854d", "#cda66c", "#ad7c42"];
+    const ph = size / 5;
+    for (let i = 0; i < 5; i++) {
+      ctx.fillStyle = planks[i % planks.length] ?? "#b5854d";
+      ctx.fillRect(x + size * 0.06, y + size * 0.08 + i * ph * 0.82, size * 0.88, ph * 0.82);
+      ctx.fillStyle = "rgba(70,45,18,0.4)";
+      ctx.fillRect(x + size * 0.06, y + size * 0.08 + (i + 1) * ph * 0.82 - Math.max(1, size * 0.025), size * 0.88, Math.max(1, size * 0.025));
+    }
+    for (const px of [0.12, 0.82]) {
+      ctx.fillStyle = "#6e4a22";
+      ctx.beginPath();
+      ctx.arc(x + size * px, y + size * 0.16, size * 0.055, 0, Math.PI * 2);
+      ctx.arc(x + size * px, y + size * 0.62, size * 0.055, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#a8793c";
+      ctx.beginPath();
+      ctx.arc(x + size * px - size * 0.015, y + size * 0.145, size * 0.03, 0, Math.PI * 2);
+      ctx.arc(x + size * px - size * 0.015, y + size * 0.605, size * 0.03, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // crane
+    ctx.strokeStyle = "#3a4149";
+    ctx.lineWidth = Math.max(2.4, size * 0.07);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(cx - size * 0.26, cy + size * 0.24);
+    ctx.lineTo(cx - size * 0.26, cy - size * 0.34);
+    ctx.lineTo(cx + size * 0.3, cy - size * 0.34);
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1.6, size * 0.04);
+    ctx.beginPath();
+    ctx.moveTo(cx - size * 0.26, cy - size * 0.1);
+    ctx.lineTo(cx + size * 0.08, cy - size * 0.34);
+    ctx.stroke();
+    const sway = Math.sin(time * 1.3 + b.id) * size * 0.03;
+    ctx.strokeStyle = "#2e3238";
+    ctx.lineWidth = Math.max(1.4, size * 0.035);
+    ctx.beginPath();
+    ctx.moveTo(cx + size * 0.24, cy - size * 0.34);
+    ctx.lineTo(cx + size * 0.24 + sway, cy - size * 0.1);
+    ctx.stroke();
+    ctx.fillStyle = "#9a6a35";
+    ctx.fillRect(cx + size * 0.24 + sway - size * 0.11, cy - size * 0.1, size * 0.22, size * 0.2);
+    ctx.strokeStyle = "#6e4a22";
+    ctx.strokeRect(cx + size * 0.24 + sway - size * 0.11, cy - size * 0.1, size * 0.22, size * 0.2);
+    ctx.fillStyle = "#b98548";
+    ctx.fillRect(cx - size * 0.08, cy + size * 0.06, size * 0.24, size * 0.22);
+    ctx.strokeRect(cx - size * 0.08, cy + size * 0.06, size * 0.24, size * 0.22);
+    // mode stripe
+    ctx.fillStyle = b.portMode === "unload" ? "#2ec4d6" : "#ffc93c";
+    ctx.fillRect(x + size * 0.08, y + size * 0.74, size * 0.84, size * 0.17);
+    ctx.fillStyle = "rgba(0,0,0,0.72)";
+    const portLabel = b.portMode === "unload" ? "DESCARGA" : "CARGA";
+    let portFont = size * 0.15;
+    ctx.font = `bold ${portFont}px Verdana, sans-serif`;
+    while (portFont > 7 && ctx.measureText(portLabel).width > size * 0.78) {
+      portFont -= 1;
+      ctx.font = `bold ${portFont}px Verdana, sans-serif`;
+    }
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(portLabel, cx, y + size * 0.825);
   } else if (b.kind === "trainStation") {
     // platform canopy + crates; gold stripe = load, cyan = unload
     ctx.fillStyle = "#3d434c";
@@ -3511,7 +4820,7 @@ function drawBuilding(
     ctx.fillRect(cx - size * 0.035, cy - size * 0.04, size * 0.07, size * 0.1);
   }
 
-  if (b.kind === "miner" || b.kind === "furnace" || b.kind === "constructor" || b.kind === "refinery" || b.kind === "dronePad" || b.kind === "assembler" || b.kind === "advancedAssembler" || b.kind === "particleAccelerator" || b.kind === "nuclearReactor" || b.kind === "silo" || b.kind === "trainStation" || b.kind === "crusher" || b.kind === "arcFurnace" || (b.kind === "storageTerminal" && b.centralOutput)) {
+  if (b.kind === "miner" || b.kind === "furnace" || b.kind === "constructor" || b.kind === "refinery" || b.kind === "dronePad" || b.kind === "assembler" || b.kind === "advancedAssembler" || b.kind === "particleAccelerator" || b.kind === "nuclearReactor" || b.kind === "silo" || b.kind === "trainStation" || b.kind === "port" || b.kind === "crusher" || b.kind === "arcFurnace" || (b.kind === "storageTerminal" && b.centralOutput)) {
     drawArrow(ctx, cx, cy + u * 0.05, b.dir, u, "#ffc93c", foot > 1 ? 0.82 : 0.42);
   }
   if (b.level >= 2) {
@@ -3544,7 +4853,36 @@ function drawBuilding(
     ctx.textBaseline = "middle";
     ctx.fillText(b.module === "overclock" ? "»" : "−", bx, by + u * 0.01);
   }
-  if (b.off) {
+  if ((b.zapLeft ?? 0) > 0) {
+    // cosmic ray reboot: violet veil + spark badge with the countdown
+    ctx.fillStyle = "rgba(58,36,110,0.42)";
+    ctx.fillRect(x + inset, y + inset, size - inset * 2, size - inset * 2);
+    const bx = x + size - u * 0.17;
+    const by = y + u * 0.17;
+    ctx.fillStyle = "#7a4fd0";
+    ctx.beginPath();
+    ctx.arc(bx, by, u * 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.7)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "#fff";
+    ctx.font = `bold ${Math.max(8, u * 0.16)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`${Math.ceil(b.zapLeft ?? 0)}`, bx, by + u * 0.01);
+    // little sparks around the badge
+    ctx.strokeStyle = "rgba(216,190,255,0.9)";
+    ctx.lineWidth = Math.max(1.4, u * 0.035);
+    ctx.lineCap = "round";
+    for (let i = 0; i < 4; i++) {
+      const a = time * 5 + (i * Math.PI) / 2 + b.id;
+      ctx.beginPath();
+      ctx.moveTo(bx + Math.cos(a) * u * 0.19, by + Math.sin(a) * u * 0.19);
+      ctx.lineTo(bx + Math.cos(a) * u * 0.26, by + Math.sin(a) * u * 0.26);
+      ctx.stroke();
+    }
+  } else if (b.off) {
     // switched off: muted veil + discreet grey power seal, top-right
     ctx.fillStyle = "rgba(18,20,24,0.38)";
     ctx.fillRect(x + inset, y + inset, size - inset * 2, size - inset * 2);
@@ -3671,6 +5009,167 @@ function drawBuilding(
   }
 }
 
+/** Fake building for texture icons: the exact map drawing, posed. */
+function iconBuilding(kind: BuildingKind): Building {
+  const recipes: Partial<Record<BuildingKind, ItemId>> = {
+    constructor: "ironPlate",
+    assembler: "titaniumAlloy",
+    advancedAssembler: "factoryCore",
+    particleAccelerator: "antimatterCell",
+    crusher: "orePowder",
+    arcFurnace: "steel",
+    refinery: "plastic",
+  };
+  return {
+    id: 7, kind, x: 0, y: 0, dir: 0, resource: kind === "miner" ? "ironOre" : null,
+    input: {}, output: {}, storage: {}, fuel: 5, burnLeft: 30, progress: 0,
+    crafting: null, recipe: recipes[kind] ?? null, splitIndex: 0,
+    state: "trabalhando", level: 1, oil: kind === "tank" || kind === "bigTank" ? 120 : 10,
+    fluid: kind === "tank" || kind === "bigTank" ? "water" : null,
+    charge: kind === "powerCentral" ? 2400 : kind === "batteryBank" ? 400 : kind === "batteryBank2" ? 2000 : kind === "accumulator" ? 9000 : 0,
+    portMode: kind === "port" ? "load" : undefined,
+    decorText: kind === "sign" ? "Ferro" : undefined,
+    decorColor: kind === "banner" ? "gold" : undefined,
+  };
+}
+
+const FLOOR_TOOL_KIND: Record<string, FloorKind> = {
+  floor: "concrete",
+  floorMetal: "metal",
+  floorWood: "wood",
+  floorCaveStone: "caveStone",
+  floorCrystal: "crystal",
+  floorMoon: "moonStone",
+  floorDeck: "deck",
+};
+
+/**
+ * Menu/hotbar/creative/manual icon drawn with the SAME texture the piece
+ * wears on the map (machine body + glyph, belt rails per tier, pipe
+ * sight-channel, rail sleepers, sagging cable, floor material, connected
+ * wall/fence segment, sign with text, banner cloth). Returns false for
+ * pure UI actions (camera, demolish…), which keep their line icons.
+ */
+export function drawMapTextureIcon(
+  ctx: CanvasRenderingContext2D,
+  tool: string,
+  size: number,
+  cave: boolean | string = false,
+): boolean {
+  const prevThemes = { cave: caveTheme, moon: moonTheme, beach: beachTheme };
+  setWorldThemes(typeof cave === "string" ? cave : cave ? "cave" : "classic");
+  try {
+    const pad = size * 0.04;
+    const inner = size - pad * 2;
+    // hasOwn, never a bare lookup: "constructor" is a real tool id and
+    // FLOOR_TOOL_KIND["constructor"] would resolve through the prototype
+    // to Object's constructor — truthy — painting the Construtora icon
+    // as an abstract floor facet instead of the machine on the map
+    const floorKind = Object.hasOwn(FLOOR_TOOL_KIND, tool) ? FLOOR_TOOL_KIND[tool] : undefined;
+    if (floorKind) {
+      drawFloorTile(ctx, pad, pad, inner, floorKind, 3, 5);
+      return true;
+    }
+    if (tool === "floorRemove") {
+      drawFloorTile(ctx, pad, pad, inner, "concrete", 3, 5);
+      ctx.strokeStyle = "#e5484d";
+      ctx.lineWidth = Math.max(2.5, size * 0.09);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(size * 0.24, size * 0.24);
+      ctx.lineTo(size * 0.76, size * 0.76);
+      ctx.moveTo(size * 0.76, size * 0.24);
+      ctx.lineTo(size * 0.24, size * 0.76);
+      ctx.stroke();
+      return true;
+    }
+    if (tool === "belt" || tool === "belt2" || tool === "belt3" || tool === "belt4" || tool === "beltBridge") {
+      const tier = (tool === "belt4" ? 4 : tool === "belt3" ? 3 : tool === "belt2" ? 2 : 1) as 1 | 2 | 3 | 4;
+      const elev = tool === "beltBridge";
+      const belt: Belt = { x: 0, y: 0, dir: 0, tier, elev: elev ? true : undefined };
+      const map = new Map<number, Belt>([
+        [nkey(-1, 0), { x: -1, y: 0, dir: 0, tier, elev: elev ? true : undefined }],
+        [nkey(0, 0), belt],
+        [nkey(1, 0), { x: 1, y: 0, dir: 0, tier, elev: elev ? true : undefined }],
+      ]);
+      if (elev) {
+        drawDeckSupports(ctx, pad, pad, inner, 0, false);
+        ctx.save();
+        ctx.translate(0, -inner * 0.1);
+        drawBeltShape(ctx, map, belt, pad, pad, inner, 0.35, false, undefined, true);
+        ctx.restore();
+      } else {
+        drawBeltShape(ctx, map, belt, pad, pad, inner, 0.35, false, undefined, true);
+      }
+      return true;
+    }
+    if (tool === "pipe" || tool === "pipeBridge") {
+      const elev = tool === "pipeBridge";
+      if (elev) drawDeckSupports(ctx, pad, pad, inner, 0, false);
+      drawPipeCellShape(ctx, pad, pad, inner, {
+        conns: [
+          { dx: 1, dy: 0, kind: elev ? "ground" : "pipe" },
+          { dx: -1, dy: 0, kind: elev ? "ground" : "pipe" },
+        ],
+        fill: 0.85, fluid: "water", preview: false, elev, dir: 0, time: 0.4, wx: 0, wy: 0, flowSign: 1,
+      });
+      return true;
+    }
+    if (tool === "rail") {
+      drawRailCellShape(ctx, pad, pad, inner, [[1, 0], [-1, 0]], false, null);
+      return true;
+    }
+    if (tool === "cable") {
+      // two pole tops with the real sagging cable between them
+      for (const px of [size * 0.14, size * 0.86]) {
+        ctx.fillStyle = caveTheme ? "#5a4a68" : moonTheme ? "#5d6a80" : beachTheme ? "#8a6a45" : "#7a5a38";
+        ctx.fillRect(px - size * 0.035, size * 0.18, size * 0.07, size * 0.74);
+        ctx.fillStyle = caveTheme ? "#6a5a84" : moonTheme ? "#7d8aa0" : beachTheme ? "#a9855a" : "#9a7448";
+        ctx.fillRect(px - size * 0.035, size * 0.18, size * 0.03, size * 0.74);
+        ctx.fillRect(px - size * 0.11, size * 0.24, size * 0.22, size * 0.06);
+        ctx.fillStyle = caveTheme ? "#4ae8d8" : moonTheme ? "#a8d8ff" : beachTheme ? "#40c8dc" : "#ffd94a";
+        ctx.beginPath();
+        ctx.arc(px, size * 0.21, Math.max(2, size * 0.045), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = "rgba(24,18,12,0.95)";
+      ctx.lineWidth = Math.max(2.5, size * 0.075);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(size * 0.14, size * 0.21);
+      ctx.quadraticCurveTo(size * 0.5, size * 0.62, size * 0.86, size * 0.21);
+      ctx.stroke();
+      ctx.strokeStyle = caveTheme ? "rgba(74,232,216,0.85)" : moonTheme ? "rgba(168,216,255,0.9)" : beachTheme ? "rgba(64,200,220,0.9)" : "rgba(255,201,60,0.9)";
+      ctx.lineWidth = Math.max(1.4, size * 0.035);
+      ctx.beginPath();
+      ctx.moveTo(size * 0.14, size * 0.2);
+      ctx.quadraticCurveTo(size * 0.5, size * 0.6, size * 0.86, size * 0.2);
+      ctx.stroke();
+      return true;
+    }
+    if (Object.hasOwn(BUILDING_STYLE, tool)) {
+      const kind = tool as BuildingKind;
+      const dirs: DecorDirs = [true, false, true, false];
+      drawBuilding(ctx, iconBuilding(kind), pad, pad, inner, 0.6, true, false, 0.7, false, undefined, dirs);
+      return true;
+    }
+    return false;
+  } finally {
+    caveTheme = prevThemes.cave;
+    moonTheme = prevThemes.moon;
+    beachTheme = prevThemes.beach;
+  }
+}
+
+/** Item icon with the exact shape the item wears riding a belt. */
+export function drawItemTextureIcon(
+  ctx: CanvasRenderingContext2D,
+  item: ItemId,
+  size: number,
+): void {
+  drawItemShape(ctx, item, size / 2, size / 2, size * 0.92);
+}
+
 /** Night lights: warm windows + furnace/generator glow over the dark veil. */
 function drawNightLights(
   ctx: CanvasRenderingContext2D,
@@ -3694,7 +5193,7 @@ function drawNightLights(
       : b.kind === "lamp" ? true
       : b.kind === "powerPole" || b.kind === "bigPowerPole" ? b.state.includes("MW") && !b.state.includes(" 0/")
       : hot ? b.state === "trabalhando" || b.state === "refinando" || b.burnLeft > 0
-      : b.kind !== "chest" && b.kind !== "fence" && b.kind !== "sign" && b.kind !== "tank" && b.kind !== "bigTank" && b.kind !== "silo" && b.kind !== "wasteStorage" && b.kind !== "storageTerminal" && b.kind !== "solarPanel" && b.kind !== "accumulator" && b.kind !== "batteryBank" && b.kind !== "batteryBank2" && b.kind !== "dronePad" && b.kind !== "splitter" && b.kind !== "merger" && b.kind !== "delivery" && b.kind !== "trainStation";
+      : b.kind !== "chest" && b.kind !== "fence" && b.kind !== "sign" && b.kind !== "wall" && b.kind !== "banner" && b.kind !== "tank" && b.kind !== "bigTank" && b.kind !== "silo" && b.kind !== "wasteStorage" && b.kind !== "storageTerminal" && b.kind !== "solarPanel" && b.kind !== "accumulator" && b.kind !== "batteryBank" && b.kind !== "batteryBank2" && b.kind !== "dronePad" && b.kind !== "splitter" && b.kind !== "merger" && b.kind !== "delivery" && b.kind !== "trainStation";
     if (!lit) continue;
     drawn += 1;
     const radius = cell * (b.kind === "lamp" ? 1.5 : hot ? 1.15 : 0.75);
@@ -3745,15 +5244,22 @@ let terrainCache: HTMLCanvasElement | null = null;
 let terrainCacheSeed = -1;
 let terrainCacheIce = false;
 let terrainCacheCave = false;
+let terrainCacheType = "";
+let terrainCacheCustomVersion = -1;
 function terrainCacheCanvas(): HTMLCanvasElement | null {
-  const cave = getWorldType() === "cave";
-  if (terrainCache && terrainCacheSeed === getWorldSeed() && terrainCacheIce === getIceWorld() && terrainCacheCave === cave) {
+  const type = getWorldType();
+  const cave = type === "cave";
+  const customVersion = getCustomTerrainVersion();
+  if (terrainCache && terrainCacheSeed === getWorldSeed() && terrainCacheIce === getIceWorld() && terrainCacheCave === cave
+    && terrainCacheType === type && terrainCacheCustomVersion === customVersion) {
     return terrainCache;
   }
   terrainCacheSeed = getWorldSeed();
   terrainCacheIce = getIceWorld();
   terrainCacheCave = cave;
-  caveTheme = cave;
+  terrainCacheType = type;
+  terrainCacheCustomVersion = customVersion;
+  setWorldThemes(type);
   if (typeof document === "undefined") return null;
   const gw = worldWidthFor(getWorldType());
   const gh = worldHeightFor(getWorldType());
@@ -3794,7 +5300,7 @@ function drawIronBackdrop(ctx: CanvasRenderingContext2D, s: GameState, w: number
   const simple = cell < 8; // far zoom: flat plates, no rivets/braces
   const gw = worldWidthFor(s.worldType);
   const gh = worldHeightFor(s.worldType);
-  ctx.fillStyle = caveTheme ? "#171a21" : "#202329";
+  ctx.fillStyle = caveTheme ? "#171a21" : moonTheme ? "#141821" : beachTheme ? "#1d2b33" : "#202329";
   ctx.fillRect(0, 0, w, h);
   // fixed 4-cell plates: clamping the pixel size made plates jump
   // scale/position mid-zoom when the clamp engaged
@@ -3813,7 +5319,10 @@ function drawIronBackdrop(ctx: CanvasRenderingContext2D, s: GameState, w: number
       if (wx0 >= 0 && wy0 >= 0 && wx0 + plateCells <= gw && wy0 + plateCells <= gh) continue;
       const x = origin.x + i * plate;
       const y = origin.y + j * plate;
-      ctx.fillStyle = caveTheme ? ((i + j) % 2 === 0 ? "#1e222c" : "#1a1e27") : (i + j) % 2 === 0 ? "#262a31" : "#22262d";
+      ctx.fillStyle = caveTheme ? ((i + j) % 2 === 0 ? "#1e222c" : "#1a1e27")
+        : moonTheme ? ((i + j) % 2 === 0 ? "#1c212e" : "#181d28")
+        : beachTheme ? ((i + j) % 2 === 0 ? "#24343e" : "#202e38")
+        : (i + j) % 2 === 0 ? "#262a31" : "#22262d";
       ctx.fillRect(x, y, plate, plate);
       if (simple) continue;
       ctx.strokeStyle = "rgba(0,0,0,0.55)";
@@ -3862,7 +5371,7 @@ function drawIronFrame(ctx: CanvasRenderingContext2D, s: GameState, w: number, h
   const t = Math.min(32, Math.max(7, cell * 0.85)); // beam thickness
   if (o.x - t > w || o.y - t > h || o.x + W + t < 0 || o.y + H + t < 0) return;
   // beam band (fully outside the playable edge)
-  ctx.fillStyle = caveTheme ? "#2b303c" : "#33383f";
+  ctx.fillStyle = caveTheme ? "#2b303c" : moonTheme ? "#2e3547" : beachTheme ? "#33505c" : "#33383f";
   ctx.fillRect(o.x - t, o.y - t, W + 2 * t, t);
   ctx.fillRect(o.x - t, o.y + H, W + 2 * t, t);
   ctx.fillRect(o.x - t, o.y, t, H);
@@ -3882,7 +5391,7 @@ function drawIronFrame(ctx: CanvasRenderingContext2D, s: GameState, w: number, h
   ctx.fillRect(o.x + W + t - outer, o.y, outer, H);
   if (cell < 8) {
     // far zoom: beam + gold pinstripe only (rivets would be sub-pixel)
-    ctx.strokeStyle = caveTheme ? "rgba(74,232,216,0.8)" : "rgba(201,162,39,0.85)";
+    ctx.strokeStyle = caveTheme ? "rgba(74,232,216,0.8)" : moonTheme ? "rgba(160,200,255,0.85)" : beachTheme ? "rgba(64,200,220,0.85)" : "rgba(201,162,39,0.85)";
     ctx.lineWidth = 1.5;
     ctx.strokeRect(o.x - 1.5, o.y - 1.5, W + 3, H + 3);
     return;
@@ -3943,7 +5452,7 @@ function drawIronFrame(ctx: CanvasRenderingContext2D, s: GameState, w: number, h
     drawRivet(ctx, cx + c / 2 - inset, cy + c / 2 - inset, rr);
   }
   // gold pinstripe against the terrain + dark outer edge
-  ctx.strokeStyle = caveTheme ? "rgba(74,232,216,0.8)" : "rgba(201,162,39,0.85)";
+  ctx.strokeStyle = caveTheme ? "rgba(74,232,216,0.8)" : moonTheme ? "rgba(160,200,255,0.85)" : beachTheme ? "rgba(64,200,220,0.85)" : "rgba(201,162,39,0.85)";
   ctx.lineWidth = Math.min(3, Math.max(1.5, cell * 0.07));
   ctx.strokeRect(o.x - 1.5, o.y - 1.5, W + 3, H + 3);
   ctx.strokeStyle = "rgba(0,0,0,0.7)";
@@ -3956,8 +5465,9 @@ function overviewMarkerColor(kind: BuildingKind): string {
   switch (kind) {
     case "hydroGenerator": case "generator": case "oilGenerator": case "solarPanel":
     case "fuelGenerator": case "nuclearReactor": case "fusionReactor": case "voidGenerator": case "lavaGenerator":
+    case "solarArray": case "tideGenerator": case "windTurbine":
       return "#ffc93c"; // generation: gold
-    case "batteryBank": case "batteryBank2": case "accumulator":
+    case "batteryBank": case "batteryBank2": case "accumulator": case "powerCentral":
       return "#ffe9a8"; // storage of energy: pale gold
     case "powerPole": case "bigPowerPole": case "lamp":
       return "#e8e8e8"; // poles: white dots
@@ -3967,9 +5477,9 @@ function overviewMarkerColor(kind: BuildingKind): string {
       return "#c98a4b"; // storage: wood brown
     case "tank": case "bigTank": case "refinery":
       return "#4aa3c7"; // fluids: blue
-    case "dronePad": case "trainStation":
+    case "dronePad": case "trainStation": case "port":
       return "#b07fe8"; // transport hubs: violet
-    case "fence": case "sign":
+    case "fence": case "sign": case "wall": case "banner":
       return "#8a8f96"; // decor: grey
     default:
       return "#7fb069"; // machines: green
@@ -3993,9 +5503,9 @@ export function drawOverviewStatic(
   h: number,
 ) {
   setActiveWorld(s);
-  caveTheme = s.worldType === "cave";
+  setWorldThemes(s.worldType);
   const cell = s.camera.cell;
-  ctx.fillStyle = caveTheme ? "#171a21" : "#202329";
+  ctx.fillStyle = caveTheme ? "#171a21" : moonTheme ? "#141821" : beachTheme ? "#1d2b33" : "#202329";
   ctx.fillRect(0, 0, w, h);
   const origin = worldToScreen(s, w, h, 0, 0);
   const mapW = worldWidthFor(s.worldType) * cell;
@@ -4006,7 +5516,7 @@ export function drawOverviewStatic(
     ctx.drawImage(cache, origin.x, origin.y, mapW, mapH);
     ctx.imageSmoothingEnabled = true;
   } else {
-    ctx.fillStyle = caveTheme ? "#383e4a" : "#4f9c34";
+    ctx.fillStyle = caveTheme ? "#383e4a" : moonTheme ? "#8b919d" : beachTheme ? "#7fb069" : "#4f9c34";
     ctx.fillRect(origin.x, origin.y, mapW, mapH);
   }
   // veil: the map is a backdrop now, the numbers are the content
@@ -4064,7 +5574,7 @@ export function drawOverviewStatic(
     const size = Math.max(2.5, buildingSize(b.kind) * cell - 0.5);
     const p = worldToScreen(s, w, h, b.x, b.y);
     if (p.x < -size || p.y < -size || p.x > w + size || p.y > h + size) continue;
-    const color = overviewMarkerColor(b.kind);
+    const color = b.kind === "banner" ? bannerColor(b.decorColor).hex : overviewMarkerColor(b.kind);
     const list = byColor.get(color);
     if (list) list.push({ x: p.x, y: p.y, size });
     else byColor.set(color, [{ x: p.x, y: p.y, size }]);
@@ -4089,7 +5599,7 @@ export function drawOverviewStatic(
   }
 
   // gold frame so the world edge reads at a glance
-  ctx.strokeStyle = caveTheme ? "rgba(74,232,216,0.8)" : "rgba(201,162,39,0.85)";
+  ctx.strokeStyle = caveTheme ? "rgba(74,232,216,0.8)" : moonTheme ? "rgba(160,200,255,0.85)" : beachTheme ? "rgba(64,200,220,0.85)" : "rgba(201,162,39,0.85)";
   ctx.lineWidth = 1.5;
   ctx.strokeRect(origin.x - 1.5, origin.y - 1.5, mapW + 3, mapH + 3);
 }
@@ -4273,7 +5783,7 @@ export function drawWorld(
   opts: DrawOpts,
 ) {
   setActiveWorld(s);
-  caveTheme = s.worldType === "cave";
+  setWorldThemes(s.worldType);
   const cell = s.camera.cell;
   drawIronBackdrop(ctx, s, w, h);
 
@@ -4340,7 +5850,7 @@ export function drawWorld(
     if (focus) {
       const size = opts.ghost && opts.ghost.kind !== "belt" && opts.ghost.kind !== "belt2" &&
         opts.ghost.kind !== "belt3" && opts.ghost.kind !== "belt4" && opts.ghost.kind !== "beltBridge" && opts.ghost.kind !== "pipe" && opts.ghost.kind !== "pipeBridge" && opts.ghost.kind !== "rail" &&
-        opts.ghost.kind !== "floor" && opts.ghost.kind !== "demolish" && opts.ghost.kind !== "cable"
+        opts.ghost.kind !== "floor" && opts.ghost.kind !== "floorMetal" && opts.ghost.kind !== "floorWood" && opts.ghost.kind !== "floorCaveStone" && opts.ghost.kind !== "floorCrystal" && opts.ghost.kind !== "floorMoon" && opts.ghost.kind !== "floorDeck" && opts.ghost.kind !== "floorRemove" && opts.ghost.kind !== "demolish" && opts.ghost.kind !== "cable" && opts.ghost.kind !== "terrainBrush"
         ? buildingSize(opts.ghost.kind)
         : 1;
       const p = worldToScreen(s, w, h, focus.x, focus.y);
@@ -4353,16 +5863,27 @@ export function drawWorld(
   }
 
   // factory floor tiles: iterate the floor list (culled), never scan the
-  // whole visible grid; batched flat rects at wide zoom
+  // whole visible grid; batched flat rects at wide zoom, full material
+  // texture (concrete/metal/wood/cave stone/crystal) up close
   if (s.floors.length && cell >= 5) {
     const cells = floorCellsCache(s.floors);
+    const kindOf = (cx: number, cy: number): FloorKind => {
+      const k = s.floorTiles?.[`${cx},${cy}`];
+      return isFloorKind(k) ? k : "concrete";
+    };
     if (lod) {
-      for (const parity of [0, 1]) {
-        ctx.fillStyle = caveTheme ? (parity ? "#4a4458" : "#554e66") : parity ? "#6a7078" : "#757c85";
+      const byColor = new Map<string, Array<{ x: number; y: number }>>();
+      for (const c of cells) {
+        if (c.x < x0 || c.x > x1 || c.y < y0 || c.y > y1) continue;
+        const color = FLOOR_LOD[kindOf(c.x, c.y)][(c.x + c.y) % 2] ?? "#757c85";
+        const list = byColor.get(color);
+        if (list) list.push(c);
+        else byColor.set(color, [c]);
+      }
+      for (const [color, list] of byColor) {
+        ctx.fillStyle = color;
         ctx.beginPath();
-        for (const c of cells) {
-          if (c.x < x0 || c.x > x1 || c.y < y0 || c.y > y1) continue;
-          if ((c.x + c.y) % 2 !== parity) continue;
+        for (const c of list) {
           const p = worldToScreen(s, w, h, c.x, c.y);
           ctx.rect(p.x, p.y, cell + 0.5, cell + 0.5);
         }
@@ -4373,17 +5894,14 @@ export function drawWorld(
       for (const c of cells) {
         if (c.x < x0 || c.x > x1 || c.y < y0 || c.y > y1) continue;
         const p = worldToScreen(s, w, h, c.x, c.y);
-        ctx.fillStyle = caveTheme ? ((c.x + c.y) % 2 ? "#4a4458" : "#554e66") : (c.x + c.y) % 2 ? "#6a7078" : "#757c85";
-        ctx.fillRect(p.x, p.y, cell + 1, cell + 1);
-        ctx.strokeStyle = "rgba(0,0,0,0.35)";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(p.x + 0.5, p.y + 0.5, cell, cell);
-        // gold trim only on the floor area's outer south edge; on
-        // every tile it striped the whole floor with gold lines
-        if (!floorSet.has(`${c.x},${c.y + 1}`)) {
-          ctx.fillStyle = caveTheme ? "rgba(74,232,216,0.55)" : "rgba(255,201,60,0.5)";
-          ctx.fillRect(p.x, p.y + cell - Math.max(2, cell * 0.06), cell, Math.max(2, cell * 0.06));
-        }
+        const kind = kindOf(c.x, c.y);
+        const sameKind = (nx: number, ny: number) => floorSet.has(`${nx},${ny}`) && kindOf(nx, ny) === kind;
+        drawFloorTile(ctx, p.x, p.y, cell, kind, c.x, c.y, {
+          n: sameKind(c.x, c.y - 1),
+          s: sameKind(c.x, c.y + 1),
+          w: sameKind(c.x - 1, c.y),
+          e: sameKind(c.x + 1, c.y),
+        });
       }
     }
   }
@@ -4495,11 +6013,15 @@ export function drawWorld(
   const netMap = new Map((nets?.networks ?? []).map((n) => [n.id, n]));
   const beltTime = opts.time; // belts draw no power; chevrons always flow
   if (!lod) {
-    const coverage: Array<{ x: number; y: number; r: number; valid: boolean }> = [];
+    const coverage: Array<{ x: number; y: number; r: number; valid: boolean; shield?: boolean }> = [];
     const selectedBuilding = opts.selectedId !== null ? buildingMap.get(opts.selectedId) : undefined;
     if (selectedBuilding && (selectedBuilding.kind === "powerPole" || selectedBuilding.kind === "bigPowerPole")) {
       const c = buildingCenter(selectedBuilding);
       coverage.push({ x: c.x, y: c.y, r: poleRadius(selectedBuilding.kind), valid: true });
+    }
+    if (selectedBuilding && selectedBuilding.kind === "powerCentral") {
+      const c = buildingCenter(selectedBuilding);
+      coverage.push({ x: c.x, y: c.y, r: POWER_CENTRAL_SHIELD_RADIUS, valid: true, shield: true });
     }
     if (opts.ghost && (opts.ghost.kind === "powerPole" || opts.ghost.kind === "bigPowerPole")) {
       coverage.push({
@@ -4509,13 +6031,22 @@ export function drawWorld(
         valid: opts.ghost.valid,
       });
     }
+    if (opts.ghost && opts.ghost.kind === "powerCentral") {
+      coverage.push({
+        x: opts.ghost.x + 1,
+        y: opts.ghost.y + 1,
+        r: POWER_CENTRAL_SHIELD_RADIUS,
+        valid: opts.ghost.valid,
+        shield: true,
+      });
+    }
     for (const cov of coverage) {
       const p = worldToScreen(s, w, h, cov.x, cov.y);
-      ctx.fillStyle = cov.valid ? "rgba(255,217,112,0.13)" : "rgba(229,72,77,0.13)";
+      ctx.fillStyle = !cov.valid ? "rgba(229,72,77,0.13)" : cov.shield ? "rgba(122,214,245,0.12)" : "rgba(255,217,112,0.13)";
       ctx.beginPath();
       ctx.arc(p.x, p.y, cov.r * cell, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = cov.valid ? "rgba(255,201,60,0.75)" : "rgba(229,72,77,0.8)";
+      ctx.strokeStyle = !cov.valid ? "rgba(229,72,77,0.8)" : cov.shield ? "rgba(122,214,245,0.85)" : "rgba(255,201,60,0.75)";
       ctx.lineWidth = 2;
       ctx.setLineDash([7, 5]);
       ctx.stroke();
@@ -4960,7 +6491,7 @@ export function drawWorld(
       const p = worldToScreen(s, w, h, b.x, b.y);
       const st = BUILDING_STYLE[b.kind];
       const wpx = cell * footprint;
-      addRect(st.body, p.x + 0.5, p.y + 0.5, Math.max(1.5, wpx - 1), Math.max(1.5, wpx - 1));
+      addRect(b.kind === "banner" ? bannerColor(b.decorColor).hex : st.body, p.x + 0.5, p.y + 0.5, Math.max(1.5, wpx - 1), Math.max(1.5, wpx - 1));
       if (cell >= 6) {
         addRect(st.top, p.x + wpx * 0.22, p.y + wpx * 0.22, Math.max(1, wpx * 0.56), Math.max(1, wpx * 0.56));
       }
@@ -5006,6 +6537,10 @@ export function drawWorld(
       ctx.setLineDash([]);
     }
   } else {
+    const decorKindAt = new Map<number, BuildingKind>();
+    for (const b of s.buildings) {
+      if (b.kind === "wall" || b.kind === "fence") decorKindAt.set(nkey(b.x, b.y), b.kind);
+    }
     for (const b of s.buildings) {
       const footprint = buildingSize(b.kind);
       if (b.x + footprint < x0 - 1 || b.x > x1 + 1 || b.y + footprint < y0 - 1 || b.y > y1 + 1) continue;
@@ -5014,7 +6549,15 @@ export function drawWorld(
       if (lifted) ctx.globalAlpha = 0.45;
       const bp = nets?.byBuilding.get(b.id);
       const powered = bp ? bp.factor > 0 : b.burnLeft > 0;
-      drawBuilding(ctx, b, p.x, p.y, cell * footprint, opts.time, powered, b.id === opts.selectedId, solarFactor(s), opts.showBottlenecks !== false, intakeOccupied);
+      const decorDirs: DecorDirs | undefined = b.kind === "wall" || b.kind === "fence"
+        ? [
+            decorKindAt.get(nkey(b.x + 1, b.y)) === b.kind,
+            decorKindAt.get(nkey(b.x, b.y + 1)) === b.kind,
+            decorKindAt.get(nkey(b.x - 1, b.y)) === b.kind,
+            decorKindAt.get(nkey(b.x, b.y - 1)) === b.kind,
+          ]
+        : undefined;
+      drawBuilding(ctx, b, p.x, p.y, cell * footprint, opts.time, powered, b.id === opts.selectedId, solarFactor(s), opts.showBottlenecks !== false, intakeOccupied, decorDirs);
       if (lifted) {
         ctx.globalAlpha = 1;
         ctx.strokeStyle = "rgba(255,217,112,0.9)";
@@ -5411,6 +6954,148 @@ export function drawWorld(
   }
 
 
+  // barcos de carga: casco de madeira, vela branca, esteira de espuma
+  for (const boat of s.boats) {
+    if (boat.x < x0 - 3 || boat.x > x1 + 3 || boat.y < y0 - 3 || boat.y > y1 + 3) continue;
+    const p = worldToScreen(s, w, h, boat.x, boat.y);
+    if (lod) {
+      ctx.fillStyle = "#f5f0e6";
+      ctx.fillRect(p.x - 2.5, p.y - 2.5, 5, 5);
+      continue;
+    }
+    const u = cell;
+    const bob = Math.sin(opts.time * 1.9 + boat.id * 2.1) * u * 0.03;
+    if (boat.speed > 0) {
+      // foam wake trailing behind
+      for (let i = 0; i < 3; i++) {
+        const ph = (opts.time * 1.4 + i / 3 + boat.id * 0.29) % 1;
+        const bx = p.x - Math.cos(boat.angle) * u * (0.5 + ph * 1.1);
+        const by = p.y - Math.sin(boat.angle) * u * (0.5 + ph * 1.1);
+        ctx.strokeStyle = `rgba(255,255,255,${0.55 * (1 - ph)})`;
+        ctx.lineWidth = Math.max(1.6, u * 0.05);
+        ctx.beginPath();
+        ctx.ellipse(bx, by, u * (0.16 + ph * 0.3), u * (0.07 + ph * 0.13), boat.angle, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.save();
+    ctx.translate(p.x, p.y + bob);
+    ctx.rotate(boat.angle);
+    // hull shadow on the water
+    ctx.fillStyle = "rgba(10,50,80,0.35)";
+    ctx.beginPath();
+    ctx.ellipse(u * 0.04, u * 0.16, u * 0.62, u * 0.3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // hull: pointed bow, rounded stern, red stripe
+    ctx.fillStyle = "#8a5a30";
+    ctx.beginPath();
+    ctx.moveTo(u * 0.62, 0);
+    ctx.quadraticCurveTo(u * 0.34, -u * 0.3, -u * 0.34, -u * 0.28);
+    ctx.quadraticCurveTo(-u * 0.58, -u * 0.24, -u * 0.58, 0);
+    ctx.quadraticCurveTo(-u * 0.58, u * 0.24, -u * 0.34, u * 0.28);
+    ctx.quadraticCurveTo(u * 0.34, u * 0.3, u * 0.62, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#5d3d1e";
+    ctx.lineWidth = Math.max(1.6, u * 0.045);
+    ctx.stroke();
+    ctx.fillStyle = "#e5484d";
+    ctx.beginPath();
+    ctx.moveTo(u * 0.56, 0);
+    ctx.quadraticCurveTo(u * 0.3, -u * 0.24, -u * 0.32, -u * 0.22);
+    ctx.lineTo(-u * 0.32, -u * 0.13);
+    ctx.quadraticCurveTo(u * 0.28, -u * 0.14, u * 0.48, 0);
+    ctx.quadraticCurveTo(u * 0.28, u * 0.14, -u * 0.32, u * 0.13);
+    ctx.lineTo(-u * 0.32, u * 0.22);
+    ctx.quadraticCurveTo(u * 0.3, u * 0.24, u * 0.56, 0);
+    ctx.closePath();
+    ctx.fill();
+    // deck planks
+    ctx.fillStyle = "#c49a5e";
+    ctx.beginPath();
+    ctx.ellipse(-u * 0.05, 0, u * 0.42, u * 0.19, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(110,74,34,0.7)";
+    ctx.lineWidth = Math.max(1.2, u * 0.035);
+    for (const oy of [-0.09, 0, 0.09]) {
+      ctx.beginPath();
+      ctx.moveTo(-u * 0.44, oy * u);
+      ctx.lineTo(u * 0.34, oy * u);
+      ctx.stroke();
+    }
+    // mast + sail (bellying with the wind)
+    ctx.strokeStyle = "#6e4a22";
+    ctx.lineWidth = Math.max(2, u * 0.06);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(u * 0.08, 0);
+    ctx.lineTo(u * 0.08, -u * 0.52);
+    ctx.stroke();
+    const belly = u * (0.16 + 0.05 * Math.sin(opts.time * 2.2 + boat.id));
+    ctx.fillStyle = "#f8f3e8";
+    ctx.beginPath();
+    ctx.moveTo(u * 0.1, -u * 0.5);
+    ctx.quadraticCurveTo(u * 0.1 - belly, -u * 0.26, u * 0.1, -u * 0.04);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "rgba(160,140,110,0.8)";
+    ctx.lineWidth = Math.max(1.2, u * 0.035);
+    ctx.stroke();
+    ctx.fillStyle = "#e5484d";
+    ctx.beginPath();
+    ctx.moveTo(u * 0.08, -u * 0.52);
+    ctx.lineTo(u * 0.34, -u * 0.46);
+    ctx.lineTo(u * 0.08, -u * 0.4);
+    ctx.closePath();
+    ctx.fill();
+    // crates at the stern
+    ctx.fillStyle = "#9a6a35";
+    ctx.fillRect(-u * 0.52, -u * 0.16, u * 0.24, u * 0.32);
+    ctx.strokeStyle = "#6e4a22";
+    ctx.strokeRect(-u * 0.52, -u * 0.16, u * 0.24, u * 0.32);
+    ctx.restore();
+    if (boat.cargoItem && boat.cargoCount > 0) {
+      drawItemShape(ctx, boat.cargoItem, p.x - Math.cos(boat.angle) * u * 0.4, p.y - Math.sin(boat.angle) * u * 0.4 - u * 0.34 + bob, u * 0.46);
+      ctx.fillStyle = "#fff";
+      ctx.font = `bold ${Math.max(9, u * 0.22)}px Verdana, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`×${boat.cargoCount}`, p.x - Math.cos(boat.angle) * u * 0.4, p.y - Math.sin(boat.angle) * u * 0.4 - u * 0.72 + bob);
+    }
+  }
+
+  // clarão do raio cósmico (Lua): violeta quando frita, azul quando o
+  // escudo da Central bloqueia
+  if (s.cosmicFlash && s.playSeconds < s.cosmicFlash.until) {
+    const f = s.cosmicFlash;
+    const left = Math.max(0, f.until - s.playSeconds);
+    const alpha = Math.min(1, left / 0.7);
+    const p = worldToScreen(s, w, h, f.x, f.y);
+    const color = f.blocked ? "122,214,245" : "190,140,255";
+    const halo = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, cell * 2.4);
+    halo.addColorStop(0, `rgba(${color},${0.55 * alpha})`);
+    halo.addColorStop(1, `rgba(${color},0)`);
+    ctx.fillStyle = halo;
+    ctx.fillRect(p.x - cell * 2.4, p.y - cell * 2.4, cell * 4.8, cell * 4.8);
+    ctx.strokeStyle = `rgba(${color},${0.9 * alpha})`;
+    ctx.lineWidth = Math.max(2, cell * 0.07);
+    ctx.lineCap = "round";
+    // bolt from the sky
+    ctx.beginPath();
+    ctx.moveTo(p.x + cell * 0.5, p.y - cell * 2.6);
+    ctx.lineTo(p.x + cell * 0.12, p.y - cell * 1.5);
+    ctx.lineTo(p.x + cell * 0.34, p.y - cell * 1.45);
+    ctx.lineTo(p.x, p.y - cell * 0.3);
+    ctx.stroke();
+    if (f.blocked) {
+      ctx.strokeStyle = `rgba(122,214,245,${0.8 * alpha})`;
+      ctx.lineWidth = Math.max(2.2, cell * 0.08);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, cell * 0.85, Math.PI * 1.08, Math.PI * 1.92);
+      ctx.stroke();
+    }
+  }
+
   // cargo trains: voxel locomotive + wagon following the drawn arc
   // around bends (visual pose only), cargo on top, steam puffs
   for (const train of s.trains) {
@@ -5656,6 +7341,20 @@ export function drawWorld(
       ctx.strokeRect(p.x - m, p.y - m, bp.w * cell + m * 2, bp.h * cell + m * 2);
     }
     ctx.globalAlpha = 0.8;
+    if (bp.floors?.length && !lod) {
+      const bpFloorKind = new Map<string, FloorKind>();
+      for (const f of bp.floors) bpFloorKind.set(`${f.dx},${f.dy}`, isFloorKind(f.kind) ? f.kind : "concrete");
+      for (const f of bp.floors) {
+        const kind = bpFloorKind.get(`${f.dx},${f.dy}`) ?? "concrete";
+        const bpPos = worldToScreen(s, w, h, bp.x + f.dx, bp.y + f.dy);
+        drawFloorTile(ctx, bpPos.x, bpPos.y, cell, kind, bp.x + f.dx, bp.y + f.dy, {
+          n: bpFloorKind.get(`${f.dx},${f.dy - 1}`) === kind,
+          s: bpFloorKind.get(`${f.dx},${f.dy + 1}`) === kind,
+          w: bpFloorKind.get(`${f.dx - 1},${f.dy}`) === kind,
+          e: bpFloorKind.get(`${f.dx + 1},${f.dy}`) === kind,
+        });
+      }
+    }
     const bpBeltMap = new Map<number, Belt>();
     const bpDeckMap = new Map<number, Belt>();
     for (const belt of bp.belts) {
@@ -5675,6 +7374,7 @@ export function drawWorld(
         id: -1, kind: b.kind, x: bp.x + b.dx, y: bp.y + b.dy, dir: b.dir, resource: null,
         input: {}, output: {}, storage: {}, fuel: 0, burnLeft: 0, progress: 0,
         crafting: null, recipe: null, splitIndex: 0, state: "parada", level: 1, oil: 0, fluid: null, charge: 0,
+        decorText: b.decorText, decorColor: b.decorColor,
       };
       for (let dy = 0; dy < size; dy++)
         for (let dx = 0; dx < size; dx++) bpBuildingCells.set(nkey(fake.x + dx, fake.y + dy), fake);
@@ -5747,8 +7447,21 @@ export function drawWorld(
           id: -1, kind: b.kind, x: bp.x + b.dx, y: bp.y + b.dy, dir: b.dir, resource: null,
           input: {}, output: {}, storage: {}, fuel: 0, burnLeft: 0, progress: 0,
           crafting: null, recipe: null, splitIndex: 0, state: "parada", level: 1, oil: 0, fluid: null, charge: 0,
+          decorText: b.decorText, decorColor: b.decorColor,
         },
         bpPos.x, bpPos.y, cell * buildingSize(b.kind), opts.time, false, false, 0.7, true, bpIntakeOccupied,
+        b.kind === "wall" || b.kind === "fence"
+          ? [
+              bp.buildings.some((o) => o.kind === b.kind && o.dx === b.dx + 1 && o.dy === b.dy) ||
+                s.buildings.some((o) => o.kind === b.kind && o.x === bp.x + b.dx + 1 && o.y === bp.y + b.dy),
+              bp.buildings.some((o) => o.kind === b.kind && o.dx === b.dx && o.dy === b.dy + 1) ||
+                s.buildings.some((o) => o.kind === b.kind && o.x === bp.x + b.dx && o.y === bp.y + b.dy + 1),
+              bp.buildings.some((o) => o.kind === b.kind && o.dx === b.dx - 1 && o.dy === b.dy) ||
+                s.buildings.some((o) => o.kind === b.kind && o.x === bp.x + b.dx - 1 && o.y === bp.y + b.dy),
+              bp.buildings.some((o) => o.kind === b.kind && o.dx === b.dx && o.dy === b.dy - 1) ||
+                s.buildings.some((o) => o.kind === b.kind && o.x === bp.x + b.dx && o.y === bp.y + b.dy - 1),
+            ]
+          : undefined,
       );
     }
     for (const cable of bp.cables ?? []) {
@@ -5780,7 +7493,7 @@ export function drawWorld(
   if (opts.ghost) {
     const g = opts.ghost;
     const p = worldToScreen(s, w, h, g.x, g.y);
-    const ghostSize = g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "beltBridge" && g.kind !== "pipe" && g.kind !== "pipeBridge" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable"
+    const ghostSize = g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "beltBridge" && g.kind !== "pipe" && g.kind !== "pipeBridge" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "floorMetal" && g.kind !== "floorWood" && g.kind !== "floorCaveStone" && g.kind !== "floorCrystal" && g.kind !== "floorMoon" && g.kind !== "floorDeck" && g.kind !== "floorRemove" && g.kind !== "demolish" && g.kind !== "cable" && g.kind !== "terrainBrush"
       ? buildingSize(g.kind)
       : 1;
     ctx.fillStyle = g.valid ? "rgba(80,220,90,0.35)" : "rgba(229,72,77,0.45)";
@@ -5802,6 +7515,11 @@ export function drawWorld(
         ctx.arc(cx, cy, dot / 2 + 1.5, 0, Math.PI * 2);
         ctx.fill();
       }
+    }
+    if (!lod && (g.kind === "floor" || g.kind === "floorMetal" || g.kind === "floorWood" || g.kind === "floorCaveStone" || g.kind === "floorCrystal" || g.kind === "floorMoon" || g.kind === "floorDeck")) {
+      ctx.globalAlpha = 0.85;
+      drawFloorTile(ctx, p.x, p.y, cell, FLOOR_TOOL_KIND[g.kind] ?? "concrete", g.x, g.y);
+      ctx.globalAlpha = 1;
     }
     if (!lod && (g.kind === "pipe" || g.kind === "pipeBridge")) {
       const [gdx, gdy] = DIR_VEC[g.dir] ?? [1, 0];
@@ -5827,7 +7545,7 @@ export function drawWorld(
       );
       ctx.restore();
     }
-    if (ghostSize >= 1 && g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "beltBridge" && g.kind !== "pipe" && g.kind !== "pipeBridge" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable" && !lod) {
+    if (ghostSize >= 1 && g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "beltBridge" && g.kind !== "pipe" && g.kind !== "pipeBridge" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "floorMetal" && g.kind !== "floorWood" && g.kind !== "floorCaveStone" && g.kind !== "floorCrystal" && g.kind !== "floorMoon" && g.kind !== "floorDeck" && g.kind !== "floorRemove" && g.kind !== "demolish" && g.kind !== "cable" && g.kind !== "terrainBrush" && !lod) {
       ctx.globalAlpha = 0.75;
       drawBuilding(
         ctx,
@@ -5835,8 +7553,17 @@ export function drawWorld(
           id: -1, kind: g.kind, x: g.x, y: g.y, dir: g.dir, resource: null,
           input: {}, output: {}, storage: {}, fuel: 0, burnLeft: 0, progress: 0,
           crafting: null, recipe: null, splitIndex: 0, state: "parada", level: 1, oil: 0, fluid: null, charge: 0,
+          decorText: g.decorText, decorColor: g.decorColor,
         },
         p.x, p.y, cell * ghostSize, opts.time, false, false, 0.7, true, intakeOccupied,
+        g.kind === "wall" || g.kind === "fence"
+          ? [
+              s.buildings.some((o) => o.kind === g.kind && o.x === g.x + 1 && o.y === g.y),
+              s.buildings.some((o) => o.kind === g.kind && o.x === g.x && o.y === g.y + 1),
+              s.buildings.some((o) => o.kind === g.kind && o.x === g.x - 1 && o.y === g.y),
+              s.buildings.some((o) => o.kind === g.kind && o.x === g.x && o.y === g.y - 1),
+            ]
+          : undefined,
       );
       ctx.globalAlpha = 1;
     }
@@ -5878,7 +7605,7 @@ export function drawWorld(
     const g = opts.ghost;
     const label = g.label ?? "";
     const size = g.kind !== "belt" && g.kind !== "belt2" && g.kind !== "belt3" && g.kind !== "belt4" && g.kind !== "beltBridge" &&
-      g.kind !== "pipe" && g.kind !== "pipeBridge" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "demolish" && g.kind !== "cable"
+      g.kind !== "pipe" && g.kind !== "pipeBridge" && g.kind !== "rail" && g.kind !== "floor" && g.kind !== "floorMetal" && g.kind !== "floorWood" && g.kind !== "floorCaveStone" && g.kind !== "floorCrystal" && g.kind !== "floorMoon" && g.kind !== "floorDeck" && g.kind !== "floorRemove" && g.kind !== "demolish" && g.kind !== "cable" && g.kind !== "terrainBrush"
       ? buildingSize(g.kind)
       : 1;
     const p = worldToScreen(s, w, h, g.x + size / 2, g.y);
