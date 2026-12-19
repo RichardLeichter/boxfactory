@@ -65,14 +65,28 @@ body {
   width: 2.5rem;
   height: 2.5rem;
   flex-shrink: 0;
-  border-radius: 0.5rem;
-  border: 2px solid rgba(0, 0, 0, 0.6);
-  background: #2b2f36;
+  border-radius: 0.7rem;
+  border: 2px solid rgba(0, 0, 0, 0.68);
+  background: linear-gradient(180deg, #3d444f 0%, #2e333c 55%, #262b33 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.35),
+    0 3px 0 rgba(0, 0, 0, 0.55),
+    0 7px 14px rgba(0, 0, 0, 0.3);
   color: #fff;
   font-size: 0.85rem;
+  transition: filter 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
 }
+.hud-btn:hover { filter: brightness(1.14); }
 .hud-btn:active {
-  background: #3a3f47;
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 1px 0 rgba(0, 0, 0, 0.55);
+}
+.hud-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #ffd94d 0%, #e8b13c 45%, #c9a227 78%, #a9861f 100%);
+  color: #1a1405;
 }
 
 .zoom-btn {
@@ -80,29 +94,53 @@ body {
   place-items: center;
   width: 2.25rem;
   height: 2.25rem;
-  border-radius: 0.5rem;
-  border: 2px solid rgba(0, 0, 0, 0.65);
-  background: rgba(43, 47, 54, 0.92);
+  border-radius: 0.65rem;
+  border: 2px solid rgba(0, 0, 0, 0.68);
+  background: linear-gradient(180deg, rgba(61, 68, 79, 0.96) 0%, rgba(38, 43, 51, 0.96) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.35),
+    0 3px 0 rgba(0, 0, 0, 0.55);
   color: #fff;
   font-size: 1.15rem;
   font-weight: 700;
   line-height: 1;
+  transition: filter 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
 }
+.zoom-btn:hover { filter: brightness(1.14); }
 .zoom-btn:active {
-  background: #3a3f47;
+  transform: translateY(2px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 1px 0 rgba(0, 0, 0, 0.55);
 }
 
 .action-btn {
-  border-radius: 0.5rem;
-  border: 2px solid rgba(0, 0, 0, 0.65);
-  background: #3a3f47;
+  border-radius: 0.8rem;
+  border: 2px solid rgba(0, 0, 0, 0.68);
+  background: linear-gradient(180deg, #3d444f 0%, #2e333c 55%, #262b33 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.35),
+    0 4px 0 rgba(0, 0, 0, 0.55),
+    0 9px 18px rgba(0, 0, 0, 0.32);
   color: #fff;
   padding: 0.45rem 0.8rem;
   font-size: 0.85rem;
   font-weight: 700;
+  transition: filter 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
 }
+.action-btn:hover { filter: brightness(1.14); }
 .action-btn:active {
-  background: #484e57;
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 1px 0 rgba(0, 0, 0, 0.55);
+}
+.action-btn:disabled { opacity: 0.55; }
+.action-btn:focus-visible, .hud-btn:focus-visible, .zoom-btn:focus-visible,
+.title-btn:focus-visible, .title-btn-primary:focus-visible, .pick-card:focus-visible,
+.select-btn:focus-visible {
+  outline: 3px solid #ffc93c;
+  outline-offset: 2px;
 }
 
 /* Selection buttons in panels (production items, recipes, drone pair,
@@ -111,25 +149,83 @@ body {
    with black text, same as that box, so what the player is viewing
    stands out; the rest stay neutral. */
 .select-btn {
-  border-radius: 0.5rem;
-  border: 2px solid rgba(255, 255, 255, 0.15);
-  background: #33383f;
-  color: rgba(255, 255, 255, 0.85);
+  border-radius: 0.7rem;
+  border: 2px solid rgba(0, 0, 0, 0.62);
+  background: linear-gradient(180deg, #3d444f 0%, #2e333c 55%, #262b33 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.35),
+    0 3px 0 rgba(0, 0, 0, 0.5),
+    0 6px 12px rgba(0, 0, 0, 0.28);
+  color: rgba(255, 255, 255, 0.92);
   font-weight: 700;
+  transition: filter 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
 }
+.select-btn:hover { filter: brightness(1.13); }
 .select-btn:active {
-  background: #3f454e;
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 1px 0 rgba(0, 0, 0, 0.5);
 }
+.select-btn:disabled { opacity: 0.55; }
 .select-btn[aria-pressed="true"] {
-  border-color: rgba(0, 0, 0, 0.65);
-  background: #c9a227;
-  color: #000;
+  border-color: rgba(0, 0, 0, 0.72);
+  background: linear-gradient(180deg, #ffd94d 0%, #e8b13c 45%, #c9a227 78%, #a9861f 100%);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -3px 0 rgba(107, 85, 16, 0.5),
+    0 3px 0 rgba(0, 0, 0, 0.55),
+    0 7px 16px rgba(0, 0, 0, 0.35);
+  color: #1a1405;
 }
 .select-btn .select-sub {
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(255, 255, 255, 0.62);
 }
 .select-btn[aria-pressed="true"] .select-sub {
-  color: rgba(0, 0, 0, 0.65);
+  color: rgba(26, 20, 5, 0.68);
+}
+
+/* Slot da hotbar / célula de grade (menu, criativo, editor): mesma peça
+   de máquina dos botões da tela inicial, selecionado dourado. */
+.slot-btn {
+  border: 2px solid rgba(0, 0, 0, 0.68);
+  background: linear-gradient(180deg, #343b46 0%, #2a2f37 55%, #23272f 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.45),
+    0 3px 0 rgba(0, 0, 0, 0.5);
+  color: #fff;
+  transition: filter 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
+}
+.slot-btn:hover { filter: brightness(1.13); }
+.slot-btn:active {
+  transform: translateY(2px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 1px 0 rgba(0, 0, 0, 0.5);
+}
+.slot-btn[aria-pressed="true"], .slot-btn.slot-on, .action-btn.slot-on {
+  border-color: rgba(0, 0, 0, 0.72);
+  background: linear-gradient(180deg, #ffd94d 0%, #e8b13c 45%, #c9a227 78%, #a9861f 100%);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -3px 0 rgba(107, 85, 16, 0.5),
+    0 3px 0 rgba(0, 0, 0, 0.55),
+    0 7px 16px rgba(0, 0, 0, 0.35);
+  color: #1a1405;
+}
+.slot-btn:disabled { opacity: 0.55; }
+.slot-btn:focus-visible {
+  outline: 3px solid #ffc93c;
+  outline-offset: 2px;
+}
+.cave-theme .slot-btn[aria-pressed="true"], .cave-theme .slot-btn.slot-on, .cave-theme .action-btn.slot-on {
+  background: linear-gradient(180deg, #a5f3fc 0%, #67e8f9 45%, #22b8cf 100%);
+  color: #082f3a;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -3px 0 rgba(8, 47, 58, 0.4),
+    0 3px 0 rgba(0, 0, 0, 0.55),
+    0 0 14px rgba(103, 232, 249, 0.4);
 }
 
 /* BoxFactory title logo decorations */
@@ -203,8 +299,8 @@ body {
 }
 .logo-machine-gear {
   animation: logo-spin 2.8s linear infinite;
-  transform-box: fill-box;
-  transform-origin: center;
+  transform-box: view-box;
+  transform-origin: 96.5px 84px;
 }
 .logo-smoke {
   animation: logo-smoke 3.3s ease-out infinite;
@@ -273,6 +369,144 @@ html[data-tab-hidden="1"] .logo-furnace-glow {
   .logo-smoke, .logo-machine-bob, .logo-robot-walk, .logo-robot-face,
   .logo-robot-bob, .logo-robot-eye, .logo-robot-arm, .logo-robot-wheel,
   .logo-robot-antenna { animation: none; }
+}
+
+/* Tela inicial: botões no mesmo padrão dos cards — volume, brilho no
+   topo, borda de baixo como peça de máquina, toque que afunda. */
+.title-btn-primary {
+  position: relative;
+  overflow: hidden;
+  border-radius: 0.9rem;
+  border: 2px solid rgba(0, 0, 0, 0.72);
+  background: linear-gradient(180deg, #ffd94d 0%, #e8b13c 45%, #c9a227 78%, #a9861f 100%);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -3px 0 rgba(107, 85, 16, 0.55),
+    0 6px 0 rgba(0, 0, 0, 0.6),
+    0 14px 26px rgba(0, 0, 0, 0.45);
+  color: #1a1405;
+  transition: filter 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
+}
+.title-btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.5) 48%, transparent 62%);
+  transform: translateX(-130%);
+  animation: title-shine 4.6s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes title-shine {
+  0%, 62% { transform: translateX(-130%); }
+  88%, 100% { transform: translateX(130%); }
+}
+.title-btn-primary:hover { filter: brightness(1.07); }
+.title-btn-primary:active {
+  transform: translateY(4px);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.4),
+    inset 0 -2px 0 rgba(107, 85, 16, 0.55),
+    0 2px 0 rgba(0, 0, 0, 0.6),
+    0 6px 14px rgba(0, 0, 0, 0.4);
+}
+.title-btn-primary:disabled { filter: saturate(0.4); }
+.title-btn-primary:disabled::after { animation: none; }
+.title-btn {
+  border-radius: 0.9rem;
+  border: 2px solid rgba(0, 0, 0, 0.68);
+  background: linear-gradient(180deg, #3d444f 0%, #2e333c 55%, #262b33 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.35),
+    0 4px 0 rgba(0, 0, 0, 0.55),
+    0 10px 20px rgba(0, 0, 0, 0.35);
+  color: #fff;
+  transition: filter 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
+}
+.title-btn:hover { filter: brightness(1.14); }
+.title-btn:active {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 1px 0 rgba(0, 0, 0, 0.55);
+}
+.title-btn:disabled { opacity: 0.55; }
+/* Mesmo volume do .title-btn, em vermelho: ação destrutiva da criação
+   de mundo (apagar e recomeçar) sem sair do padrão da tela inicial. */
+.title-btn-danger {
+  border-radius: 0.9rem;
+  border: 2px solid rgba(0, 0, 0, 0.68);
+  background: linear-gradient(180deg, #f0565b 0%, #d63a40 55%, #b92c32 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.3),
+    0 4px 0 rgba(0, 0, 0, 0.55),
+    0 10px 20px rgba(0, 0, 0, 0.35);
+  color: #fff;
+  transition: filter 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
+}
+.title-btn-danger:hover { filter: brightness(1.1); }
+.title-btn-danger:active {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 1px 0 rgba(0, 0, 0, 0.55);
+}
+.title-btn-danger:disabled { opacity: 0.55; }
+.title-btn-danger:focus-visible {
+  outline: 3px solid #ffc93c;
+  outline-offset: 2px;
+}
+/* Campo da seed no mesmo padrão: peça escura afundada ao lado do dado,
+   com o foco amarelo dos botões da tela inicial. */
+.title-field {
+  border-radius: 0.9rem;
+  border: 2px solid rgba(0, 0, 0, 0.68);
+  background: linear-gradient(180deg, #22262d 0%, #262b33 100%);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.55),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+  color: #fff;
+  outline: none;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.title-field:focus {
+  border-color: #ffc93c;
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.55),
+    0 0 0 1px #ffc93c;
+}
+.title-field[aria-invalid="true"] {
+  border-color: #e5484d;
+}
+.title-field[aria-invalid="true"]:focus {
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.55),
+    0 0 0 1px #e5484d;
+}
+/* Cards de escolha (bioma/modo): sobem de leve no mouse, afundam no toque */
+.pick-card {
+  transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease, filter 0.12s ease;
+}
+.pick-card:hover { filter: brightness(1.08); }
+@media (hover: hover) {
+  .pick-card:hover { transform: translateY(-2px); }
+}
+.pick-card:active { transform: translateY(1px) scale(0.995); }
+/* Fagulhas subindo na tela inicial */
+@keyframes title-spark-rise {
+  0% { transform: translateY(0) translateX(0); opacity: 0; }
+  14% { opacity: 0.9; }
+  100% { transform: translateY(-46vh) translateX(14px); opacity: 0; }
+}
+.title-spark { animation: title-spark-rise 7s linear infinite; opacity: 0; }
+html[data-tab-hidden="1"] .title-spark,
+html[data-tab-hidden="1"] .title-btn-primary::after {
+  animation-play-state: paused !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .title-spark { animation: none; opacity: 0.35; }
+  .title-btn-primary::after { animation: none; }
 }
 
 /* Fullscreen game root (menu button; exits only via button or native Esc) */
@@ -351,18 +585,17 @@ html[data-tab-hidden="1"] .logo-furnace-glow {
 .cave-theme .hud-btn,
 .cave-theme .zoom-btn {
   border-color: rgba(103, 232, 249, 0.35);
-  background: #232a3d;
+  background: linear-gradient(180deg, #2e3850 0%, #232a3d 55%, #1c2233 100%);
 }
-.cave-theme .hud-btn:active,
-.cave-theme .zoom-btn:active {
-  background: #2e3850;
-}
-.cave-theme .action-btn {
+.cave-theme .action-btn,
+.cave-theme .select-btn,
+.cave-theme .slot-btn {
   border-color: rgba(103, 232, 249, 0.28);
-  background: #2b3348;
+  background: linear-gradient(180deg, #36415c 0%, #2b3348 55%, #232a3d 100%);
 }
-.cave-theme .action-btn:active {
-  background: #36415c;
+.cave-theme .hud-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #a5f3fc 0%, #67e8f9 45%, #22b8cf 100%);
+  color: #082f3a;
 }
 /* Hotbar shine: borda de cristal, brilho interno no topo e halo ciano
    discreto, com um fio quente de lava embaixo. */
@@ -383,10 +616,351 @@ html[data-tab-hidden="1"] .logo-furnace-glow {
 /* Seleção nos painéis: cristal ciano em vez do amarelo clássico. */
 .cave-theme .select-btn[aria-pressed="true"] {
   border-color: rgba(0, 0, 0, 0.65);
-  background: #67e8f9;
+  background: linear-gradient(180deg, #a5f3fc 0%, #67e8f9 45%, #22b8cf 100%);
   color: #082f3a;
-  box-shadow: 0 0 10px rgba(103, 232, 249, 0.45);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -3px 0 rgba(8, 47, 58, 0.4),
+    0 3px 0 rgba(0, 0, 0, 0.55),
+    0 0 14px rgba(103, 232, 249, 0.45);
 }
 .cave-theme .select-btn[aria-pressed="true"] .select-sub {
   color: rgba(8, 47, 58, 0.7);
 }
+
+/* Cards de bioma (menu Novo mundo): cenas desenhadas em SVG com vida —
+   rotor da mineradora girando, minério/cristal andando na esteira,
+   turbina do gerador de lava, brilhos, brasas e bolhas. Leve: só CSS. */
+@keyframes biome-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes biome-belt-move {
+  from { transform: translateX(0); }
+  to { transform: translateX(28px); }
+}
+@keyframes biome-belt-move-cave {
+  from { transform: translateX(0); }
+  to { transform: translateX(26px); }
+}
+@keyframes biome-glow-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+@keyframes biome-cloud-drift {
+  from { transform: translateX(-3px); }
+  to { transform: translateX(5px); }
+}
+@keyframes biome-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@keyframes biome-sparkle {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+@keyframes biome-twinkle {
+  0%, 100% { opacity: 0.2; }
+  50% { opacity: 0.95; }
+}
+@keyframes biome-ember-rise {
+  0% { transform: translateY(0); opacity: 0; }
+  18% { opacity: 1; }
+  100% { transform: translateY(-20px) translateX(3px); opacity: 0; }
+}
+@keyframes biome-bubble-pop {
+  0%, 100% { transform: scale(0.55); opacity: 0.35; }
+  45% { transform: scale(1.15); opacity: 1; }
+  60% { transform: scale(0.8); opacity: 0.6; }
+}
+@keyframes biome-pipe-flow {
+  /* positivo: os traços andam contra o sentido do caminho
+     (máquina -> poça), ou seja, a lava entra na máquina */
+  to { stroke-dashoffset: 24; }
+}
+@keyframes biome-lava-blob {
+  0% { transform: translate(142px, 102px) scale(0.7); opacity: 0; }
+  10% { opacity: 1; }
+  38% { transform: translate(122px, 97px) scale(1); opacity: 1; }
+  68% { transform: translate(104px, 91px) scale(1); opacity: 1; }
+  90% { transform: translate(88px, 86.5px) scale(0.85); opacity: 1; }
+  100% { transform: translate(84px, 86px) scale(0.4); opacity: 0; }
+}
+.biome-lava-blob { animation: biome-lava-blob 1.9s linear infinite; opacity: 0; }
+@keyframes biome-suction {
+  0% { transform: scale(0.35); opacity: 0.85; }
+  100% { transform: scale(1.5); opacity: 0; }
+}
+.biome-suction {
+  animation: biome-suction 1.9s ease-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+}
+@keyframes biome-ore-out {
+  0% { transform: translate(63px, 82px) scale(0.55); opacity: 0; }
+  7% { opacity: 1; }
+  15% { transform: translate(63px, 96px) scale(1); opacity: 1; }
+  20% { transform: translate(63px, 94.5px) scale(1.04, 0.92); opacity: 1; }
+  24% { transform: translate(60px, 95.5px) scale(1); opacity: 1; }
+  72% { transform: translate(36px, 97.5px) scale(1); opacity: 1; }
+  82% { transform: translate(27px, 91px) rotate(-14deg); opacity: 1; }
+  90% { transform: translate(23px, 97px) scale(0.9); opacity: 0; }
+  100% { transform: translate(23px, 97px) scale(0.9); opacity: 0; }
+}
+.biome-ore-out {
+  animation: biome-ore-out 4.8s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+}
+@keyframes biome-heat-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+.biome-rotor {
+  animation: biome-spin 3.2s linear infinite;
+  /* Eixo exato no cubo (62,65): com fill-box o centro da caixa do rotor
+     de 3 pontas fica acima do cubo e ele gira fora do eixo. */
+  transform-box: view-box;
+  transform-origin: 62px 65px;
+}
+.biome-turbine {
+  animation: biome-spin 5s linear infinite reverse;
+  transform-box: view-box;
+  transform-origin: 58px 66px;
+}
+.biome-sun-rays {
+  animation: biome-spin 26s linear infinite;
+  transform-box: view-box;
+  transform-origin: 174px 16px;
+}
+.biome-belt-items { animation: biome-belt-move 2.8s linear infinite; }
+.biome-belt-items-cave { animation: biome-belt-move-cave 3.4s linear infinite; }
+.biome-glow-pulse { animation: biome-glow-pulse 3.2s ease-in-out infinite; }
+.biome-cloud { animation: biome-cloud-drift 9s ease-in-out infinite alternate; }
+.biome-blink { animation: biome-blink 1.8s ease-in-out infinite; }
+.biome-sparkle { animation: biome-sparkle 2.6s ease-in-out infinite; }
+.biome-twinkle { animation: biome-twinkle 3.4s ease-in-out infinite; }
+.biome-ember { animation: biome-ember-rise 3.6s ease-out infinite; opacity: 0; }
+.biome-bubble {
+  animation: biome-bubble-pop 3s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.biome-pipe-flow { animation: biome-pipe-flow 0.9s linear infinite; }
+.biome-heat { animation: biome-heat-pulse 1.6s ease-in-out infinite; }
+/* Cards de modo (Normal/Criativo): mesmo nível das cenas de bioma —
+   engrenagem da Construtora girando no eixo, barra de missão enchendo
+   com os níveis acendendo, selo de missão cumprida, cubo e itens
+   flutuando e slots do inventário criativo pulsando. */
+@keyframes mode-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+.mode-float { animation: mode-float 3.2s ease-in-out infinite; }
+@keyframes mode-gear-spin {
+  to { transform: rotate(360deg); }
+}
+.mode-gear {
+  animation: mode-gear-spin 7s linear infinite;
+  /* engrenagem simétrica: o centro da caixa é o eixo exato */
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes mode-progress-fill {
+  from { transform: scaleX(0.08); }
+  to { transform: scaleX(1); }
+}
+.mode-progress {
+  animation: mode-progress-fill 4.6s ease-in-out infinite alternate;
+  transform-box: fill-box;
+  transform-origin: 0 50%;
+}
+@keyframes mode-pip-light {
+  0%, 100% { opacity: 0.25; }
+  22%, 62% { opacity: 1; }
+}
+.mode-pip { animation: mode-pip-light 4.6s ease-in-out infinite; }
+@keyframes mode-check-pop {
+  0%, 52% { transform: scale(0.35); opacity: 0; }
+  66% { transform: scale(1.18); opacity: 1; }
+  76%, 92% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(0.35); opacity: 0; }
+}
+.mode-check {
+  animation: mode-check-pop 4.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes mode-slot-pop {
+  0%, 100% { transform: scale(1); }
+  14% { transform: scale(1.1); }
+  28% { transform: scale(1); }
+}
+.mode-slot {
+  animation: mode-slot-pop 2.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+/* Aba escondida: congela as cenas, igual à cena do logo. */
+html[data-tab-hidden="1"] .biome-scene * {
+  animation-play-state: paused !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .biome-scene * { animation: none !important; }
+  .biome-ember { opacity: 0.8; }
+}
+
+/* Expansões Lua e Praia: temática própria no mesmo padrão das Cavernas.
+   Lua = ardósia azul-prateada + brilho de escudo; Praia = turquesa do
+   mar + areia. Só vale com a classe na raiz; tamanhos/safe areas iguais. */
+.game-root.moon-theme {
+  background: #141821;
+}
+.moon-theme .hud-btn,
+.moon-theme .zoom-btn {
+  border-color: rgba(160, 200, 255, 0.35);
+  background: linear-gradient(180deg, #323c52 0%, #262e42 55%, #1e2536 100%);
+}
+.moon-theme .action-btn,
+.moon-theme .select-btn,
+.moon-theme .slot-btn {
+  border-color: rgba(160, 200, 255, 0.28);
+  background: linear-gradient(180deg, #3a465f 0%, #2e3850 55%, #262e42 100%);
+}
+.moon-theme .hud-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #d6e9ff 0%, #a8d8ff 45%, #6ab0e8 100%);
+  color: #10233d;
+}
+.moon-theme .moon-hotbar {
+  border-color: rgba(160, 200, 255, 0.55);
+  background: linear-gradient(180deg, #2a3348 0%, #1e2536 55%, #1a2030 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(214, 233, 255, 0.35),
+    inset 0 -2px 0 rgba(255, 217, 74, 0.3),
+    0 0 14px rgba(122, 214, 245, 0.2),
+    0 10px 24px rgba(0, 0, 0, 0.55);
+}
+.moon-theme .slot-btn[aria-pressed="true"], .moon-theme .slot-btn.slot-on, .moon-theme .action-btn.slot-on,
+.moon-theme .select-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #d6e9ff 0%, #a8d8ff 45%, #6ab0e8 100%);
+  color: #10233d;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -3px 0 rgba(16, 35, 61, 0.4),
+    0 3px 0 rgba(0, 0, 0, 0.55),
+    0 0 14px rgba(122, 214, 245, 0.4);
+}
+.moon-theme .select-btn[aria-pressed="true"] .select-sub {
+  color: rgba(16, 35, 61, 0.7);
+}
+
+.game-root.beach-theme {
+  background: #1d2b33;
+}
+.beach-theme .hud-btn,
+.beach-theme .zoom-btn {
+  border-color: rgba(64, 200, 220, 0.35);
+  background: linear-gradient(180deg, #2e4a52 0%, #243c44 55%, #1e323a 100%);
+}
+.beach-theme .action-btn,
+.beach-theme .select-btn,
+.beach-theme .slot-btn {
+  border-color: rgba(64, 200, 220, 0.28);
+  background: linear-gradient(180deg, #37565e 0%, #2c464e 55%, #243c44 100%);
+}
+.beach-theme .hud-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #b8f4ec 0%, #5ad6c9 45%, #2ea89e 100%);
+  color: #0a2e2a;
+}
+.beach-theme .beach-hotbar {
+  border-color: rgba(64, 200, 220, 0.55);
+  background: linear-gradient(180deg, #2c464e 0%, #20363e 55%, #1c3038 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(184, 244, 236, 0.35),
+    inset 0 -2px 0 rgba(242, 226, 176, 0.35),
+    0 0 14px rgba(64, 200, 220, 0.22),
+    0 10px 24px rgba(0, 0, 0, 0.55);
+}
+.beach-theme .slot-btn[aria-pressed="true"], .beach-theme .slot-btn.slot-on, .beach-theme .action-btn.slot-on,
+.beach-theme .select-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #b8f4ec 0%, #5ad6c9 45%, #2ea89e 100%);
+  color: #0a2e2a;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -3px 0 rgba(10, 46, 42, 0.4),
+    0 3px 0 rgba(0, 0, 0, 0.55),
+    0 0 14px rgba(64, 200, 220, 0.4);
+}
+.beach-theme .select-btn[aria-pressed="true"] .select-sub {
+  color: rgba(10, 46, 42, 0.7);
+}
+
+/* Cards Lua/Praia/Mapa próprio: raio cósmico batendo no escudo, barco
+   navegando, turbina girando, palmeira balançando, pincel pintando. */
+@keyframes biome-shield-dash {
+  to { stroke-dashoffset: -22; }
+}
+.biome-shield-dash { animation: biome-shield-dash 1.6s linear infinite; }
+@keyframes biome-cosmic-bolt {
+  0%, 55%, 100% { opacity: 0; transform: translateY(-6px); }
+  62%, 78% { opacity: 1; transform: translateY(0); }
+  86% { opacity: 0.25; }
+}
+.biome-cosmic-bolt { animation: biome-cosmic-bolt 3.8s ease-in-out infinite; opacity: 0; }
+@keyframes biome-boat-sail {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  30% { transform: translate(7px, -2.5px) rotate(-1.6deg); }
+  65% { transform: translate(13px, 0.5px) rotate(1.2deg); }
+}
+.biome-boat-sail {
+  animation: biome-boat-sail 6.5s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes biome-turbine-blades {
+  to { transform: rotate(360deg); }
+}
+.biome-turbine-blades {
+  animation: biome-turbine-blades 3.4s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes biome-palm-sway {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(2.4deg); }
+}
+.biome-palm-sway {
+  animation: biome-palm-sway 3.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: 0 100%;
+}
+@keyframes biome-wave-drift {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(6px); }
+}
+.biome-wave-drift { animation: biome-wave-drift 3.2s ease-in-out infinite; }
+@keyframes biome-buoy-bob {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-3px) rotate(-2deg); }
+}
+.biome-buoy-bob {
+  animation: biome-buoy-bob 2.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes biome-sail-belly {
+  0%, 100% { transform: scaleX(1); }
+  50% { transform: scaleX(1.14); }
+}
+.biome-sail-belly {
+  animation: biome-sail-belly 2.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: 0 50%;
+}
+@keyframes biome-brush-paint {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  35% { transform: translate(-26px, -7px) rotate(-4deg); }
+  70% { transform: translate(-8px, 3px) rotate(2deg); }
+}
+.biome-brush-paint { animation: biome-brush-paint 4.6s ease-in-out infinite; }

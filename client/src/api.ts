@@ -69,6 +69,7 @@ export const api = {
     slots: Array<{
       slot: number;
       worldSeed: number;
+      worldType?: "classic" | "cave" | "moon" | "beach" | "custom";
       creative: boolean;
       name: string | null;
       updatedAt: string;
@@ -83,6 +84,7 @@ export const api = {
       const data = readSlot(slot);
       if (data.state === null) continue;
       let worldSeed = 0;
+      let worldType: "classic" | "cave" | "moon" | "beach" | "custom" | undefined;
       let creative = false;
       let level = 1;
       let buildings = 0;
@@ -90,6 +92,7 @@ export const api = {
       try {
         const parsed = JSON.parse(data.state) as {
           worldSeed?: unknown;
+          worldType?: unknown;
           creative?: unknown;
           level?: unknown;
           buildings?: unknown;
@@ -97,6 +100,7 @@ export const api = {
         };
         if (typeof parsed.worldSeed === "number" && parsed.worldSeed > 0)
           worldSeed = Math.floor(parsed.worldSeed);
+        if (parsed.worldType === "classic" || parsed.worldType === "cave" || parsed.worldType === "moon" || parsed.worldType === "beach" || parsed.worldType === "custom") worldType = parsed.worldType;
         if (parsed.creative === true) creative = true;
         if (typeof parsed.level === "number") level = parsed.level;
         if (Array.isArray(parsed.buildings)) buildings = parsed.buildings.length;
@@ -107,6 +111,7 @@ export const api = {
       slots.push({
         slot,
         worldSeed,
+        worldType,
         creative,
         name: data.name,
         updatedAt: data.updatedAt ?? new Date(0).toISOString(),

@@ -413,6 +413,25 @@ class GameAudio {
     this.tone(831, 0.5, g * 0.55, "sine", undefined, 0.85);
   }
 
+  /** Raio cósmico na Lua: estalo elétrico curto (ou zumbido suave do
+   *  escudo bloqueando); volume pela distância da câmera. */
+  zap(dist: number) {
+    const g = distanceGain(dist, 20) * 0.09;
+    if (g < 0.004) return;
+    this.tone(1400, 0.09, g, "sawtooth", 220);
+    this.tone(2600, 0.06, g * 0.6, "square", 500, 0.05);
+    this.tone(180, 0.22, g * 0.8, "sine", 70, 0.08);
+  }
+
+  /** Buzina grave do barco partindo do porto. */
+  boatHorn(dist: number) {
+    const g = distanceGain(dist, 20) * 0.08;
+    if (g < 0.004) return;
+    this.tone(196, 0.8, g, "triangle");
+    this.tone(147, 0.8, g * 0.7, "sine");
+    this.tone(196, 0.55, g * 0.65, "triangle", undefined, 0.95);
+  }
+
   setEnabled(on: boolean) {
     this.enabled = on;
     if (this.ctx && this.master) {

@@ -90,6 +90,21 @@ const ITEM_DESC: Record<ItemId, string> = {
   compositeArmor: "Lingote de titânio + aço + vidro temperado + plástico na montadora em 8s (nível 6). Núcleo da Fábrica e reator nuclear.",
   moduleOverclock: "Motor elétrico + circuito avançado + ímã na construtora (nível 4). Equipe no painel da máquina: +50% de velocidade, +40% de energia. Tirar devolve ao estoque sem perder a produção.",
   moduleEfficiency: "2 circuitos + 2 silícios + alumínio na construtora (nível 4). Equipe no painel da máquina: −30% de energia, mesma velocidade. Tirar devolve ao estoque sem perder a produção.",
+  regolith: "Só na Lua: poeira e pedra da superfície lunar, perto da base. Na fornalha vira vidro lunar; na construtora, compósito que substitui plástico e borracha (sem líquidos na Lua).",
+  lunarGlass: "Regolito fundido na fornalha. Painel solar lunar, matriz solar, Central de energia e cabo de fibra de vidro lunar.",
+  shieldPlate: "Placa de blindagem lunar: protege a base dos raios cósmicos na Central de energia e entra na matriz solar e no Núcleo Lunar.",
+  ilmenite: "Só na Lua: mineral escuro longe da base (nível 5). Na fornalha vira titânio e aço lunar; base da liga lunar.",
+  moonAlloy: "Liga lunar montada com titânio de ilmenita e alumínio. Objetivo do nível 5 e peça do Núcleo Lunar.",
+  helium3: "Só na Lua: gás raro nos cantos do mapa (nível 6). Combustível limpo que fecha o Núcleo Lunar.",
+  lunarCore: "O item final da Lua (nível 6): hélio-3, liga lunar, blindagem e baterias montados. Entregue no Terminal para concluir a expansão e liberar o modo livre.",
+  palmWood: "Só na Praia: palmeiras da ilha inicial. Vira tecido de vela, carvão vegetal e resina que substitui o petróleo.",
+  salt: "Só na Praia: sal marinho na costa (nível 2). Entra no vidro do mar e nas receitas da ilha.",
+  pearl: "Só na Praia: pérolas nas ilhotas do oceano (nível 3), alcançadas de barco. Vira bússola e fecha o Farol do Porto.",
+  coral: "Só na Praia: coral das ilhotas (nível 3). Pigmento e material do vidro do mar e do Farol.",
+  sailCloth: "Tecido de vela feito da palmeira (nível 2). Objetivo do nível 2; vela dos barcos, turbina eólica e porto.",
+  seaGlass: "Vidro do mar: areia, sal e coral fundidos (nível 3). Janelas do Farol e peças da Praia.",
+  compass: "Bússola de pérola e ouro (nível 4): guia dos barcos e peça do Farol do Porto.",
+  beachCore: "Farol do Porto, o item final da Praia (nível 4): bússola, vidro do mar, pérola e aço. Entregue no Terminal para concluir a expansão e liberar o modo livre.",
   reprocessedIsotope: "2 resíduos nucleares + 2 ácidos + aço na Montadora a 120 MW (20s, nível 5–6). No acelerador, 2 isótopos sintetizam matéria exótica.",
 };
 
@@ -133,7 +148,14 @@ const BUILDING_SHORT: Record<BuildingKind, string> = {
   refinery: "Petróleo vira plástico (+enxofre), borracha, combustível ou polímero; enxofre + água vira ácido (nas Cavernas, só o ácido, com a água do rio). Consome 12 MW.",
   lamp: "Poste de luz decorativo: acende sozinho à noite.",
   fence: "Cerca decorativa para desenhar caminhos e cercar a fábrica.",
-  sign: "Placa decorativa para marcar áreas da fábrica.",
+  sign: "Placa com texto seu (até 48 caracteres): toque para escrever e organizar a base; o texto fica salvo no mundo.",
+  wall: "Parede decorativa em linha: arraste para fechar setores com acabamento contínuo; cantos, T e cruzamentos se ligam sozinhos. Sobre esteira, cano ou trilho já colocados, a célula vira passagem.",
+  banner: "Bandeira colorida para marcar setores da base. Toque nela para trocar a cor (8 cores); a cor fica salva no mundo.",
+  solarArray: "Só na Lua: matriz de vidro lunar e blindagem, até 120 MW no pico do meio-dia lunar e zero à noite. Guarde o excedente em baterias e na Central.",
+  powerCentral: "Só na Lua: guarda 3.000 MJ (100 MW normal, 150 forçada, 94%) e projeta escudo antirradiação de 12 células — máquina dentro dele nunca é fritada pelos raios cósmicos.",
+  tideGenerator: "Só na Praia: na margem ou dentro do oceano, até 35 MW com a maré e nunca zera (mínimo ~12 MW).",
+  windTurbine: "Só na Praia: o vento do mar gera até 30 MW (brisa comum ~16 MW), sem combustível.",
+  port: "Só na Praia: na margem do oceano. Modo Carga enche o estoque e o barco leva até 40 itens; modo Descarga recebe e empurra pela seta. Compre o barco no painel.",
 };
 
 /** MW que cada gerador entrega (para a linha de dados do card). */
@@ -150,6 +172,10 @@ const GENERATOR_MW_TEXT: Record<string, string> = {
   batteryBank: "guarda 500 MJ · devolve 20 MW (30 forçada) · eficiência 85%",
   batteryBank2: "guarda 2.500 MJ · devolve 80 MW (120 forçada) · eficiência 92%",
   accumulator: "guarda 12.000 MJ · devolve 300 MW (450 forçada) · eficiência 97%",
+  solarArray: "gera até 120 MW de dia · só na Lua",
+  powerCentral: "guarda 3.000 MJ · devolve 100 MW (150 forçada) · escudo de 12 células",
+  tideGenerator: "gera 12–35 MW com a maré · só na Praia",
+  windTurbine: "gera até 30 MW com o vento · só na Praia",
 };
 
 function unlockText(id: string): string {
@@ -158,7 +184,7 @@ function unlockText(id: string): string {
   const gate = researchGate(id);
   if (!gate) return "desde o início";
   if (gate === "fluids") return "pesquisa Energia a água ou Petróleo e canos";
-  const def = researchDefFor("classic", gate) ?? researchDefFor("cave", gate);
+  const def = researchDefFor("classic", gate) ?? researchDefFor("cave", gate) ?? researchDefFor("moon", gate) ?? researchDefFor("beach", gate);
   return def ? `pesquisa ${def.name} · nível ${def.level}` : "por pesquisa";
 }
 
@@ -399,6 +425,75 @@ export function Manual({ toolIcon }: { toolIcon: (tool: string) => ReactNode }) 
             meta: "ambientação · sem custo",
             icon: <CaveCrystalIcon />,
           },
+        ] as ManualCard[],
+      },
+      {
+        id: "lua",
+        label: "Lua",
+        title: "Lua: sol, baterias e escudo",
+        cards: [
+          {
+            id: "moon-mapa",
+            name: "Mapa da Lua",
+            desc: "Expansão lunar de 143×143 (4/5 da área do Clássico), nível máximo 6. Sem líquidos: nada de canos, bombas ou lagos — a energia vem só do sol, com painel, matriz, baterias e Central de energia.",
+            meta: "bioma · níveis 1–6",
+            icon: <span className="text-[#a8d8ff]">{toolIcon("solarArray")}</span>,
+          },
+          buildingCard("solarArray"),
+          buildingCard("powerCentral"),
+          {
+            id: "moon-raios",
+            name: "Raios cósmicos",
+            desc: "No espaço, raios podem fritar eletrônicos: de tempos em tempos um raio desliga uma máquina sem proteção por alguns segundos, sem destruir nada. Dentro do escudo da Central de energia (12 células), nada acontece.",
+            meta: "Lua · escudo protege",
+            icon: <span className="text-[#7ee8fa]">{toolIcon("powerCentral")}</span>,
+          },
+          itemCard("regolith"),
+          itemCard("lunarGlass"),
+          itemCard("shieldPlate"),
+          itemCard("ilmenite"),
+          itemCard("moonAlloy"),
+          itemCard("helium3"),
+          itemCard("lunarCore"),
+        ] as ManualCard[],
+      },
+      {
+        id: "praia",
+        label: "Praia",
+        title: "Praia: maré, vento e barcos",
+        cards: [
+          {
+            id: "beach-mapa",
+            name: "Mapa da Praia",
+            desc: "O menor mapa do jogo: 101×101 (2/5 da área do Clássico), nível máximo 4. Ilha inicial grande, oceano na parte de baixo e ilhotas com pérola e coral alcançadas de barco.",
+            meta: "bioma · níveis 1–4",
+            icon: <span className="text-[#5ad6c9]">{toolIcon("port")}</span>,
+          },
+          buildingCard("tideGenerator"),
+          buildingCard("windTurbine"),
+          buildingCard("port"),
+          toolCard("port", "Barco de carga", "Compre no painel do porto: navega pelo oceano levando até 40 itens entre um porto de Carga e um de Descarga, ida e volta.", "Praia · 40 itens por viagem"),
+          itemCard("palmWood"),
+          itemCard("salt"),
+          itemCard("sailCloth"),
+          itemCard("pearl"),
+          itemCard("coral"),
+          itemCard("seaGlass"),
+          itemCard("compass"),
+          itemCard("beachCore"),
+        ] as ManualCard[],
+      },
+      {
+        id: "decoracao",
+        label: "Decoração",
+        title: "Decoração da base",
+        cards: [
+          toolCard("floor", "Pisos", "Arraste para pintar o chão: concreto, metal, madeira, pedra da caverna, cristal, regolito e deck. Fica embaixo de máquinas e esteiras; repintar cobra só a diferença e Remover piso devolve o custo.", "aba Decoração"),
+          buildingCard("wall"),
+          buildingCard("fence"),
+          buildingCard("sign"),
+          buildingCard("banner"),
+          buildingCard("lamp"),
         ] as ManualCard[],
       },
       {

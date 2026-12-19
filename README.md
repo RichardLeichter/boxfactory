@@ -1,6 +1,6 @@
 # BoxFactory
 
-Jogo de fábrica em blocos, visão de cima: extraia minério, ligue esteiras e máquinas, gere energia e suba do nível 1 (água) ao 7 (vazio). Na criação do mundo dá para escolher o bioma Clássico ou Cavernas (mapa menor, nível máximo 5). Criado por r_leichter.
+Jogo de fábrica em blocos, visão de cima: extraia minério, ligue esteiras e máquinas, gere energia e suba do nível 1 (água) ao 7 (vazio). Na criação do mundo dá para escolher o bioma: Clássico (níveis 1–7), Cavernas (nível máximo 5), Lua (nível máximo 6, sem líquidos, energia do sol) ou Praia (nível máximo 4, barcos entre portos); no Criativo dá para pintar o próprio mapa com todos os recursos. Criado por r_leichter.
 
 ## Máquinas
 
@@ -23,6 +23,12 @@ Jogo de fábrica em blocos, visão de cima: extraia minério, ligue esteiras e m
 - **Reator de fusão (N6)** — 600 MW queimando cristal de energia.
 - **Gerador do vazio (N7)** — 1.500 MW queimando antimatéria.
 - **Gerador de lava (Cavernas)** — 40 MW na margem ou dentro da poça de lava, sem combustível; máquinas perto de cristal/lava trabalham aquecidas (medidor de calor).
+- **Matriz solar lunar (Lua)** — até 120 MW no pico do meio-dia lunar, zero à noite.
+- **Central de energia (Lua)** — guarda 3.000 MJ, devolve 100 MW (150 forçada) e projeta escudo antirradiação de 12 células contra os raios cósmicos.
+- **Gerador de maré (Praia)** — na margem ou dentro do oceano, 12–35 MW com a maré, nunca zera.
+- **Turbina eólica (Praia)** — até 30 MW com o vento do mar.
+- **Porto e barco (Praia)** — porto de Carga/Descarga na margem do oceano; o barco leva até 40 itens entre portos.
+- **Decoração** — pisos arrastáveis, parede, cerca, placa com texto e bandeira colorida para desenhar e marcar setores da base.
 - **Painel solar (N3)** — até 25 MW ao meio-dia, zero à noite.
 - **Bateria N1/N2/N3** — guarda 500/2.500/12.000 MJ e devolve 20/80/300 MW (forçada: 30/120/450 MW, com perda extra); eficiência 85%/92%/97%.
 - **Poste de energia** — máquinas dentro do raio funcionam se o poste estiver ligado por cabo a um gerador. O poste grande tem raio e alcance maiores.
