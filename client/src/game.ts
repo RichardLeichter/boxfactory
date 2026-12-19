@@ -7,6 +7,29 @@
 // batches (see sim.ts), so 160x160 costs no more per frame than 48x32 did.
 export const GRID_W = 160;
 export const GRID_H = 160;
+/** Cavernas expansion: 112x112 cells = 12.544, about half the classic
+ *  160x160 area (25.600) — "2/4 do mapa" by area, with a coherent side. */
+export const CAVE_W = 112;
+export const CAVE_H = 112;
+export type WorldType = "classic" | "cave";
+export const WORLD_TYPE_LABEL: Record<WorldType, string> = {
+  classic: "Clássico",
+  cave: "Cavernas",
+};
+export function worldWidthFor(type: WorldType): number {
+  return type === "cave" ? CAVE_W : GRID_W;
+}
+export function worldHeightFor(type: WorldType): number {
+  return type === "cave" ? CAVE_H : GRID_H;
+}
+export function maxLevelFor(type: WorldType): number {
+  return type === "cave" ? 5 : 7;
+}
+/** Active world the terrain functions read (set via setWorldSeed). */
+let activeSeed = 0;
+let activeIce = false;
+let activeWorldType: WorldType = "classic";
+const heatCache = new Map<number, number>();
 
 export type Dir = 0 | 1 | 2 | 3; // 0 leste, 1 sul, 2 oeste, 3 norte
 export const DIR_VEC: ReadonlyArray<readonly [number, number]> = [
@@ -79,7 +102,11 @@ export type ItemId =
   | "compositeArmor"
   | "moduleOverclock"
   | "moduleEfficiency"
-  | "reprocessedIsotope";
+  | "reprocessedIsotope"
+  // Cavernas (exclusivos do bioma)
+  | "caveCrystal"
+  | "obsidian"
+  | "thermalCore";
 
 export const ITEM_LABEL: Record<ItemId, string> = {
   ironOre: "Minério de ferro",
@@ -142,6 +169,9 @@ export const ITEM_LABEL: Record<ItemId, string> = {
   moduleOverclock: "Módulo overclock",
   moduleEfficiency: "Módulo de eficiência",
   reprocessedIsotope: "Isótopo reprocessado",
+  caveCrystal: "Cristal da caverna",
+  obsidian: "Obsidiana",
+  thermalCore: "Coração Geotérmico",
 };
 
 export const ITEM_SHORT: Record<ItemId, string> = {
@@ -205,6 +235,9 @@ export const ITEM_SHORT: Record<ItemId, string> = {
   moduleOverclock: "mód. overclock",
   moduleEfficiency: "mód. eficiência",
   reprocessedIsotope: "isótopo",
+  caveCrystal: "cristal caverna",
+  obsidian: "obsidiana",
+  thermalCore: "CORAÇÃO",
 };
 
 export const ITEM_COLOR: Record<ItemId, string> = {
@@ -268,6 +301,9 @@ export const ITEM_COLOR: Record<ItemId, string> = {
   moduleOverclock: "#e5484d",
   moduleEfficiency: "#3fae6a",
   reprocessedIsotope: "#a8e83c",
+  caveCrystal: "#4ae8d8",
+  obsidian: "#3a2b52",
+  thermalCore: "#ff7a2e",
 };
 
 /** Item menu grouping: matéria-prima → intermediários → finais. The
@@ -283,6 +319,7 @@ export const ITEM_GROUP: Record<ItemId, ItemGroup> = {
   ironOre: "raw", copperOre: "raw", coal: "raw", quartz: "raw", goldOre: "raw",
   titaniumOre: "raw", uraniumOre: "raw", energyCrystal: "raw", ice: "raw",
   exoticMatter: "raw", sand: "raw", sulfur: "raw", bauxite: "raw", lithium: "raw",
+  caveCrystal: "raw", obsidian: "raw",
   ironIngot: "intermediate", copperIngot: "intermediate", ironPlate: "intermediate",
   copperWire: "intermediate", screw: "intermediate", reinforcedPlate: "intermediate",
   cable: "intermediate", modularFrame: "intermediate", goldIngot: "intermediate",
@@ -298,7 +335,7 @@ export const ITEM_GROUP: Record<ItemId, ItemGroup> = {
   electricMotor: "intermediate", microprocessor: "intermediate", compositeArmor: "intermediate",
   moduleOverclock: "intermediate", moduleEfficiency: "intermediate", reprocessedIsotope: "intermediate",
   nuclearWaste: "final", quantumComputer: "final", antimatterCell: "final",
-  factoryCore: "final", steelStructure: "final",
+  factoryCore: "final", steelStructure: "final", thermalCore: "final",
 };
 /** Progression level (1..7) where each item first enters the chain. */
 export const ITEM_LEVEL: Record<ItemId, number> = {
@@ -316,6 +353,7 @@ export const ITEM_LEVEL: Record<ItemId, number> = {
   energyCrystal: 6, quantumComputer: 6, memoryChip: 6,
   temperedGlass: 6, steelStructure: 6, compositeArmor: 6,
   exoticMatter: 7, antimatterCell: 7, factoryCore: 7,
+  caveCrystal: 2, obsidian: 5, thermalCore: 5,
 };
 /** All items in menu order: group, then level, then label. */
 export const ITEMS_BY_GROUP: Array<{ group: ItemGroup; items: ItemId[] }> =
@@ -366,7 +404,8 @@ export type BuildingKind =
   | "trainStation"
   | "crusher"
   | "arcFurnace"
-  | "particleAccelerator";
+  | "particleAccelerator"
+  | "lavaGenerator";
 
 export const BUILDING_LABEL: Record<BuildingKind, string> = {
   miner: "Mineradora",
@@ -407,6 +446,7 @@ export const BUILDING_LABEL: Record<BuildingKind, string> = {
   crusher: "Triturador",
   arcFurnace: "Fornalha de arco",
   particleAccelerator: "Acelerador de partículas",
+  lavaGenerator: "Gerador de lava (geotérmico)",
 };
 
 export const BUILDING_DESC: Record<BuildingKind, string> = {
@@ -448,6 +488,7 @@ export const BUILDING_DESC: Record<BuildingKind, string> = {
   crusher: "Triturador (pesquisa Trituração, nível 2): 1 minério de ferro vira 2 pós em 2s — cada pó vira 1 lingote na fornalha em 2s. Também moe quartzo em areia. Escolha a receita no painel. Consome 6 MW.",
   arcFurnace: "Fornalha de arco (pesquisa Aço, nível 4): 3 lingotes de ferro + 1 carvão viram 2 aços em 6s; com a pesquisa Fusão (nível 6), 2 silícios viram 1 vidro temperado em 5s. Consome 22 MW.",
   particleAccelerator: "Acelerador de partículas (N7, pesquisa Matéria exótica): 2 matérias exóticas + 2 cristais de energia + 1 lente viram 1 antimatéria em 12s. Consome 350 MW e só trabalha com a rede a 100%: se faltar energia, pausa sem perder o progresso nem os ingredientes. Também sintetiza matéria exótica a partir de isótopo reprocessado.",
+  lavaGenerator: "Energia das Cavernas: coloque na margem ou dentro de uma poça de lava e ele gera 40 MW do calor, sem combustível — ligue um cabo dele até um poste perto das máquinas. Perto da lava as máquinas também trabalham aquecidas (medidor de calor no painel). Rendimento decrescente: os 3 primeiros deste tipo no mundo todo geram 100%; o 4º gera 50%, o 5º 25%, o 6º 12,5%… — combine com carvão, rio subterrâneo e baterias.",
 };
 
 export const POWER_USE: Record<BuildingKind, number> = {
@@ -489,6 +530,7 @@ export const POWER_USE: Record<BuildingKind, number> = {
   crusher: 6,
   arcFurnace: 22,
   particleAccelerator: 350,
+  lavaGenerator: 0,
 };
 export const HYDRO_MW = 15;
 export const GENERATOR_MW = 30;
@@ -497,6 +539,8 @@ export const FUEL_GENERATOR_MW = 90;
 export const NUCLEAR_MW = 250;
 export const FUSION_MW = 600;
 export const VOID_MW = 1500;
+/** Cavernas: lava/geothermal generator output at a lava pool. */
+export const LAVA_MW = 40;
 /** Particle accelerator (N7): 350 MW and one antimatter cell per 12s.
  *  It is the brownout exception: below 100% network supply it pauses
  *  without consuming ingredients or losing progress. A 600 MW fusion
@@ -692,7 +736,7 @@ export function buildingCenter(b: Building): { x: number; y: number } {
 }
 export const GENERATOR_KINDS: BuildingKind[] = [
   "hydroGenerator", "generator", "oilGenerator", "fuelGenerator",
-  "nuclearReactor", "fusionReactor", "voidGenerator", "solarPanel",
+  "nuclearReactor", "fusionReactor", "voidGenerator", "solarPanel", "lavaGenerator",
 ];
 export function isGeneratorKind(kind: BuildingKind): boolean {
   return GENERATOR_KINDS.includes(kind);
@@ -731,6 +775,7 @@ export function generatorMw(kind: BuildingKind): number {
     case "fusionReactor": return FUSION_MW;
     case "voidGenerator": return VOID_MW;
     case "solarPanel": return SOLAR_PEAK_MW;
+    case "lavaGenerator": return LAVA_MW;
     default: return 0;
   }
 }
@@ -741,6 +786,7 @@ export function generatorGenerating(b: Building): boolean {
   if (b.off) return false; // switched off: generates nothing, burns nothing
   if (b.kind === "solarPanel") return true; // output shaped by the sun, below
   if (b.burnLeft > 0) return true;
+  if (b.kind === "lavaGenerator") return fluidGeneratorAtSource(b);
   if (b.kind === "hydroGenerator" || b.kind === "oilGenerator")
     return b.oil >= 2 || fluidGeneratorAtSource(b);
   if (b.kind === "nuclearReactor") return b.fuel > 0 && (b.oil >= 5 || (b.input.ice ?? 0) > 0);
@@ -750,6 +796,7 @@ export function generatorGenerating(b: Building): boolean {
 /** 0..1 of peak solar output right now: sine over the day (0.25 sunrise,
  *  0.5 noon, 0.75 sunset), zero at night; rain dims it, wind barely. */
 export function solarFactor(s: GameState): number {
+  if (s.worldType === "cave") return 0; // no sun underground
   const sun = Math.sin((s.dayTime - 0.25) * Math.PI * 2);
   let f = Math.pow(Math.max(0, Math.min(1, sun)), 1.15);
   if (s.weatherOn && s.weather.kind === "rain") f *= 1 - 0.45 * Math.min(1, s.weather.intensity);
@@ -843,7 +890,7 @@ export function generatorYields(entries: GeneratorCapEntry[]): Map<number, Gener
  *  pass (the sim needs this before ticking generators so reduced units
  *  burn proportionally slower). Cable graph only: nodes + union-find. */
 export function generatorYieldMap(s: GameState): Map<number, GeneratorYield> {
-  setWorldSeed(s.worldSeed, s.iceWorld); // lake/well checks read this world
+  setActiveWorld(s); // lake/well/lava checks read this world
   const nodes = s.buildings.filter((b) => isPowerNode(b.kind));
   const nodeIndex = new Map<number, number>();
   nodes.forEach((b, i) => nodeIndex.set(b.id, i));
@@ -997,6 +1044,7 @@ export const BUILD_COST: Record<BuildingKind, Cost> = {
   crusher: { ironPlate: 12, copperWire: 6, gear: 2 },
   arcFurnace: { ironPlate: 20, copperWire: 10, modularFrame: 1, electricMotor: 1 },
   particleAccelerator: { titaniumAlloy: 6, steelStructure: 1, quartzLens: 4, advancedCircuit: 6, microprocessor: 4 },
+  lavaGenerator: { ironPlate: 12, copperWire: 8, reinforcedPlate: 1 },
 };
 export const PIPE_COST: Cost = { ironPlate: 1 };
 /** Elevador de carga (ponte elevada): one cell of raised belt/pipe that
@@ -1212,7 +1260,9 @@ export function robotLimit(s: GameState): number {
   // creative worlds never advance levels, so the full team comes with the
   // mode (like every construction/research there)
   if (s.creative) return Math.max(3, s.robots.length);
-  const byLevel = 1 + (s.level >= 3 ? 1 : 0) + (s.level >= 6 ? 1 : 0);
+  // Cavernas cap at level 5, so the 3rd robot joins there instead of 6
+  const thirdAt = s.worldType === "cave" ? 5 : 6;
+  const byLevel = 1 + (s.level >= 3 ? 1 : 0) + (s.level >= thirdAt ? 1 : 0);
   return Math.max(byLevel, s.robots.length);
 }
 
@@ -1294,6 +1344,10 @@ export interface GameState {
    *  after gelo existed carry it (fresh seeded worlds); every older
    *  save — classic or seeded — keeps its terrain byte-for-byte. */
   iceWorld: boolean;
+  /** Biome/world type chosen at creation, definitive: "classic" (the
+   *  original 160x160, levels 1-7) or "cave" (Cavernas expansion,
+   *  112x112, levels 1-5). Absent in every older save = classic. */
+  worldType: WorldType;
   buildings: Building[];
   belts: Belt[];
   items: BeltItem[];
@@ -1392,7 +1446,8 @@ export interface GameState {
 }
 
 export const key = (x: number, y: number) => `${x},${y}`;
-export const inGrid = (x: number, y: number) => x >= 0 && y >= 0 && x < GRID_W && y < GRID_H;
+export const inGrid = (x: number, y: number) =>
+  x >= 0 && y >= 0 && x < worldWidthFor(activeWorldType) && y < worldHeightFor(activeWorldType);
 
 // ---------- terrain & biomes (light: ground colour/texture only) ----------
 // No tree/forest biome by design (performance): biomes are plain, desert
@@ -1423,14 +1478,21 @@ export type Terrain =
   | "sandNode"
   | "sulfur"
   | "bauxite"
-  | "lithium";
+  | "lithium"
+  // Cavernas
+  | "caveFloor"
+  | "caveRock"
+  | "lava"
+  | "caveCrystal"
+  | "obsidian";
 
-export type BiomeId = "plain" | "desert" | "snow" | "highland";
+export type BiomeId = "plain" | "desert" | "snow" | "highland" | "cave";
 export const BIOME_LABEL: Record<BiomeId, string> = {
   plain: "Planície",
   desert: "Deserto de areia",
   snow: "Neve",
   highland: "Planalto de pedra",
+  cave: "Cavernas",
 };
 
 // ---------- procedural worlds (seed) ----------
@@ -1442,25 +1504,37 @@ export const BIOME_LABEL: Record<BiomeId, string> = {
 // rendering and simulation cost the same as the classic map. Nothing about
 // the terrain is stored in the save beyond the seed itself.
 export const LEGACY_SEED = 0;
-let activeSeed = LEGACY_SEED;
-let activeIce = false;
 export function getWorldSeed(): number {
   return activeSeed;
 }
 export function getIceWorld(): boolean {
   return activeIce;
 }
+export function getWorldType(): WorldType {
+  return activeWorldType;
+}
+export function isCaveWorld(s: GameState): boolean {
+  return s.worldType === "cave";
+}
 /** Point the terrain functions at a world's seed (0 = classic map) and
  *  whether that world has ice deposits. Cheap to call every frame: it
  *  only rebuilds the layout when seed/ice actually change. */
-export function setWorldSeed(seed: number, iceWorld = false): void {
-  const s = Number.isFinite(seed) ? Math.max(0, Math.floor(seed)) : LEGACY_SEED;
-  const ice = iceWorld === true && s !== LEGACY_SEED;
-  if (s !== activeSeed || ice !== activeIce) {
+export function setWorldSeed(seed: number, iceWorld = false, worldType: WorldType = "classic"): void {
+  const type: WorldType = worldType === "cave" ? "cave" : "classic";
+  let s = Number.isFinite(seed) ? Math.max(0, Math.floor(seed)) : LEGACY_SEED;
+  if (type === "cave" && s === LEGACY_SEED) s = 1; // a cave always has its seed
+  const ice = type === "classic" && iceWorld === true && s !== LEGACY_SEED;
+  if (s !== activeSeed || ice !== activeIce || type !== activeWorldType) {
     activeSeed = s;
     activeIce = ice;
+    activeWorldType = type;
     layoutCache = null;
+    heatCache.clear();
   }
+}
+/** Point the terrain functions at a whole world state. */
+export function setActiveWorld(s: GameState): void {
+  setWorldSeed(s.worldSeed, s.iceWorld, s.worldType);
 }
 export function randomWorldSeed(): number {
   return 1 + Math.floor(Math.random() * 999_999);
@@ -1475,7 +1549,7 @@ interface SeedCluster {
   grade: "normal" | "rich" | "pure";
 }
 interface SeedLake {
-  kind: "water" | "oilLake";
+  kind: "water" | "oilLake" | "lava";
   cx: number;
   cy: number;
   rx: number;
@@ -1493,6 +1567,9 @@ interface SeedLayout {
 let layoutCache: SeedLayout | null = null;
 
 const SPAWN = { x: 8.5, y: 8.5 };
+/** Cavernas spawn/clearing: a calm open cavern floor to start building. */
+export const CAVE_SPAWN = { x: 16.5, y: 16.5 };
+const CAVE_CLEARING = { x0: 9, y0: 9, x1: 24, y1: 24 };
 /** Open building ground around the start: no nodes, lakes or trees inside. */
 const CLEARING = { x0: 2, y0: 3, x1: 15, y1: 14 };
 
@@ -1664,8 +1741,184 @@ function buildLayout(seed: number, iceWorld: boolean): SeedLayout {
   return { clusters, lakes, biomeTable, wobbleA, wobbleB };
 }
 
+/** Cavernas layout (112x112, about half the classic area): same seed =
+ *  same cave. Guaranteed clusters/pools in distance rings from the cave
+ *  spawn — basics, a lava pool, glowing crystals and the underground
+ *  river near; quartz/sulfur/bauxite mid; gold/lithium farther;
+ *  titanium + obsidian (by the far lava) at the level-5 ring. No oil,
+ *  no uranium/ice/exotic: the cave chain ends at level 5. */
+function buildCaveLayout(seed: number): SeedLayout {
+  const rng = mulberry32(Math.imul(seed, 2246822519) ^ 0xca7e5eed);
+  const clusters: SeedCluster[] = [];
+  const lakes: SeedLake[] = [];
+  const claimed: Array<{ x0: number; y0: number; x1: number; y1: number }> = [
+    { x0: CAVE_CLEARING.x0 - 1, y0: CAVE_CLEARING.y0 - 1, x1: CAVE_CLEARING.x1 + 1, y1: CAVE_CLEARING.y1 + 1 },
+  ];
+  const overlaps = (b: { x0: number; y0: number; x1: number; y1: number }, gap: number) =>
+    claimed.some((c) => b.x0 - gap <= c.x1 && b.x1 + gap >= c.x0 && b.y0 - gap <= c.y1 && b.y1 + gap >= c.y0);
+  const inBounds = (b: { x0: number; y0: number; x1: number; y1: number }) =>
+    b.x0 >= 3 && b.y0 >= 3 && b.x1 <= CAVE_W - 4 && b.y1 <= CAVE_H - 4;
+  const placeCluster = (
+    kind: Terrain,
+    grade: SeedCluster["grade"],
+    distMin: number,
+    distMax: number,
+    angleBias: number | null,
+    fallback: [number, number],
+  ) => {
+    const w = 2 + (rng() < 0.45 ? 1 : 0);
+    const h = 2 + (rng() < 0.45 ? 1 : 0);
+    for (let attempt = 0; attempt < 220; attempt++) {
+      const angle = angleBias !== null ? angleBias + (rng() - 0.5) * 1.5 : rng() * Math.PI * 2;
+      const dist = distMin + rng() * (distMax - distMin);
+      const x = Math.round(CAVE_SPAWN.x + Math.cos(angle) * dist - w / 2);
+      const y = Math.round(CAVE_SPAWN.y + Math.sin(angle) * dist - h / 2);
+      const box = { x0: x, y0: y, x1: x + w - 1, y1: y + h - 1 };
+      if (!inBounds(box) || overlaps(box, 2)) continue;
+      clusters.push({ kind, x, y, w, h, grade });
+      claimed.push(box);
+      return;
+    }
+    clusters.push({ kind, x: fallback[0], y: fallback[1], w: 2, h: 2, grade });
+    claimed.push({ x0: fallback[0], y0: fallback[1], x1: fallback[0] + 1, y1: fallback[1] + 1 });
+  };
+  const placePool = (
+    kind: SeedLake["kind"],
+    grade: SeedLake["grade"],
+    distMin: number,
+    distMax: number,
+    angleBias: number | null,
+    radiusMin: number,
+    radiusMax: number,
+    fallback: [number, number],
+  ) => {
+    for (let attempt = 0; attempt < 220; attempt++) {
+      const rx = radiusMin + rng() * (radiusMax - radiusMin);
+      const ry = rx * (0.62 + rng() * 0.3);
+      const angle = angleBias !== null ? angleBias + (rng() - 0.5) * 1.5 : rng() * Math.PI * 2;
+      const dist = distMin + rng() * (distMax - distMin);
+      const cx = CAVE_SPAWN.x + Math.cos(angle) * dist;
+      const cy = CAVE_SPAWN.y + Math.sin(angle) * dist;
+      const box = { x0: cx - rx * 1.3, y0: cy - ry * 1.3, x1: cx + rx * 1.3, y1: cy + ry * 1.3 };
+      if (!inBounds(box) || overlaps(box, 2)) continue;
+      lakes.push({ kind, cx, cy, rx, ry, phase: rng() * Math.PI * 2, grade });
+      claimed.push(box);
+      return;
+    }
+    lakes.push({ kind, cx: fallback[0], cy: fallback[1], rx: 3.2, ry: 2.3, phase: rng() * Math.PI * 2, grade });
+    claimed.push({ x0: fallback[0] - 5, y0: fallback[1] - 4, x1: fallback[0] + 5, y1: fallback[1] + 4 });
+  };
+
+  const a0 = rng() * Math.PI * 2;
+  // level 1: basics + first lava pool + glowing crystals + river, all near
+  placeCluster("ironOre", "normal", 11, 16, a0, [28, 12]);
+  placeCluster("copperOre", "normal", 12, 17, a0 + (Math.PI * 2) / 3, [12, 29]);
+  placeCluster("coal", "normal", 12, 18, a0 + (Math.PI * 4) / 3, [29, 28]);
+  placeCluster("caveCrystal", "normal", 13, 20, a0 + Math.PI / 3, [32, 20]);
+  placePool("lava", "normal", 16, 23, a0 + Math.PI, 2.8, 4.0, [40, 16]);
+  placePool("water", "normal", 18, 26, a0 + (Math.PI * 5) / 3, 3.0, 4.4, [16, 40]);
+  // level 2-3: richer basics, quartz (silicon), sand, sulfur, bauxite
+  placeCluster("ironOre", "rich", 24, 38, null, [44, 14]);
+  placeCluster("copperOre", "rich", 24, 38, null, [14, 46]);
+  placeCluster("coal", "rich", 26, 40, null, [46, 44]);
+  placeCluster("caveCrystal", "rich", 26, 42, null, [52, 24]);
+  placeCluster("quartz", "rich", 26, 40, null, [38, 34]);
+  placeCluster("sandNode", "rich", 28, 44, null, [30, 54]);
+  placeCluster("sulfur", "rich", 32, 48, null, [54, 40]);
+  placeCluster("bauxite", "rich", 38, 56, null, [60, 58]);
+  placePool("lava", "rich", 34, 52, null, 3.0, 4.4, [66, 30]);
+  placePool("water", "rich", 40, 60, null, 3.2, 5.0, [36, 70]);
+  // level 4: gold + lithium, more crystals/lava to warm the mid factory
+  placeCluster("goldOre", "rich", 44, 62, null, [70, 52]);
+  placeCluster("lithium", "rich", 50, 68, null, [76, 76]);
+  placeCluster("caveCrystal", "pure", 48, 70, null, [84, 36]);
+  placePool("lava", "rich", 52, 72, null, 3.0, 4.6, [88, 62]);
+  // level 5: titanium + obsidian by the far lava
+  placeCluster("titaniumOre", "rich", 58, 80, null, [82, 88]);
+  placeCluster("obsidian", "rich", 56, 78, null, [94, 84]);
+  placeCluster("titaniumOre", "pure", 78, 98, null, [100, 100]);
+  placeCluster("obsidian", "pure", 76, 96, null, [100, 20]);
+  placePool("lava", "pure", 70, 92, null, 3.2, 4.8, [96, 96]);
+  placePool("water", "pure", 66, 90, null, 3.2, 5.0, [20, 96]);
+  // extra crystal clusters + lava pools scattered for light/heat pockets
+  for (let i = 0; i < 4; i++) placeCluster("caveCrystal", rng() < 0.4 ? "pure" : "rich", 30, 95, null, [60 + i * 8, 92]);
+  for (let i = 0; i < 3; i++) placePool("lava", rng() < 0.4 ? "pure" : "rich", 36, 100, null, 2.6, 4.2, [92, 44 + i * 14]);
+  return {
+    clusters,
+    lakes,
+    biomeTable: ["cave"],
+    wobbleA: rng() * Math.PI * 2,
+    wobbleB: rng() * Math.PI * 2,
+  };
+}
+
+/** Scattered cave nodes (one 2x2 per 16x16 chunk), rings by distance. */
+function caveChunkOre(x: number, y: number): Terrain | null {
+  if (x >= CAVE_CLEARING.x0 - 2 && x <= CAVE_CLEARING.x1 + 2 && y >= CAVE_CLEARING.y0 - 2 && y <= CAVE_CLEARING.y1 + 2) return null;
+  const cx = Math.floor(x / 16);
+  const cy = Math.floor(y / 16);
+  const h = hash(cx * 31 + 7 + activeSeed * 101, cy * 17 + 3 - activeSeed * 57);
+  if (h < 0.3) return null;
+  const ox = cx * 16 + 2 + Math.floor(hash(cx + activeSeed * 13, cy * 3) * 12);
+  const oy = cy * 16 + 2 + Math.floor(hash(cx * 3, cy - activeSeed * 29) * 12);
+  if (x >= ox && x <= ox + 1 && y >= oy && y <= oy + 1) {
+    const dist = Math.hypot(cx * 16 + 8 - CAVE_SPAWN.x, cy * 16 + 8 - CAVE_SPAWN.y);
+    const types: Terrain[] = dist < 34
+      ? ["ironOre", "copperOre", "coal", "caveCrystal", "ironOre", "coal"]
+      : dist < 62
+        ? ["ironOre", "copperOre", "coal", "quartz", "caveCrystal", "goldOre"]
+        : ["ironOre", "coal", "quartz", "caveCrystal", "titaniumOre", "obsidian"];
+    return types[Math.floor(hash(cx * 7 + activeSeed, cy * 11) * types.length) % types.length] ?? "ironOre";
+  }
+  return null;
+}
+
+/** Decorative cave dressing on open floor (render-only, never blocks
+ *  building): glowing mushrooms and stalactite shadows, sparse. */
+export function caveDecorAt(x: number, y: number): "mushroom" | "stalactite" | null {
+  if (activeWorldType !== "cave") return null;
+  if (terrainAt(x, y) !== "caveFloor") return null;
+  const h = hash(x * 7 + activeSeed * 31, y * 11 - activeSeed * 17);
+  if (h > 0.986) return "mushroom";
+  if (h < 0.012) return "stalactite";
+  return null;
+}
+
+function caveTerrainAt(x: number, y: number): Terrain {
+  // solid rock border: the cavern is enclosed
+  if (x < 2 || y < 2 || x >= CAVE_W - 2 || y >= CAVE_H - 2) return "caveRock";
+  const layout = seedLayout();
+  for (const c of layout.clusters) {
+    if (x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h) return c.kind;
+  }
+  for (const lake of layout.lakes) {
+    if (lakeContains(lake, x, y)) return lake.kind;
+  }
+  const chunk = caveChunkOre(x, y);
+  if (chunk) return chunk;
+  // rock pillars: a 2x2-ish block in some 12x12 chunks + rare singles.
+  // Never in the clearing; features above already won their cells, and a
+  // 2x2 pillar can never enclose a resource or cut the cavern in two.
+  const inClearing = x >= CAVE_CLEARING.x0 - 2 && x <= CAVE_CLEARING.x1 + 2 && y >= CAVE_CLEARING.y0 - 2 && y <= CAVE_CLEARING.y1 + 2;
+  if (!inClearing) {
+    const cx = Math.floor(x / 12);
+    const cy = Math.floor(y / 12);
+    if (hash(cx * 13 + activeSeed * 7, cy * 19 - activeSeed * 3) > 0.42) {
+      const ox = cx * 12 + 2 + Math.floor(hash(cx + activeSeed, cy * 5) * 8);
+      const oy = cy * 12 + 2 + Math.floor(hash(cx * 5, cy - activeSeed) * 8);
+      if (x >= ox && x <= ox + 1 && y >= oy && y <= oy + 1) return "caveRock";
+    }
+    if (hash(x * 3 + activeSeed * 41, y * 5 - activeSeed * 23) > 0.994) return "caveRock";
+  }
+  return "caveFloor";
+}
+
 function seedLayout(): SeedLayout {
-  if (!layoutCache) layoutCache = buildLayout(activeSeed, activeIce);
+  if (!layoutCache) {
+    layoutCache = activeWorldType === "cave"
+      ? buildCaveLayout(activeSeed)
+      : buildLayout(activeSeed, activeIce);
+  }
   return layoutCache;
 }
 
@@ -1680,6 +1933,7 @@ function lakeContains(lake: SeedLake, x: number, y: number): boolean {
 }
 
 export function biomeAt(x: number, y: number): BiomeId {
+  if (activeWorldType === "cave") return "cave";
   if (activeSeed !== LEGACY_SEED) {
     const layout = seedLayout();
     // the starting region is always calm plain, whatever the seed
@@ -1893,6 +2147,7 @@ function isPond(x: number, y: number): boolean {
 }
 
 export function terrainAt(x: number, y: number): Terrain {
+  if (activeWorldType === "cave") return caveTerrainAt(x, y);
   if (activeSeed !== LEGACY_SEED) return seededTerrainAt(x, y);
   const ore = ORE_CELLS[key(x, y)] ?? proceduralOre(x, y);
   if (ore) return ore;
@@ -1920,7 +2175,8 @@ export function oreAt(x: number, y: number): ItemId | null {
   if (
     t === "ironOre" || t === "copperOre" || t === "coal" || t === "quartz" || t === "goldOre" ||
     t === "titaniumOre" || t === "uraniumOre" || t === "energyCrystal" || t === "ice" || t === "exoticMatter" ||
-    t === "sulfur" || t === "bauxite" || t === "lithium"
+    t === "sulfur" || t === "bauxite" || t === "lithium" ||
+    t === "caveCrystal" || t === "obsidian"
   ) return t;
   return null;
 }
@@ -1937,6 +2193,7 @@ export function mineGate(item: ItemId): string | null {
   if (item === "exoticMatter") return "exotic";
   if (item === "sand") return "glass";
   if (item === "sulfur") return "chemistry";
+  if (item === "obsidian") return "advancedMaterials";
   return null;
 }
 export function isOilAt(x: number, y: number): boolean {
@@ -1950,6 +2207,13 @@ export function isWaterWellAt(x: number, y: number): boolean {
 export function isWaterSourceAt(x: number, y: number): boolean {
   const t = terrainAt(x, y);
   return t === "water" || t === "waterWell";
+}
+export function isLavaAt(x: number, y: number): boolean {
+  return terrainAt(x, y) === "lava";
+}
+/** Where a lava generator may sit: inside a lava pool or on its shore. */
+export function canGenerateLavaAt(x: number, y: number): boolean {
+  return terrainAt(x, y) === "lava" || adjacentToTerrain(x, y, "lava");
 }
 
 function adjacentToTerrain(x: number, y: number, kind: Terrain): boolean {
@@ -1986,6 +2250,7 @@ export function fluidGeneratorAtSource(b: Building): boolean {
     return canPumpWaterAt(b.x, b.y) || adjacentToTerrain(b.x, b.y, "waterWell");
   if (b.kind === "oilGenerator")
     return canExtractOilAt(b.x, b.y) || adjacentToTerrain(b.x, b.y, "oil");
+  if (b.kind === "lavaGenerator") return canGenerateLavaAt(b.x, b.y);
   return false;
 }
 /** Direction from a shore building toward its lake (for the intake pipe),
@@ -1997,7 +2262,7 @@ export function fluidGeneratorAtSource(b: Building): boolean {
 export function lakeDirAt(
   x: number,
   y: number,
-  kind: "water" | "oilLake",
+  kind: "water" | "oilLake" | "lava",
   occupied?: (x: number, y: number) => boolean,
 ): Dir | null {
   for (let d = 0; d < 4; d++) {
@@ -2032,6 +2297,78 @@ export function isNight(dayTime: number): boolean {
   return darknessAt(dayTime) > 0.12;
 }
 
+// ---------- Cavernas: medidor de calor ----------
+// Every production machine in the cave reads the heat around it: lava
+// pools are the strong source, glowing crystal clusters a gentler one.
+// Heat 0-100 (20 = cold cave air far from any source). Speed factor:
+// 20 -> 0.80x (fria), 35 -> 0.92x, 45 -> 1.00x (morna, neutral),
+// 65 -> 1.15x, 85 -> 1.28x, 100 -> 1.35x (muito quente, hugging lava).
+// No abrupt punishment: cold only slows a little, warmth rewards
+// building near lava/crystals. Classic worlds are always neutral.
+export interface HeatInfo {
+  /** 0..100 */
+  heat: number;
+  /** production speed multiplier from heat */
+  factor: number;
+  label: string;
+}
+export function heatFactorFor(heat: number): number {
+  const pts: Array<[number, number]> = [
+    [20, 0.8], [35, 0.92], [45, 1], [65, 1.15], [85, 1.28], [100, 1.35],
+  ];
+  if (heat <= 20) return 0.8;
+  for (let i = 1; i < pts.length; i++) {
+    const [x1, y1] = pts[i] ?? [100, 1.35];
+    if (heat <= x1) {
+      const [x0, y0] = pts[i - 1] ?? [20, 0.8];
+      return y0 + ((heat - x0) / (x1 - x0)) * (y1 - y0);
+    }
+  }
+  return 1.35;
+}
+export function heatLabelFor(heat: number): string {
+  return heat >= 85 ? "muito quente"
+    : heat >= 65 ? "aquecida"
+    : heat >= 45 ? "morna"
+    : heat >= 35 ? "fresca"
+    : "fria";
+}
+/** Heat at a cell (cached per world; terrain never changes). */
+export function heatAt(x: number, y: number): HeatInfo {
+  if (activeWorldType !== "cave") return { heat: 45, factor: 1, label: "morna" };
+  const cacheKey = y * 256 + x;
+  let heat = heatCache.get(cacheKey);
+  if (heat === undefined) {
+    heat = 20;
+    for (let dy = -8; dy <= 8; dy++) {
+      for (let dx = -8; dx <= 8; dx++) {
+        const t = terrainAt(x + dx, y + dy);
+        if (t !== "lava" && t !== "caveCrystal") continue;
+        const d = Math.hypot(dx, dy);
+        const h = t === "lava"
+          ? (d <= 1.5 ? 100 : Math.max(20, 100 - (d - 1.5) * 11))
+          : (d <= 1.5 ? 72 : Math.max(20, 72 - (d - 1.5) * 9));
+        if (h > heat) heat = h;
+      }
+    }
+    heatCache.set(cacheKey, heat);
+  }
+  return { heat, factor: heatFactorFor(heat), label: heatLabelFor(heat) };
+}
+/** Heat a building works at (its centre cell). */
+export function buildingHeat(s: GameState, b: Building): HeatInfo {
+  setActiveWorld(s);
+  const c = buildingCenter(b);
+  return heatAt(Math.floor(c.x), Math.floor(c.y));
+}
+/** Kinds whose production speed follows the heat meter in the cave. */
+export function heatAffects(kind: BuildingKind): boolean {
+  return [
+    "miner", "furnace", "constructor", "crusher", "refinery", "arcFurnace",
+    "assembler", "extractor", "waterPump",
+  ].includes(kind);
+}
+
 // ---------- recipes ----------
 // Pacing (Richard: progression was far too fast): every item has its own
 // production time, and times grow with the item's progression level —
@@ -2052,6 +2389,11 @@ export interface Recipe {
   time: number;
   /** demand override while this recipe is selected/crafting */
   powerMw?: number;
+  /** biome-exclusive recipe; absent = both worlds */
+  world?: WorldType;
+}
+export function recipesForWorld<T extends { world?: WorldType }>(recipes: T[], type: WorldType): T[] {
+  return recipes.filter((r) => !r.world || r.world === type);
 }
 
 export const FURNACE_RECIPES: Recipe[] = [
@@ -2063,6 +2405,7 @@ export const FURNACE_RECIPES: Recipe[] = [
   { out: "silicon", inputs: { quartz: 2 }, n: 1, time: 4 },
   { id: "ironIngotPowder", out: "ironIngot", inputs: { orePowder: 1 }, n: 1, time: 2 },
   { out: "glass", inputs: { sand: 2 }, n: 1, time: 6 },
+  { id: "temperedGlassObsidian", out: "temperedGlass", inputs: { obsidian: 2 }, n: 1, time: 5, world: "cave" },
 ];
 
 /** Triturador (N2): 1 minério de ferro → 2 pós. */
@@ -2074,7 +2417,7 @@ export const CRUSHER_RECIPES: Recipe[] = [
 /** Fornalha de arco (N4): aço de lingotes; vidro temperado de silício. */
 export const ARC_FURNACE_RECIPES: Recipe[] = [
   { out: "steel", inputs: { ironIngot: 3, coal: 1 }, n: 2, time: 6 },
-  { out: "temperedGlass", inputs: { silicon: 2 }, n: 1, time: 5 },
+  { out: "temperedGlass", inputs: { silicon: 2 }, n: 1, time: 5, world: "classic" },
 ];
 
 /** Refinery recipes. `oil` is the fluid amount (oil, or water for acid);
@@ -2088,12 +2431,13 @@ export interface RefineryRecipe {
   byproductN?: number;
   n: number;
   time: number;
+  world?: WorldType;
 }
 export const REFINERY_RECIPES: RefineryRecipe[] = [
-  { out: "plastic", oil: 2, fluid: "oil", byproduct: "sulfur", byproductN: 1, n: 1, time: 6 },
-  { out: "rubber", oil: 2, fluid: "oil", n: 1, time: 6 },
-  { out: "fuel", oil: 3, fluid: "oil", n: 2, time: 8 },
-  { out: "polymer", oil: 3, fluid: "oil", n: 1, time: 7 },
+  { out: "plastic", oil: 2, fluid: "oil", byproduct: "sulfur", byproductN: 1, n: 1, time: 6, world: "classic" },
+  { out: "rubber", oil: 2, fluid: "oil", n: 1, time: 6, world: "classic" },
+  { out: "fuel", oil: 3, fluid: "oil", n: 2, time: 8, world: "classic" },
+  { out: "polymer", oil: 3, fluid: "oil", n: 1, time: 7, world: "classic" },
   { out: "acid", oil: 4, fluid: "water", inputs: { sulfur: 2 }, n: 2, time: 8 },
 ];
 export function refineryRecipeText(r: RefineryRecipe): string {
@@ -2124,20 +2468,25 @@ export const CONSTRUCTOR_RECIPES: Recipe[] = [
   { out: "titaniumScrew", inputs: { titaniumIngot: 1 }, n: 4, time: 5 },
   { out: "moduleEfficiency", inputs: { circuit: 2, silicon: 2, aluminumIngot: 1 }, n: 1, time: 10 },
   { out: "moduleOverclock", inputs: { electricMotor: 1, advancedCircuit: 1, magnet: 1 }, n: 1, time: 10 },
+  // Cavernas: resina de cristal substitui o petróleo (sem óleo na caverna)
+  { id: "plasticCave", out: "plastic", inputs: { caveCrystal: 1, coal: 1 }, n: 1, time: 6, world: "cave" },
+  { id: "rubberCave", out: "rubber", inputs: { caveCrystal: 2 }, n: 1, time: 6, world: "cave" },
+  { id: "polymerCave", out: "polymer", inputs: { caveCrystal: 1, plastic: 1 }, n: 1, time: 7, world: "cave" },
 ];
 
 /** Montadora (N5+), incluindo reprocessamento de resíduo (120 MW). */
 export const ASSEMBLER_RECIPES: Recipe[] = [
   { out: "microprocessor", inputs: { circuit: 1, silicon: 2, goldIngot: 1 }, n: 1, time: 6 },
-  { out: "uraniumCell", inputs: { uraniumOre: 1, steel: 1, circuit: 1 }, n: 1, time: 10 },
+  { out: "uraniumCell", inputs: { uraniumOre: 1, steel: 1, circuit: 1 }, n: 1, time: 10, world: "classic" },
   { out: "battery", inputs: { lithium: 1, aluminumIngot: 1, cable: 1 }, n: 1, time: 6 },
-  { out: "compositeArmor", inputs: { titaniumIngot: 1, steel: 1, temperedGlass: 1, plastic: 1 }, n: 1, time: 8 },
-  { out: "quantumComputer", inputs: { microprocessor: 2, titaniumAlloy: 1, battery: 2 }, n: 1, time: 15 },
+  { out: "compositeArmor", inputs: { titaniumIngot: 1, steel: 1, temperedGlass: 1, plastic: 1 }, n: 1, time: 8, world: "classic" },
+  { out: "quantumComputer", inputs: { microprocessor: 2, titaniumAlloy: 1, battery: 2 }, n: 1, time: 15, world: "classic" },
   { out: "titaniumAlloy", inputs: { titaniumIngot: 2, aluminumIngot: 1, coal: 1 }, n: 1, time: 15 },
   { out: "carbonFiber", inputs: { plastic: 2, coal: 2 }, n: 1, time: 12 },
-  { out: "memoryChip", inputs: { advancedCircuit: 1, polymer: 1, quartzLens: 1 }, n: 1, time: 18 },
-  { out: "steelStructure", inputs: { steel: 2, titaniumScrew: 4, temperedGlass: 2 }, n: 1, time: 20 },
-  { out: "reprocessedIsotope", inputs: { nuclearWaste: 2, acid: 2, steel: 1 }, n: 1, time: 20, powerMw: REPROCESSING_MW },
+  { out: "memoryChip", inputs: { advancedCircuit: 1, polymer: 1, quartzLens: 1 }, n: 1, time: 18, world: "classic" },
+  { out: "steelStructure", inputs: { steel: 2, titaniumScrew: 4, temperedGlass: 2 }, n: 1, time: 20, world: "classic" },
+  { out: "reprocessedIsotope", inputs: { nuclearWaste: 2, acid: 2, steel: 1 }, n: 1, time: 20, powerMw: REPROCESSING_MW, world: "classic" },
+  { out: "thermalCore", inputs: { titaniumAlloy: 2, caveCrystal: 6, obsidian: 4, battery: 2 }, n: 1, time: 20, world: "cave" },
 ];
 
 /** Acelerador (N7): antimatéria e matéria exótica sintética do isótopo. */
@@ -2188,7 +2537,17 @@ export const RECIPE_GATE: Partial<Record<ItemId, string>> = {
   moduleOverclock: "modules",
   moduleEfficiency: "modules",
   reprocessedIsotope: "reprocessing",
+  thermalCore: "caveCore",
 };
+/** Recipe gate in a given world (cave resin replaces oil gates). */
+export function recipeGateFor(type: WorldType, item: ItemId): string | null {
+  if (type === "cave") {
+    if (item === "plastic" || item === "rubber" || item === "polymer" ||
+        item === "cable" || item === "electricMotor" || item === "modularFrame") return "caveResin";
+    if (item === "temperedGlass") return "advancedMaterials";
+  }
+  return RECIPE_GATE[item] ?? null;
+}
 /** Reinforced plate is a level-1 constructor recipe: mission 8 asks
  *  for it before any level-up, so it must never sit behind a level
  *  gate (it did once — the recipe vanished from the panel and the
@@ -2270,6 +2629,94 @@ export function hasResearch(s: GameState, id: string): boolean {
   // it at level 1 forever. Goals, orders and the final stay paused there.
   return s.freeMode || s.creative || s.research.includes(id);
 }
+/** Cavernas research tree: same ids where the system is shared (so
+ *  gates/saves stay simple), cave-only ids for lava/resin/core, and no
+ *  oil/solar/nuclear/fusion/exotic — the cave tops out at level 5. */
+const caveResearchPick = (id: string, over: Partial<ResearchDef> = {}): ResearchDef => {
+  const base = RESEARCH.find((r) => r.id === id);
+  if (!base) throw new Error(`unknown research ${id}`);
+  return { ...base, ...over, id };
+};
+export const RESEARCH_CAVE: ResearchDef[] = [
+  caveResearchPick("water", {
+    name: "Rio subterrâneo (N1)",
+    desc: "Gerador a água de 15 MW na margem ou dentro do rio subterrâneo (o lago azul da caverna), gerando direto da água e ligado por cabo a um poste. Longe do rio, bomba d'água + canos levam até ele. Na caverna a energia principal é o calor da lava (40 MW) — o rio é o apoio calmo.",
+  }),
+  { id: "caveHeat", level: 1, name: "Calor da lava (N1)", desc: "Gerador de lava (geotérmico) de 40 MW: coloque na margem ou dentro de uma poça de lava, sem combustível, e ligue um cabo até um poste. As máquinas têm medidor de calor: perto de lava (até ~8 células) ou de cristais brilhantes trabalham aquecidas e até 35% mais rápidas; longe das fontes ficam frias e ~20% mais lentas, sem punição brusca. Os 3 primeiros geradores de lava geram 100%; o 4º gera 50%, o 5º 25%… combine com carvão, rio e baterias.", cost: { ironPlate: 10 }, requires: null },
+  caveResearchPick("decor", {
+    desc: "Piso de fábrica, cerca e placa para deixar a base bonita na caverna. O poste de luz vem com o vidro, no nível 3 — e ilumina de verdade no escuro.",
+  }),
+  caveResearchPick("crushing"),
+  caveResearchPick("silicon", {
+    desc: "Minerar quartzo nos nós claros da caverna e fundir 2 quartzos em 1 silício na fornalha (4s). Silício entra no circuito básico, nas baterias e nos módulos. Os cristais da caverna (ciano/violeta) já podem ser minerados desde o início e aquecem/iluminam ao redor.",
+  }),
+  caveResearchPick("drone"),
+  { id: "caveResin", level: 3, name: "Resina de cristal", desc: "Sem petróleo na caverna: a construtora faz resina dos cristais da caverna — 1 cristal + 1 carvão viram plástico, 2 cristais viram borracha e cristal + plástico viram polímero. Com isso liberam cabo isolado, motor elétrico e estrutura modular, e a eletrônica vem logo depois.", cost: { ironPlate: 30, copperWire: 20, gear: 6 }, requires: null },
+  caveResearchPick("electronics", { requires: "caveResin" }),
+  caveResearchPick("aluminum"),
+  caveResearchPick("glass", {
+    desc: "Minerar areia nos depósitos claros da caverna e fundir vidro na fornalha (2 areias → 1 vidro). Vidro entra no poste de luz e na lente; vidro temperado sai da obsidiana na fornalha (nível 5).",
+  }),
+  caveResearchPick("bigStorage"),
+  caveResearchPick("chemistry", {
+    requires: "caveResin",
+    desc: "Minerar enxofre nos depósitos amarelos da caverna e fazer ácido na refinaria: 2 enxofres + 4 de água do rio por cano viram 2 ácidos. Ácido entra nas baterias e na cadeia final da caverna.",
+  }),
+  caveResearchPick("minerals"),
+  caveResearchPick("steel", {
+    desc: "Fornalha de arco (22 MW): 3 lingotes de ferro + 1 carvão viram 2 aços em 6s. Aço entra no ímã, na bateria N2 e nas máquinas finais da caverna.",
+  }),
+  caveResearchPick("optics", {
+    desc: "Lente de quartzo na construtora (2 quartzos + 1 vidro). A lente foca a luz dos cristais e entra nas pesquisas finais da caverna.",
+  }),
+  caveResearchPick("bigPole"),
+  caveResearchPick("belt3"),
+  caveResearchPick("machines2", {
+    desc: "Melhorar fornalha, triturador, construtora, refinaria, fornalha de arco e montadora no lugar: o dobro de velocidade. Mineradora e bomba têm níveis próprios: N2 no nível 3 e N3 no nível 5.",
+  }),
+  caveResearchPick("railway"),
+  caveResearchPick("advancedElectronics", {
+    desc: "Circuito avançado na construtora (circuito + cristal de quartzo + lingote de ouro). É o objetivo do nível 4 e abre a montadora do nível 5.",
+  }),
+  caveResearchPick("batteries", {
+    requires: "caveHeat",
+    desc: "Bateria N1: guarda 500 MJ e devolve 20 MW no uso normal (30 MW forçada), com eficiência de 85%. Guarda o excedente dos geradores de lava e do rio para os picos. Depois vem a N2 (nível 5).",
+  }),
+  caveResearchPick("lithium"),
+  caveResearchPick("modules"),
+  caveResearchPick("titanium", {
+    desc: "Minerar titânio longe da base, fundir lingotes e usar a Montadora: microprocessador, liga de titânio (com alumínio), bateria de lítio e fibra de carbono.",
+  }),
+  caveResearchPick("advancedMaterials", {
+    desc: "Minerar obsidiana perto das poças de lava distantes e fundir vidro temperado dela na fornalha (2 obsidianas → 1). Parafuso de titânio e fibra de carbono completam os materiais do nível 5.",
+  }),
+  caveResearchPick("batteries2", {
+    desc: "Bateria N2 de alumínio e lítio: guarda 2.500 MJ e devolve 80 MW no uso normal (120 MW forçada), com eficiência de 92%. A maior bateria da caverna.",
+  }),
+  { id: "caveCore", level: 5, name: "Coração Geotérmico (final)", desc: "O item final das Cavernas: na Montadora, 2 ligas de titânio + 6 cristais da caverna + 4 obsidianas + 2 baterias viram 1 Coração Geotérmico em 20s. Entregue no Terminal de entregas: tela de agradecimento e modo livre na caverna.", cost: { titaniumAlloy: 2, caveCrystal: 6 }, requires: "titanium" },
+];
+export function researchForWorld(type: WorldType): ResearchDef[] {
+  return type === "cave" ? RESEARCH_CAVE : RESEARCH;
+}
+export function researchDefFor(type: WorldType, id: string): ResearchDef | undefined {
+  return researchForWorld(type).find((r) => r.id === id)
+    ?? RESEARCH.find((r) => r.id === id)
+    ?? RESEARCH_CAVE.find((r) => r.id === id);
+}
+
+/** Biome-exclusive tools: the cave has no oil/solar/nuclear chain and
+ *  caps at level 5 (no belt N4 / fusion / void); the classic has no
+ *  lava generator. Everything else — belts, pipes, hotbar — is shared. */
+export const CAVE_ONLY_TOOLS = new Set(["lavaGenerator"]);
+export const CLASSIC_ONLY_TOOLS = new Set([
+  "extractor", "oilGenerator", "solarPanel", "fuelGenerator",
+  "nuclearReactor", "fusionReactor", "voidGenerator", "accumulator",
+  "advancedAssembler", "particleAccelerator", "wasteStorage", "belt4",
+]);
+export function toolAllowedInWorld(type: WorldType, id: string): boolean {
+  if (type === "cave") return !CLASSIC_ONLY_TOOLS.has(id);
+  return !CAVE_ONLY_TOOLS.has(id);
+}
 /** Which research gates a tool/building, or null when always available. */
 export function researchGate(tool: string): string | null {
   switch (tool) {
@@ -2294,8 +2741,14 @@ export function researchGate(tool: string): string | null {
     case "bigPowerPole": return "bigPole";
     case "crusher": return "crushing";
     case "arcFurnace": return "steel";
+    case "lavaGenerator": return "caveHeat";
     default: return null;
   }
+}
+/** Research gate in a given world (cave refinery = acid chemistry). */
+export function researchGateFor(type: WorldType, tool: string): string | null {
+  if (type === "cave" && tool === "refinery") return "chemistry";
+  return researchGate(tool);
 }
 // ---------- grade de evolução: níveis 1..7 ----------
 // Each level: energy tier, new resources, machines/recipes, and a calm
@@ -2322,9 +2775,24 @@ export const LEVELS: LevelDef[] = [
   { level: 6, name: "Fusão e cristais", energy: "Reator de fusão · 600 MW + bateria N3 12.000 MJ", resources: "Cristal de energia (nós ciano longe) · silício → vidro temperado", machines: "Esteira N4 (10 itens/s), drone rápido de alumínio · blindagem composta, chip de memória, estrutura de aço e computador quântico · 3º robô ajudante", objective: { quantumComputer: 2 }, objectiveText: "Entregue 2 computadores quânticos", reward: { titaniumAlloy: 6, energyCrystal: 4 } },
   { level: 7, name: "Vazio exótico", energy: "Gerador do vazio · 1.500 MW", resources: "Matéria exótica (cantos do mundo) ou isótopo reprocessado → antimatéria no acelerador", machines: "Acelerador de partículas (350 MW, só a 100% de carga → antimatéria em 12s) · montadora avançada (250 MW) · Núcleo da Fábrica, o item final", objective: { factoryCore: 1 }, objectiveText: "Entregue 1 Núcleo da Fábrica — o objetivo supremo. Depois, tela de agradecimento e modo livre: todas as construções liberadas e pedidos infinitos!", reward: { ironPlate: 200, copperWire: 200, titaniumAlloy: 10 } },
 ];
-export function levelDef(level: number): LevelDef {
-  return LEVELS[Math.min(7, Math.max(1, level)) - 1] ?? LEVELS[0]!;
+export function levelDef(level: number, type: WorldType = "classic"): LevelDef {
+  const table = type === "cave" ? CAVE_LEVELS : LEVELS;
+  return table[Math.min(table.length, Math.max(1, level)) - 1] ?? table[0]!;
 }
+export function levelsForWorld(type: WorldType): LevelDef[] {
+  return type === "cave" ? CAVE_LEVELS : LEVELS;
+}
+
+/** Cavernas progression: 5 levels, lava/heat energy, crystal resin
+ *  instead of oil, and its own finale (Coração Geotérmico) + free mode.
+ *  The classic grade stays the biggest (7). */
+export const CAVE_LEVELS: LevelDef[] = [
+  { level: 1, name: "Calor da lava", energy: "Gerador de lava · 40 MW · rio subterrâneo 15 MW", resources: "Ferro, cobre, carvão, cristais brilhantes e poças de lava perto da base", machines: "Mineradora (2 MW), fornalha (3 MW), construtora (4 MW) · poste e cabo · medidor de calor: perto de lava/cristal as máquinas rendem até +35%, longe ficam ~20% mais lentas · esteira N1 (1 item/s)", objective: { ironPlate: 20 }, objectiveText: "Entregue 20 placas de ferro no Terminal de entregas", reward: { copperWire: 20, coal: 20, gear: 6 } },
+  { level: 2, name: "Cristais e carvão", energy: "Gerador a carvão · 30 MW (soma com a lava)", resources: "Nós ricos longe da base · quartzo (silício) · cristais da caverna aquecendo a fábrica", machines: "Esteira N2 (2,5 itens/s), divisor, misturador, elevador de carga, central de estoque, drone em pares · triturador e silício (pesquisas) · 2º robô ajudante no nível 3", objective: { gear: 12 }, objectiveText: "Entregue 12 engrenagens", reward: { ironPlate: 40, copperWire: 30 } },
+  { level: 3, name: "Resina de cristal", energy: "Lava + carvão + rio · baterias no nível 4", resources: "Cristal + carvão → plástico · cristal → borracha e polímero · areia → vidro · enxofre + água do rio → ácido · bauxita → alumínio", machines: "Resina de cristal (pesquisa): cabo isolado, motor elétrico, estrutura modular e circuito com silício · refinaria de ácido · mineradora/bomba N2 · 2º robô ajudante", objective: { circuit: 6 }, objectiveText: "Entregue 6 circuitos", reward: { plastic: 10, ironPlate: 40, silicon: 8 } },
+  { level: 4, name: "Ouro, aço e baterias", energy: "Bateria N1 500 MJ guardando o calor excedente", resources: "Ouro → lingote · lingotes + carvão → aço e ímã · lítio longe da base", machines: "Esteira N3 de alumínio (5 itens/s), máquinas N2, módulos overclock/eficiência, poste grande, bateria N1, ferrovia e fornalha de arco (22 MW) · circuito avançado", objective: { advancedCircuit: 4 }, objectiveText: "Entregue 4 circuitos avançados", reward: { crystal: 6, goldIngot: 6, copperWire: 40 } },
+  { level: 5, name: "Coração Geotérmico", energy: "Bateria N2 2.500 MJ · lava, carvão e rio somando", resources: "Titânio → liga com alumínio · obsidiana perto da lava distante → vidro temperado · cristais puros", machines: "Montadora (18 MW): microprocessador, bateria de lítio, liga de titânio e o Coração Geotérmico · bateria N2 · mineradora/bomba N3 · 3º robô ajudante", objective: { thermalCore: 1 }, objectiveText: "Entregue 1 Coração Geotérmico — o objetivo final das Cavernas. Depois, tela de agradecimento e modo livre: todas as construções da caverna liberadas e pedidos infinitos!", reward: { ironPlate: 120, copperWire: 120, caveCrystal: 10 } },
+];
 /**
  * Pay the current level objective at the delivery terminal.
  * Returns "advanced" (next level), "core" (final core delivered),
@@ -2332,20 +2800,20 @@ export function levelDef(level: number): LevelDef {
  */
 export function tryAdvanceLevel(s: GameState): "advanced" | "core" | "no-terminal" | "missing" | "creative" {
   if (s.creative) return "creative"; // goals pause in creative mode
-  const def = levelDef(s.level);
+  const def = levelDef(s.level, s.worldType);
   if (!def.objective) return "missing";
   if (!s.buildings.some((b) => b.kind === "delivery")) return "no-terminal";
   if (!canAfford(s, def.objective)) return "missing";
   payCost(s, def.objective);
   grantItems(s, def.reward);
-  if (s.level >= 7) {
+  if (s.level >= maxLevelFor(s.worldType)) {
     const firstCore = s.coresDelivered === 0;
     s.coresDelivered += 1;
     // ALL objectives done (level 7 reached + core delivered): free mode
     // unlocks every construction/research; orders keep coming forever.
     // The thank-you screen shows once (endingSeen), then is revisitable.
     s.freeMode = true;
-    for (const r of RESEARCH) if (!s.research.includes(r.id)) s.research.push(r.id);
+    for (const r of researchForWorld(s.worldType)) if (!s.research.includes(r.id)) s.research.push(r.id);
     if (firstCore) s.endingSeen = false;
     return "core";
   }
@@ -2367,10 +2835,11 @@ export function levelGate(tool: string): number | null {
  *  research gates; creative/free mode unlock everything). Buildings that
  *  already stand are never re-checked — relocating one stays allowed. */
 export function buildingUnlocked(s: GameState, kind: BuildingKind): boolean {
+  if (!toolAllowedInWorld(s.worldType, kind)) return false;
   if (s.creative || s.freeMode) return true;
   const lvl = levelGate(kind);
   if (lvl !== null && s.level < lvl) return false;
-  const gate = researchGate(kind);
+  const gate = researchGateFor(s.worldType, kind);
   if (!gate) return true;
   if (gate === "fluids") return hasResearch(s, "water") || hasResearch(s, "oil");
   return hasResearch(s, gate);
@@ -2456,7 +2925,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: "stored1000", name: "Depósito da vila", desc: "Armazene 1.000 itens no total.", progress: (s) => [Math.min(1000, s.storedTotal), 1000] },
   { id: "produced10000", name: "Fábrica de verdade", desc: "Produza 10.000 itens no total.", progress: (s) => [Math.min(10000, totalProduced(s)), 10000] },
   { id: "firstResearch", name: "Ciência!", desc: "Complete a primeira pesquisa.", progress: (s) => [Math.min(1, s.research.length), 1] },
-  { id: "allResearch", name: "Mente brilhante", desc: "Complete todas as pesquisas.", progress: (s) => [s.research.length, RESEARCH.length] },
+  { id: "allResearch", name: "Mente brilhante", desc: "Complete todas as pesquisas.", progress: (s) => [Math.min(s.research.length, researchForWorld(s.worldType).length), researchForWorld(s.worldType).length] },
   { id: "firstDelivery", name: "Entrega feita", desc: "Complete um pedido de entrega.", progress: (s) => [Math.min(1, s.deliveriesDone), 1] },
   { id: "deliveries10", name: "Correio da fábrica", desc: "Complete 10 pedidos de entrega.", progress: (s) => [Math.min(10, s.deliveriesDone), 10] },
   { id: "plastic", name: "Era do plástico", desc: "Refine o primeiro plástico do petróleo.", progress: (s) => [Math.min(1, s.produced.plastic ?? 0), 1] },
@@ -2485,7 +2954,21 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: "accelerator", name: "Colisão de partículas", desc: "Produza a primeira antimatéria no acelerador de partículas.", progress: (s) => [Math.min(1, s.produced.antimatterCell ?? 0), 1] },
   { id: "voidPower", name: "Energia do vazio", desc: "Um gerador do vazio gerando 1.500 MW.", progress: (s) => [s.buildings.some((b) => b.kind === "voidGenerator" && b.burnLeft > 0) ? 1 : 0, 1] },
   { id: "freeMode", name: "Fábrica livre", desc: "Complete todos os objetivos e entre no modo livre.", progress: (s) => [s.freeMode ? 1 : 0, 1] },
+  { id: "lavaPower", name: "Calor da terra", desc: "Um gerador de lava gerando 40 MW na caverna.", progress: (s) => [s.buildings.some((b) => b.kind === "lavaGenerator" && b.burnLeft > 0) ? 1 : 0, 1] },
+  { id: "caveCrystal", name: "Luz da caverna", desc: "Minere o primeiro cristal da caverna.", progress: (s) => [Math.min(1, s.produced.caveCrystal ?? 0), 1] },
+  { id: "thermalCore", name: "Coração Geotérmico", desc: "Entregue o Coração Geotérmico, o final das Cavernas.", progress: (s) => [s.worldType === "cave" ? Math.min(1, s.coresDelivered) : 0, 1] },
 ];
+/** Achievements that belong to a world (classic-only chains hide in the
+ *  cave, cave ones hide in the classic; shared ones show in both). */
+const CLASSIC_ONLY_ACHIEVEMENTS = new Set([
+  "oilPower", "nuclear", "fusion", "accumulator", "solar",
+  "ice", "level7", "core", "accelerator", "voidPower",
+]);
+const CAVE_ONLY_ACHIEVEMENTS = new Set(["lavaPower", "caveCrystal", "thermalCore"]);
+export function achievementsForWorld(type: WorldType): AchievementDef[] {
+  return ACHIEVEMENTS.filter((a) =>
+    type === "cave" ? !CLASSIC_ONLY_ACHIEVEMENTS.has(a.id) : !CAVE_ONLY_ACHIEVEMENTS.has(a.id));
+}
 
 // ---------- world construction ----------
 
@@ -2511,11 +2994,14 @@ export function normalizeQuickSlots(raw: unknown): string[] {
   });
 }
 
-export function freshState(worldSeed: number = LEGACY_SEED, creative = false): GameState {
+export function freshState(worldSeed: number = LEGACY_SEED, creative = false, worldType: WorldType = "classic"): GameState {
+  const type: WorldType = worldType === "cave" ? "cave" : "classic";
+  const seed = type === "cave" && worldSeed <= 0 ? 1 : worldSeed;
   return {
     version: 1,
-    worldSeed,
-    iceWorld: worldSeed > 0,
+    worldSeed: seed,
+    iceWorld: type === "classic" && seed > 0,
+    worldType: type,
     buildings: [],
     belts: [],
     items: [],
@@ -2526,7 +3012,7 @@ export function freshState(worldSeed: number = LEGACY_SEED, creative = false): G
     produced: {},
     storedTotal: 0,
     tutorialSeen: false,
-    camera: { x: 8.5, y: 8.5, cell: 34 },
+    camera: type === "cave" ? { x: CAVE_SPAWN.x, y: CAVE_SPAWN.y, cell: 34 } : { x: 8.5, y: 8.5, cell: 34 },
     playSeconds: 0,
     blueprints: [],
     dayTime: 0.38,
@@ -2644,6 +3130,7 @@ export function canPlaceBuilding(
       and an existing miner is not re-checked against research gates */
   ignoreId?: number,
 ): boolean {
+  setActiveWorld(s);
   // new constructions respect the level/research gates (coal generator
   // only from level 2, oil generator with its research, …); moving a
   // building that already stands (ignoreId) is never re-gated
@@ -2656,10 +3143,11 @@ export function canPlaceBuilding(
       const occupant = buildingAt(s, cx, cy);
       if (!inGrid(cx, cy) || (occupant && occupant.id !== ignoreId) || beltAt(s, cx, cy) || pipeAt(s, cx, cy) || railAt(s, cx, cy) || deckAt(s, cx, cy)) return false;
       const t = terrainAt(cx, cy);
-      if (t === "tree") return false;
-      // lakes: only the machines that drink from them may stand in them
+      if (t === "tree" || t === "caveRock") return false;
+      // lakes/pools: only the machines that drink from them may stand in them
       if (t === "water" && kind !== "waterPump" && kind !== "hydroGenerator") return false;
       if (t === "oilLake" && kind !== "extractor" && kind !== "oilGenerator") return false;
+      if (t === "lava" && kind !== "lavaGenerator") return false;
     }
   }
   if (kind === "miner") {
@@ -2671,6 +3159,7 @@ export function canPlaceBuilding(
   }
   if (kind === "extractor") return oreAt(x, y) === null && canExtractOilAt(x, y);
   if (kind === "waterPump") return oreAt(x, y) === null && canPumpWaterAt(x, y);
+  if (kind === "lavaGenerator") return oreAt(x, y) === null && canGenerateLavaAt(x, y);
   for (let dy = 0; dy < size; dy++) {
     for (let dx = 0; dx < size; dx++) {
       if (oreAt(x + dx, y + dy) !== null) return false;
@@ -2860,25 +3349,28 @@ export function dedupeTrains(s: GameState): number {
 }
 
 export function canPlaceBelt(s: GameState, x: number, y: number): boolean {
+  setActiveWorld(s);
   if (!inGrid(x, y) || buildingAt(s, x, y) || pipeAt(s, x, y) || railAt(s, x, y)) return false;
   const t = terrainAt(x, y);
-  return t !== "tree" && t !== "water" && t !== "oilLake" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+  return t !== "tree" && t !== "water" && t !== "oilLake" && t !== "lava" && t !== "caveRock" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
 }
 
 export function canPlacePipe(s: GameState, x: number, y: number): boolean {
+  setActiveWorld(s);
   if (!inGrid(x, y) || buildingAt(s, x, y) || beltAt(s, x, y) || railAt(s, x, y)) return false;
   const t = terrainAt(x, y);
   // Pipes may run over a lake (water/oil): a pump/extractor standing
   // inside the lake — a placement the game itself invites — must be able
   // to reach the shore, or it fills its buffer and can never deliver.
   // Classic wells and ore nodes stay blocked (nothing to pipe over).
-  return t !== "tree" && oreAt(x, y) === null && t !== "oil" && t !== "waterWell";
+  return t !== "tree" && t !== "lava" && t !== "caveRock" && oreAt(x, y) === null && t !== "oil" && t !== "waterWell";
 }
 
 export function canPlaceRail(s: GameState, x: number, y: number): boolean {
+  setActiveWorld(s);
   if (!inGrid(x, y) || buildingAt(s, x, y) || beltAt(s, x, y) || pipeAt(s, x, y)) return false;
   const t = terrainAt(x, y);
-  return t !== "tree" && t !== "water" && t !== "oilLake" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+  return t !== "tree" && t !== "water" && t !== "oilLake" && t !== "lava" && t !== "caveRock" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
 }
 
 /** Elevador de carga (raised belt): spans OVER a ground belt, pipe or
@@ -2886,23 +3378,26 @@ export function canPlaceRail(s: GameState, x: number, y: number): boolean {
  *  itself holds one structure per cell. Terrain follows the belt rules
  *  (no deck over lakes/ore/trees: the ramps need footing). */
 export function canPlaceBeltBridge(s: GameState, x: number, y: number): boolean {
+  setActiveWorld(s);
   if (!inGrid(x, y) || buildingAt(s, x, y) || deckAt(s, x, y)) return false;
   const t = terrainAt(x, y);
-  return t !== "tree" && t !== "water" && t !== "oilLake" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+  return t !== "tree" && t !== "water" && t !== "oilLake" && t !== "lava" && t !== "caveRock" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
 }
 
 /** Elevador de cano (raised pipe): same deck rules; like the ground pipe
  *  it may also span a lake, so a pump line can cross water on the deck. */
 export function canPlacePipeBridge(s: GameState, x: number, y: number): boolean {
+  setActiveWorld(s);
   if (!inGrid(x, y) || buildingAt(s, x, y) || deckAt(s, x, y)) return false;
   const t = terrainAt(x, y);
-  return t !== "tree" && oreAt(x, y) === null && t !== "oil" && t !== "waterWell";
+  return t !== "tree" && t !== "lava" && t !== "caveRock" && oreAt(x, y) === null && t !== "oil" && t !== "waterWell";
 }
 
 export function canPlaceFloor(s: GameState, x: number, y: number): boolean {
+  setActiveWorld(s);
   if (!inGrid(x, y) || s.floors.includes(key(x, y))) return false;
   const t = terrainAt(x, y);
-  return t !== "tree" && t !== "water" && t !== "oilLake" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
+  return t !== "tree" && t !== "water" && t !== "oilLake" && t !== "lava" && t !== "caveRock" && oreAt(x, y) === null && !isOilAt(x, y) && !isWaterWellAt(x, y);
 }
 
 /**
@@ -2914,7 +3409,7 @@ export function accepts(b: Building, item: ItemId, fromDir?: Dir): boolean {
   if (b.off) return false; // switched off: pulls no items (belt/chest wait)
   switch (b.kind) {
     case "furnace":
-      return (item === "ironOre" || item === "copperOre" || item === "goldOre" || item === "titaniumOre" || item === "bauxite" || item === "quartz" || item === "orePowder" || item === "sand") && totalOf(b.input) < 20;
+      return (item === "ironOre" || item === "copperOre" || item === "goldOre" || item === "titaniumOre" || item === "bauxite" || item === "quartz" || item === "orePowder" || item === "sand" || item === "obsidian") && totalOf(b.input) < 20;
     case "constructor":
     case "assembler":
     case "advancedAssembler":
@@ -2922,17 +3417,20 @@ export function accepts(b: Building, item: ItemId, fromDir?: Dir): boolean {
     case "crusher":
     case "arcFurnace": {
       if (totalOf(b.input) >= 40) return false;
-      const recipes = b.kind === "constructor" ? CONSTRUCTOR_RECIPES
+      const recipes = recipesForWorld(
+        b.kind === "constructor" ? CONSTRUCTOR_RECIPES
         : b.kind === "assembler" ? ASSEMBLER_RECIPES
         : b.kind === "crusher" ? CRUSHER_RECIPES
         : b.kind === "arcFurnace" ? ARC_FURNACE_RECIPES
         : b.kind === "particleAccelerator" ? ACCELERATOR_RECIPES
-        : ADVANCED_RECIPES;
+        : ADVANCED_RECIPES,
+        activeWorldType,
+      );
       if (b.recipe) {
-        const r = recipes.find((c) => c.out === b.recipe);
-        // circuit also accepts its old ingredients so old buffers never jam
-        if (r && r.out === "circuit") return item === "ironPlate" || item === "copperWire" || item === "plastic" || item === "silicon";
-        return r ? (r.inputs[item] ?? 0) > 0 : false;
+        // any variant of the selected output (cave resin plastic etc.)
+        const variants = recipes.filter((c) => c.out === b.recipe);
+        if (b.recipe === "circuit") return item === "ironPlate" || item === "copperWire" || item === "plastic" || item === "silicon";
+        return variants.some((r) => (r.inputs[item] ?? 0) > 0);
       }
       if (b.kind === "constructor") return item === "ironIngot" || item === "copperIngot";
       return recipes.some((r) => (r.inputs[item] ?? 0) > 0);
@@ -2959,6 +3457,7 @@ export function accepts(b: Building, item: ItemId, fromDir?: Dir): boolean {
     case "waterPump":
     case "hydroGenerator":
     case "oilGenerator":
+    case "lavaGenerator":
     case "tank":
     case "bigTank":
     case "accumulator":
@@ -3412,6 +3911,7 @@ export function canPasteBlueprint(
   oy: number,
   rot: number,
 ): { ok: boolean; reason: string } {
+  setActiveWorld(s);
   const placed = rotateBlueprint(bp, rot);
   // internal overlap (2×2 footprints vs belts/pipes of the module itself)
   const occupied = new Set<string>();
@@ -3499,6 +3999,7 @@ export function canPasteBlueprint(
 
 /** Paste after canPasteBlueprint passes; pays the summed cost. */
 export function pasteBlueprint(s: GameState, bp: Blueprint, ox: number, oy: number, rot: number): void {
+  setActiveWorld(s);
   const placed = rotateBlueprint(bp, rot);
   payCost(s, blueprintPasteCost(s, bp, ox, oy, rot));
   const placedByAnchor = new Map<string, number>();
@@ -3597,7 +4098,7 @@ export interface PowerNetworks {
 }
 
 export function computePowerNetworks(s: GameState): PowerNetworks {
-  setWorldSeed(s.worldSeed, s.iceWorld); // lake/well checks read this world
+  setActiveWorld(s); // lake/well/lava checks read this world
   const nodes = s.buildings.filter((b) => isPowerNode(b.kind));
   const nodeIndex = new Map<number, number>();
   nodes.forEach((b, i) => nodeIndex.set(b.id, i));
@@ -4663,6 +5164,98 @@ export const MISSIONS: Mission[] = [
   },
 ];
 
+/** Cavernas missions: same calm guided shape, cave chain (lava first,
+ *  crystal resin instead of oil, Coração Geotérmico finale at level 5). */
+export const CAVE_MISSIONS: Mission[] = [
+  {
+    title: "Coloque uma mineradora no ferro",
+    hint: "Toque na Mineradora na barra e depois num bloco de pedra com manchas bege (ferro) perto da base. A seta amarela é a saída. Os cristais ciano brilham e aquecem as máquinas perto deles.",
+    reward: { ironPlate: 10, coal: 10 },
+    check: (s) => s.buildings.some((b) => b.kind === "miner" && b.resource === "ironOre"),
+  },
+  {
+    title: "Ligue o gerador de lava com poste e cabo",
+    hint: "Energia da caverna é calor: pesquise Calor da lava (Extra → Progresso), coloque o Gerador de lava na margem ou dentro de uma poça de lava (40 MW, sem combustível) e ligue um Cabo dele até um Poste perto da mineradora. Máquina dentro do raio do poste ligado funciona; fora dele, mostra “sem ligação”. Perto da lava as máquinas trabalham aquecidas — veja o medidor de calor no painel delas.",
+    reward: { ironPlate: 10, copperWire: 15 },
+    check: (s) => computePowerNetworks(s).networks.some((net) => net.capacity > 0 && net.machineIds.length > 0),
+  },
+  {
+    title: "Produza 1 lingote de ferro",
+    hint: "Coloque uma Fornalha e arraste uma esteira da saída da mineradora até ela. Fornalha perto da lava ou de um cristal rende mais (calor!).",
+    reward: { ironPlate: 12 },
+    check: (s) => (s.produced.ironIngot ?? 0) >= 1,
+  },
+  {
+    title: "Fabrique 1 placa de ferro",
+    hint: "Coloque uma Construtora e ligue a saída da fornalha nela com esteira. Lingote entra, placa sai — placa é o que paga suas construções.",
+    reward: { copperWire: 12 },
+    check: (s) => (s.produced.ironPlate ?? 0) >= 1,
+  },
+  {
+    title: "Armazene 10 itens num baú",
+    hint: "Coloque um Baú no fim da linha e ligue a construtora nele. Tudo que chegar fica guardado e também paga construções.",
+    reward: { ironPlate: 15, coal: 10 },
+    check: (s) => s.storedTotal >= 10,
+  },
+  {
+    title: "Minere 1 cristal da caverna",
+    hint: "Os nós de cristais ciano/violeta brilham no escuro e aquecem as máquinas ao redor. Coloque uma mineradora num deles: o cristal vira resina (plástico e borracha) no nível 3 e entra no Coração Geotérmico.",
+    reward: { caveCrystal: 4, ironPlate: 15 },
+    check: (s) => (s.produced.caveCrystal ?? 0) >= 1,
+  },
+  {
+    title: "Fabrique 4 parafusos",
+    hint: "Toque numa Construtora e escolha a receita Parafuso: 1 placa de ferro vira 4 parafusos em 2s. Na mesma construtora, 2 placas viram 1 engrenagem — o objetivo do nível 2.",
+    reward: { screw: 12, ironPlate: 10 },
+    check: (s) => (s.produced.screw ?? 0) >= 4,
+  },
+  {
+    title: "Fabrique 1 placa reforçada",
+    hint: "Receita na Construtora: 2 placas + 6 parafusos em 4s. Mande placas e parafusos por esteiras para ela (um baú ligado por esteira também alimenta a máquina).",
+    reward: { reinforcedPlate: 2, copperWire: 15 },
+    check: (s) => (s.produced.reinforcedPlate ?? 0) >= 1,
+  },
+  {
+    title: "Faça resina: 1 plástico de cristal",
+    hint: "Sem petróleo na caverna: pesquise Resina de cristal (nível 3) e na Construtora junte 1 cristal da caverna + 1 carvão para fazer plástico. Com resina vêm borracha, cabo isolado, motor e circuito.",
+    reward: { plastic: 6, caveCrystal: 4 },
+    check: (s) => (s.produced.plastic ?? 0) >= 1,
+  },
+  {
+    title: "Fabrique 1 circuito",
+    hint: "Circuito básico na Construtora: 2 placas + 4 fios + 1 plástico de resina + 1 silício (quartzo fundido na fornalha). É o objetivo do nível 3.",
+    reward: { circuit: 4, copperWire: 20 },
+    check: (s) => (s.produced.circuit ?? 0) >= 1,
+  },
+  {
+    title: "Pesquise qualquer tecnologia",
+    hint: "Abra Pesquisas na aba Extra: calor da lava, rio subterrâneo, triturador, resina de cristal, drone... A caverna tem 112×112 e vai até o nível 5 — siga a grade na aba Extra (Progresso).",
+    reward: { ironPlate: 20, copperWire: 20 },
+    check: (s) => s.research.length >= 1,
+  },
+  {
+    title: "Complete 1 pedido de entrega",
+    hint: "Coloque um Terminal de entregas (aba Máquinas) e entregue o pedido atual por esteira ou pelo painel Entregas. Sem prazo, só recompensa.",
+    reward: { ironPlate: 25, coal: 20 },
+    check: (s) => s.deliveriesDone >= 1,
+  },
+  {
+    title: "Suba de nível: objetivo de entrega",
+    hint: "Na aba Extra → Progresso fica a grade das Cavernas (1→5): cada nível tem energia, recursos e um objetivo de entrega no Terminal que destrava o próximo.",
+    reward: { ironPlate: 20, copperWire: 20 },
+    check: (s) => s.level >= 2,
+  },
+  {
+    title: "Coração Geotérmico (N5)",
+    hint: "Nível 5: titânio e obsidiana ficam longe, perto da lava distante. Na Montadora: 2 ligas de titânio + 6 cristais da caverna + 4 obsidianas + 2 baterias viram o Coração Geotérmico. Entregue no Terminal: agradecimento e modo livre na caverna.",
+    reward: { ironPlate: 80, copperWire: 80 },
+    check: (s) => s.coresDelivered >= 1,
+  },
+];
+export function missionsForWorld(type: WorldType): Mission[] {
+  return type === "cave" ? CAVE_MISSIONS : MISSIONS;
+}
+
 // ---------- save (de)serialization with migration ----------
 
 export function serialize(s: GameState): string {
@@ -4689,6 +5282,8 @@ export function deserialize(raw: string | null): GameState | null {
       // (no flag) keep their terrain exactly as built
       iceWorld: parsed.iceWorld === true &&
         typeof parsed.worldSeed === "number" && parsed.worldSeed > 0,
+      // absent in every older save = the classic world, untouched
+      worldType: parsed.worldType === "cave" ? "cave" : "classic",
       items: Array.isArray(parsed.items) ? parsed.items : [],
       produced: parsed.produced ?? {},
       camera: parsed.camera ?? base.camera,
@@ -4713,7 +5308,9 @@ export function deserialize(raw: string | null): GameState | null {
       missionMinimized: parsed.missionMinimized === true,
       mapMaximized: parsed.mapMaximized === true,
       farAccum: 0,
-      level: typeof parsed.level === "number" ? Math.min(7, Math.max(1, parsed.level)) : 1,
+      level: typeof parsed.level === "number"
+        ? Math.min(parsed.worldType === "cave" ? 5 : 7, Math.max(1, parsed.level))
+        : 1,
       coresDelivered: typeof parsed.coresDelivered === "number" ? parsed.coresDelivered : 0,
       // free mode is earned only by delivering the core (legacy saves
       // that already delivered it keep the unlock; nothing is taken away)
@@ -4739,7 +5336,7 @@ export function deserialize(raw: string | null): GameState | null {
           : { kind: "clear", until: 150, intensity: 0 },
     } as GameState;
     // terrain queries from here on (migrations included) see this world
-    setWorldSeed(state.worldSeed, state.iceWorld);
+    setActiveWorld(state);
     // normalize fields added after v1
     for (const b of state.buildings) {
       b.recipe = b.recipe ?? null;
@@ -4871,7 +5468,7 @@ export function deserialize(raw: string | null): GameState | null {
       (state.produced.quantumComputer ?? 0) >= 2 || state.research.includes("exotic") ||
       made("antimatterCell") || made("factoryCore") || hasKind("voidGenerator") || hasKind("advancedAssembler") || hasKind("particleAccelerator")
     ) inferred = 7;
-    state.level = Math.max(state.level, inferred);
+    state.level = Math.min(maxLevelFor(state.worldType), Math.max(state.level, inferred));
     // a pending order must be reachable at the player's level
     const orderDef = DELIVERY_TABLE.find((d) => d.item === state.delivery.item);
     if (!orderDef || orderDef.minLevel > state.level) {
@@ -5025,12 +5622,18 @@ export function deserialize(raw: string | null): GameState | null {
     if (made("moduleOverclock") || made("moduleEfficiency") || state.buildings.some((b) => b.module)) grantResearch("modules");
     if (made("reprocessedIsotope")) grantResearch("reprocessing");
     // free mode already earned: every research stays unlocked
-    if (state.freeMode) for (const r of RESEARCH) grantResearch(r.id);
-    const knownResearch = new Set(RESEARCH.map((r) => r.id));
+    if (state.freeMode) for (const r of researchForWorld(state.worldType)) grantResearch(r.id);
+    const knownResearch = new Set([...RESEARCH, ...RESEARCH_CAVE].map((r) => r.id));
     state.research = state.research.filter((id) => knownResearch.has(id));
+    if (state.worldType === "cave") {
+      if (state.worldSeed <= 0) state.worldSeed = 1;
+      state.iceWorld = false;
+      state.level = Math.min(5, state.level);
+      setActiveWorld(state);
+    }
     state.inventoryCoal = state.inventory.coal ?? 0;
-    state.camera.x = Math.min(GRID_W, Math.max(0, state.camera.x));
-    state.camera.y = Math.min(GRID_H, Math.max(0, state.camera.y));
+    state.camera.x = Math.min(worldWidthFor(state.worldType), Math.max(0, state.camera.x));
+    state.camera.y = Math.min(worldHeightFor(state.worldType), Math.max(0, state.camera.y));
     return state;
   } catch {
     return null;

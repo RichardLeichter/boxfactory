@@ -5,12 +5,11 @@
 import {
 BIG_TANK_CAPACITY,
 DIR_VEC,
-GRID_H,
-GRID_W,
 ITEM_COLOR,
 SILO_CAPACITY,
 biomeAt,
 buildingCenter,
+caveDecorAt,
 buildingSize,
 computePowerNetworks,
 darknessAt,
@@ -18,12 +17,17 @@ droneChannelColor,
 droneChannelOf,
 getIceWorld,
 getWorldSeed,
+getWorldType,
 hash,
+heatAffects,
+heatAt,
 isPowerNode,
 lakeDirAt,
 poleRadius,
-setWorldSeed,
+setActiveWorld,
 solarFactor,
+worldHeightFor,
+worldWidthFor,
 storageCapacity,
 terrainAt,
 type Belt,
@@ -142,11 +146,20 @@ export const OVERVIEW_ENTER_CELL = 5.5;
 export const OVERVIEW_EXIT_CELL = 6.5;
 export const OVERVIEW_ENTER_VISIBLE = 150;
 export const OVERVIEW_EXIT_VISIBLE = 132;
-export function isOverviewZoom(cell: number, w: number, h: number, wasOverview: boolean): boolean {
+export function isOverviewZoom(cell: number, w: number, h: number, wasOverview: boolean, cave = false): boolean {
   const minVisible = Math.min(w, h) / Math.max(cell, 0.01);
-  if (wasOverview) return cell < OVERVIEW_EXIT_CELL || minVisible >= OVERVIEW_EXIT_VISIBLE;
-  return cell <= OVERVIEW_ENTER_CELL || minVisible >= OVERVIEW_ENTER_VISIBLE;
+  // Cavernas map is 112 wide: whole-map visible counts scale with it
+  const enterVisible = cave ? 104 : OVERVIEW_ENTER_VISIBLE;
+  const exitVisible = cave ? 92 : OVERVIEW_EXIT_VISIBLE;
+  if (wasOverview) return cell < OVERVIEW_EXIT_CELL || minVisible >= exitVisible;
+  return cell <= OVERVIEW_ENTER_CELL || minVisible >= enterVisible;
 }
+
+/** Cavernas finish flag: set by drawWorld/drawOverviewStatic from the
+ *  world being drawn; belts/pipes/rails/machines/terrain read it for
+ *  their cave texture (slate-violet beds, crystal-cyan sheen, warm
+ *  rims) while every connection line stays exactly where it was. */
+let caveTheme = false;
 
 /** Numeric cell key (offset so neighbour cells at -1/160 never collide). */
 const nkey = (x: number, y: number) => (y + 2) * 164 + (x + 2);
@@ -194,6 +207,13 @@ const TERRAIN_BASE: Record<string, string[]> = {
   bauxite: ["#9a6a52", "#8e5f49"],
   lithium: ["#cfc49a", "#c2b58a"],
   tree: ["#4f9c34", "#57a639"],
+  // Cavernas: dark slate floor (legible, never pitch black), near-black
+  // rock walls, glowing lava, crystal/obsidian on dark stone
+  caveFloor: ["#3d424f", "#383e4a", "#434957", "#3a404c"],
+  caveRock: ["#272b34", "#23272f", "#2c303a"],
+  lava: ["#e8541e", "#f06a24", "#e04a16"],
+  caveCrystal: ["#333945", "#2e3440"],
+  obsidian: ["#2c2438", "#282032"],
 };
 
 function speckle(
@@ -225,11 +245,201 @@ function drawTerrainCell(
   time: number,
 ) {
   const t = terrainAt(gx, gy);
-  const palette = TERRAIN_BASE[t] ?? TERRAIN_BASE.grass ?? ["#57a639"];
+  const caveOreBase = ["#3a404c", "#353b47", "#3f4552"];
+  const palette = caveTheme && (t === "ironOre" || t === "copperOre" || t === "coal" || t === "quartz" || t === "goldOre" || t === "titaniumOre" || t === "sulfur" || t === "bauxite" || t === "lithium")
+    ? caveOreBase
+    : caveTheme && t === "water"
+      ? ["#1e4a6e", "#1c4466", "#225276"]
+      : caveTheme && t === "sandNode"
+        ? ["#8a7a52", "#7d6e48"]
+        : TERRAIN_BASE[t] ?? TERRAIN_BASE.grass ?? ["#57a639"];
   const base = palette[Math.floor(hash(gx, gy) * palette.length) % palette.length] ?? "#57a639";
   ctx.fillStyle = base;
   ctx.fillRect(x, y, size + 1, size + 1);
-  if (t === "grass") speckle(ctx, x, y, size, gx, gy, ["#6cbf4a", "#478c2e", "#63b544"]);
+  if (caveTheme && t === "caveFloor") {
+    // cave floor: slate stone with speckles, hairline cracks and a
+    // faint top light so the ground reads as carved rock, not void
+    speckle(ctx, x, y, size, gx, gy, ["#4d5464", "#2e333f", "#596274", "#454c5c"], 8);
+    if (hash(gx * 3 + 1, gy * 5 + 2) > 0.45) {
+      ctx.strokeStyle = "rgba(16,18,26,0.55)";
+      ctx.lineWidth = Math.max(1, size * 0.028);
+      const cx0 = 0.18 + hash(gx * 7, gy * 3) * 0.3;
+      const cy0 = 0.15 + hash(gx * 3, gy * 7) * 0.3;
+      ctx.beginPath();
+      ctx.moveTo(x + cx0 * size, y + cy0 * size);
+      ctx.lineTo(x + (cx0 + 0.22) * size, y + (cy0 + 0.16) * size);
+      ctx.lineTo(x + (cx0 + 0.34) * size, y + (cy0 + 0.38) * size);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "rgba(190,220,235,0.07)";
+    ctx.fillRect(x, y, size + 1, Math.max(1.5, size * 0.05));
+    // dressing: glowing mushrooms / stalactite shadows (never blocks)
+    if (size >= 12) {
+      const decor = caveDecorAt(gx, gy);
+      if (decor === "mushroom") {
+        const mx = x + size * (0.32 + hash(gx, gy * 3) * 0.36);
+        const my = y + size * 0.68;
+        const pulse = 0.16 + 0.08 * Math.sin(time * 2 + gx * 2.2 + gy);
+        const halo = ctx.createRadialGradient(mx, my - size * 0.16, 1, mx, my - size * 0.16, size * 0.55);
+        halo.addColorStop(0, `rgba(74,232,216,${pulse})`);
+        halo.addColorStop(1, "rgba(74,232,216,0)");
+        ctx.fillStyle = halo;
+        ctx.fillRect(mx - size * 0.55, my - size * 0.71, size * 1.1, size * 1.1);
+        ctx.fillStyle = "#cfd8dc";
+        ctx.fillRect(mx - size * 0.045, my - size * 0.2, size * 0.09, size * 0.2);
+        ctx.fillStyle = hash(gx * 5, gy) > 0.5 ? "#2ec4b6" : "#8a6ee8";
+        ctx.beginPath();
+        ctx.ellipse(mx, my - size * 0.2, size * 0.2, size * 0.12, 0, Math.PI, 0);
+        ctx.fill();
+        ctx.fillStyle = "rgba(255,255,255,0.85)";
+        ctx.fillRect(mx - size * 0.1, my - size * 0.3, size * 0.06, size * 0.06);
+        ctx.fillRect(mx + size * 0.05, my - size * 0.26, size * 0.05, size * 0.05);
+        // small companion mushroom
+        ctx.fillStyle = "#b8c4c9";
+        ctx.fillRect(mx + size * 0.2, my - size * 0.1, size * 0.06, size * 0.1);
+        ctx.fillStyle = "#2ec4b6";
+        ctx.beginPath();
+        ctx.ellipse(mx + size * 0.23, my - size * 0.1, size * 0.12, size * 0.08, 0, Math.PI, 0);
+        ctx.fill();
+      } else if (decor === "stalactite") {
+        const sx = x + size * (0.3 + hash(gx * 3, gy) * 0.4);
+        ctx.fillStyle = "rgba(0,0,0,0.35)";
+        ctx.beginPath();
+        ctx.ellipse(sx + size * 0.06, y + size * 0.82, size * 0.2, size * 0.08, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#20242e";
+        ctx.beginPath();
+        ctx.moveTo(sx - size * 0.17, y);
+        ctx.lineTo(sx + size * 0.17, y);
+        ctx.lineTo(sx + size * 0.03, y + size * 0.62);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "rgba(170,200,220,0.35)";
+        ctx.lineWidth = Math.max(1, size * 0.03);
+        ctx.beginPath();
+        ctx.moveTo(sx + size * 0.1, y + size * 0.04);
+        ctx.lineTo(sx + size * 0.03, y + size * 0.58);
+        ctx.stroke();
+      }
+    }
+  } else if (caveTheme && t === "caveRock") {
+    // solid cave wall: chunky stone blocks with seams, lit south face
+    // where it meets the floor so pillars/border read with volume
+    speckle(ctx, x, y, size, gx, gy, ["#333945", "#1c2029", "#3d4452"], 6);
+    ctx.strokeStyle = "rgba(10,12,18,0.7)";
+    ctx.lineWidth = Math.max(1.2, size * 0.04);
+    const seamY = 0.38 + hash(gx * 3, gy * 7) * 0.24;
+    ctx.beginPath();
+    ctx.moveTo(x, y + seamY * size);
+    ctx.lineTo(x + size + 1, y + seamY * size);
+    const seamX = 0.3 + hash(gx * 7, gy * 3) * 0.4;
+    ctx.moveTo(x + seamX * size, y);
+    ctx.lineTo(x + seamX * size, y + seamY * size);
+    ctx.moveTo(x + (1 - seamX) * size, y + seamY * size);
+    ctx.lineTo(x + (1 - seamX) * size, y + size + 1);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(200,225,240,0.10)";
+    ctx.fillRect(x, y, size + 1, Math.max(1.5, size * 0.06));
+    if (terrainAt(gx, gy + 1) !== "caveRock") {
+      // lit wall face + shadow lip on the floor side
+      ctx.fillStyle = "#454d5e";
+      ctx.fillRect(x, y + size - Math.max(2.5, size * 0.16), size + 1, Math.max(2.5, size * 0.16));
+      ctx.fillStyle = "rgba(190,225,245,0.28)";
+      ctx.fillRect(x, y + size - Math.max(2.5, size * 0.16), size + 1, Math.max(1.2, size * 0.045));
+    }
+    if (terrainAt(gx + 1, gy) !== "caveRock") {
+      ctx.fillStyle = "rgba(0,0,0,0.35)";
+      ctx.fillRect(x + size - Math.max(2, size * 0.09), y, Math.max(2, size * 0.09), size + 1);
+    }
+  } else if (caveTheme && t === "lava") {
+    // lava pool: molten orange, dark crust plates drifting, white-hot
+    // spots pulsing, basalt rim where it meets the shore
+    for (let i = 0; i < 3; i++) {
+      const hx = 0.2 + hash(gx * 7 + i, gy * 3) * 0.6;
+      const hy = 0.22 + hash(gx * 3, gy * 7 + i) * 0.56;
+      ctx.fillStyle = i % 2 ? "#8e2f12" : "#6e2410";
+      ctx.beginPath();
+      ctx.ellipse(
+        x + (hx + 0.03 * Math.sin(time * 0.5 + i * 2 + gx)) * size,
+        y + hy * size, size * (0.16 + hash(gx + i, gy) * 0.1), size * 0.1,
+        hash(gx, gy + i) * 1.2, 0, Math.PI * 2,
+      );
+      ctx.fill();
+    }
+    for (let i = 0; i < 2; i++) {
+      const pulse = 0.55 + 0.4 * Math.sin(time * 2.6 + gx * 2.4 + gy * 1.8 + i * 3.1);
+      ctx.fillStyle = `rgba(255,224,120,${pulse})`;
+      const hx = 0.3 + hash(gx * 5 + i, gy * 11) * 0.42;
+      const hy = 0.3 + hash(gx * 11, gy * 5 + i) * 0.42;
+      ctx.beginPath();
+      ctx.ellipse(x + hx * size, y + hy * size, size * 0.13, size * 0.07, 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (hash(gx * 5, gy * 9) > 0.7) {
+      const bub = 0.5 + 0.5 * Math.sin(time * 2.2 + gx * 3 + gy * 5);
+      ctx.strokeStyle = `rgba(255,200,110,${0.3 + bub * 0.45})`;
+      ctx.lineWidth = Math.max(1.2, size * 0.04);
+      ctx.beginPath();
+      ctx.arc(x + size * 0.64, y + size * 0.62, size * (0.05 + bub * 0.07), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "rgba(38,26,22,0.85)";
+    const rim = Math.max(2, size * 0.1);
+    if (terrainAt(gx, gy - 1) !== "lava") ctx.fillRect(x, y, size + 1, rim);
+    if (terrainAt(gx, gy + 1) !== "lava") ctx.fillRect(x, y + size - rim, size + 1, rim);
+    if (terrainAt(gx - 1, gy) !== "lava") ctx.fillRect(x, y, rim, size + 1);
+    if (terrainAt(gx + 1, gy) !== "lava") ctx.fillRect(x + size - rim, y, rim, size + 1);
+  } else if (caveTheme && t === "caveCrystal") {
+    // glowing crystal cluster: cyan + violet shards on dark stone,
+    // soft halo — this is the cave's gentle light source
+    speckle(ctx, x, y, size, gx, gy, ["#454c5c", "#262b36"], 5);
+    const pulse = 0.2 + 0.09 * Math.sin(time * 2.2 + gx * 1.9 + gy * 1.3);
+    const halo = ctx.createRadialGradient(x + size / 2, y + size / 2, 1, x + size / 2, y + size / 2, size * 0.62);
+    halo.addColorStop(0, `rgba(74,232,216,${pulse})`);
+    halo.addColorStop(1, "rgba(74,232,216,0)");
+    ctx.fillStyle = halo;
+    ctx.fillRect(x - size * 0.12, y - size * 0.12, size * 1.24, size * 1.24);
+    for (let i = 0; i < 5; i++) {
+      const hx = 0.2 + hash(gx * 7 + i, gy * 3) * 0.6;
+      const hy = 0.42 + hash(gx * 3, gy * 7 + i) * 0.42;
+      const hh = size * (0.3 + hash(gx + i, gy) * 0.34);
+      const violet = hash(gx * 13 + i, gy * 17) > 0.55;
+      ctx.fillStyle = violet ? (i % 2 ? "#b49af5" : "#8a6ee8") : (i % 2 ? "#a8f5ec" : "#35d6c4");
+      ctx.beginPath();
+      ctx.moveTo(x + hx * size, y + hy * size - hh);
+      ctx.lineTo(x + hx * size + size * 0.1, y + hy * size);
+      ctx.lineTo(x + hx * size - size * 0.1, y + hy * size);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.75)";
+      ctx.lineWidth = Math.max(1, size * 0.028);
+      ctx.beginPath();
+      ctx.moveTo(x + hx * size, y + hy * size - hh);
+      ctx.lineTo(x + hx * size, y + hy * size);
+      ctx.stroke();
+    }
+  } else if (caveTheme && t === "obsidian") {
+    // obsidian: near-black violet glass shards with bright edges
+    speckle(ctx, x, y, size, gx, gy, ["#3d3350", "#1e1828"], 5);
+    for (let i = 0; i < 5; i++) {
+      const hx = 0.2 + hash(gx * 7 + i, gy * 3) * 0.6;
+      const hy = 0.4 + hash(gx * 3, gy * 7 + i) * 0.44;
+      const hh = size * (0.26 + hash(gx + i, gy) * 0.3);
+      ctx.fillStyle = i % 2 ? "#463a5e" : "#2e2440";
+      ctx.beginPath();
+      ctx.moveTo(x + hx * size, y + hy * size - hh);
+      ctx.lineTo(x + hx * size + size * 0.11, y + hy * size);
+      ctx.lineTo(x + hx * size - size * 0.11, y + hy * size);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "rgba(196,170,255,0.8)";
+      ctx.lineWidth = Math.max(1, size * 0.03);
+      ctx.beginPath();
+      ctx.moveTo(x + hx * size, y + hy * size - hh);
+      ctx.lineTo(x + hx * size + size * 0.11, y + hy * size);
+      ctx.stroke();
+    }
+  } else if (t === "grass") { speckle(ctx, x, y, size, gx, gy, ["#6cbf4a", "#478c2e", "#63b544"]); }
   else if (t === "dirt") speckle(ctx, x, y, size, gx, gy, ["#a06a3c", "#6e4525"]);
   else if (t === "sand") speckle(ctx, x, y, size, gx, gy, ["#efd794", "#d4b45e"], 5);
   else if (t === "snow") speckle(ctx, x, y, size, gx, gy, ["#ffffff", "#dbe7ef"], 5);
@@ -254,12 +464,12 @@ function drawTerrainCell(
     // lake water: two soft wave lines drifting, sandy foam rim at the shore
     for (let i = 0; i < 2; i++) {
       const shimmer = 0.22 + 0.18 * Math.sin(time * 1.6 + gx * 1.3 + gy * 2.1 + i * 2.4);
-      ctx.fillStyle = `rgba(190,225,255,${shimmer})`;
+      ctx.fillStyle = caveTheme ? `rgba(140,240,230,${shimmer + 0.08})` : `rgba(190,225,255,${shimmer})`;
       const wy = 0.28 + i * 0.38 + 0.07 * Math.sin(time * 1.3 + gx * 0.9 + i * 3);
       const wx = 0.12 + 0.1 * Math.sin(time * 0.7 + gy + i * 2);
       ctx.fillRect(x + size * wx, y + size * wy, size * 0.42, Math.max(2, size * 0.07));
     }
-    ctx.fillStyle = "rgba(240,230,190,0.55)";
+    ctx.fillStyle = caveTheme ? "rgba(120,135,155,0.6)" : "rgba(240,230,190,0.55)";
     const rim = Math.max(2, size * 0.09);
     if (terrainAt(gx, gy - 1) !== "water") ctx.fillRect(x, y, size + 1, rim);
     if (terrainAt(gx, gy + 1) !== "water") ctx.fillRect(x, y + size - rim, size + 1, rim);
@@ -742,11 +952,11 @@ function drawBeltShape(
   const fast = belt.tier >= 2;
   const turbo = belt.tier === 3;
   const hyper = belt.tier === 4;
-  const bodyColor = preview ? "rgba(60,64,72,0.75)" : hyper ? "#3d3348" : turbo ? "#33424a" : fast ? "#4a4038" : "#343942";
+  const bodyColor = preview ? "rgba(60,64,72,0.75)" : caveTheme ? (turbo ? "#2e3a44" : fast ? "#3a3444" : "#2f2c3d") : hyper ? "#3d3348" : turbo ? "#33424a" : fast ? "#4a4038" : "#343942";
   const railColor = preview ? "rgba(255,201,60,0.9)" : hyper ? "#b45ae8" : turbo ? "#2ec4d6" : fast ? "#f08c2e" : "#828a95";
-  const chevronColor = preview ? "#ffc93c" : hyper ? "#e3c2fc" : turbo ? "#a8ecf5" : fast ? "#ffd970" : "#c9d1da";
+  const chevronColor = preview ? "#ffc93c" : hyper ? "#e3c2fc" : turbo ? "#a8ecf5" : fast ? "#ffd970" : caveTheme ? "#b8f4ec" : "#c9d1da";
   // dark edge so the track separates from stone/ore/dirt (and at night)
-  const edgeColor = preview ? "rgba(0,0,0,0.35)" : "rgba(12,14,18,0.55)";
+  const edgeColor = preview ? "rgba(0,0,0,0.35)" : caveTheme ? "rgba(74,232,216,0.28)" : "rgba(12,14,18,0.55)";
   const speed = hyper ? 6.3 : turbo ? 4.2 : fast ? 2.8 : 1.4;
   // Every side the track body reaches: exit, feeding inputs, the back
   // extension and genuine branch arms. The cell draws as ONE union of
@@ -1035,10 +1245,10 @@ function drawRailCellShape(
   const isolated = shapeDirs.length === 0;
   const effDirs: Side[] = isolated ? [[1, 0], [-1, 0]] : shapeDirs;
   const has = (dx: number, dy: number) => effDirs.some(([sx, sy]) => sx === dx && sy === dy);
-  const bedColor = preview ? "rgba(255,201,60,0.5)" : "rgba(70,72,78,0.92)";
+  const bedColor = preview ? "rgba(255,201,60,0.5)" : caveTheme ? "rgba(46,42,60,0.95)" : "rgba(70,72,78,0.92)";
   const edgeColor = preview ? "rgba(122,90,10,0.65)" : "rgba(20,22,26,0.55)";
-  const sleeperColor = preview ? "#a8842a" : "#6e5233";
-  const steelColor = preview ? "#ffe08a" : "#c7d0d9";
+  const sleeperColor = preview ? "#a8842a" : caveTheme ? "#3a3f4a" : "#6e5233";
+  const steelColor = preview ? "#ffe08a" : caveTheme ? "#b8e8e0" : "#c7d0d9";
   const steelWidth = Math.max(1.6, cell * 0.07);
   const curve =
     effDirs.length === 2 &&
@@ -1403,9 +1613,9 @@ function drawFlange(
   ctx.save();
   ctx.translate(ex, ey);
   ctx.rotate(Math.atan2(dy, dx));
-  ctx.fillStyle = preview ? "rgba(255,201,60,0.9)" : "#66727f";
+  ctx.fillStyle = preview ? "rgba(255,201,60,0.9)" : caveTheme ? "#55496e" : "#66727f";
   ctx.fillRect(-thick / 2, -wide / 2, thick, wide);
-  ctx.fillStyle = preview ? "rgba(255,240,190,0.9)" : "#aeb9c4";
+  ctx.fillStyle = preview ? "rgba(255,240,190,0.9)" : caveTheme ? "#b8aee0" : "#aeb9c4";
   ctx.fillRect(-thick / 2, -wide / 2, thick, wide * 0.3);
   ctx.strokeStyle = "rgba(20,26,34,0.75)";
   ctx.lineWidth = Math.max(1, cell * 0.03);
@@ -1595,16 +1805,16 @@ function drawPipeCellShape(
   }
   // layered body: shadow, outline, steel, sheen/shade (single path only)
   strokePipePaths(ctx, paths, "rgba(0,0,0,0.30)", cell * 0.46, cell * 0.02, cell * (o.elev ? 0.13 : 0.045));
-  strokePipePaths(ctx, paths, o.preview ? "rgba(122,90,10,0.9)" : "#323b45", cell * 0.46);
+  strokePipePaths(ctx, paths, o.preview ? "rgba(122,90,10,0.9)" : caveTheme ? "#2c2838" : "#323b45", cell * 0.46);
   strokePipePaths(
     ctx, paths,
-    o.preview ? "rgba(255,201,60,0.88)" : o.elev ? "#a3b0bc" : "#93a1ae",
+    o.preview ? "rgba(255,201,60,0.88)" : caveTheme ? (o.elev ? "#9a8fc0" : "#6e6488") : o.elev ? "#a3b0bc" : "#93a1ae",
     cell * 0.4,
   );
   if (detail && !junction) {
     strokePipePaths(
       ctx, paths,
-      o.preview ? "rgba(255,243,196,0.85)" : "rgba(216,228,238,0.8)",
+      o.preview ? "rgba(255,243,196,0.85)" : caveTheme ? "rgba(160,240,230,0.75)" : "rgba(216,228,238,0.8)",
       cell * 0.16, -cell * 0.05, -cell * 0.065,
     );
     // lower shade for the voxel bevel
@@ -1661,7 +1871,7 @@ function drawPipeCellShape(
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = o.preview ? "rgba(122,90,10,0.9)" : "#323b45";
+    ctx.strokeStyle = o.preview ? "rgba(122,90,10,0.9)" : caveTheme ? "#2c2838" : "#323b45";
     ctx.lineWidth = Math.max(1.4, cell * 0.04);
     ctx.stroke();
     ctx.fillStyle = style && o.fill > 0.02 && !o.preview ? style.core : "#26313c";
@@ -2195,6 +2405,67 @@ export function drawItemShape(
       ctx.fill();
       ctx.stroke();
     }
+  } else if (item === "caveCrystal") {
+    // twin glowing shards, cyan + violet
+    for (const [ox, oy, hh, col] of [[-0.14, 0.3, 0.62, "#35d6c4"], [0.16, 0.32, 0.48, "#8a6ee8"]] as const) {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(cx + ox * u, cy + (oy - hh) * u);
+      ctx.lineTo(cx + (ox + 0.17) * u, cy + oy * u);
+      ctx.lineTo(cx + (ox - 0.17) * u, cy + oy * u);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(255,255,255,0.85)";
+      ctx.lineWidth = Math.max(1, u * 0.04);
+      ctx.beginPath();
+      ctx.moveTo(cx + ox * u, cy + (oy - hh) * u);
+      ctx.lineTo(cx + ox * u, cy + oy * u);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(0,0,0,0.45)";
+    }
+  } else if (item === "obsidian") {
+    // black-violet glass shard with a bright edge
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 0.42);
+    ctx.lineTo(cx + u * 0.26, cy + u * 0.3);
+    ctx.lineTo(cx - u * 0.26, cy + u * 0.3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(196,170,255,0.9)";
+    ctx.lineWidth = Math.max(1.5, u * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 0.42);
+    ctx.lineTo(cx + u * 0.26, cy + u * 0.3);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    ctx.fillRect(cx - u * 0.14, cy - u * 0.08, u * 0.07, u * 0.07);
+  } else if (item === "thermalCore") {
+    // molten heart in a dark stone ring: the cave finale
+    const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, u * 0.4);
+    grad.addColorStop(0, "#fff0b0");
+    grad.addColorStop(0.5, "#ff8a2e");
+    grad.addColorStop(1, "#c73e12");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#3a2b52";
+    ctx.lineWidth = Math.max(2.5, u * 0.11);
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 0.42, 0.3, 2.5);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 0.42, 3.4, 5.6);
+    ctx.stroke();
+    ctx.fillStyle = "#4ae8d8";
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 0.52);
+    ctx.lineTo(cx + u * 0.09, cy - u * 0.36);
+    ctx.lineTo(cx - u * 0.09, cy - u * 0.36);
+    ctx.closePath();
+    ctx.fill();
   } else {
     // copper wire / cable coil (cable is thicker and darker)
     ctx.lineWidth = Math.max(2, u * (item === "cable" ? 0.17 : 0.11));
@@ -2252,6 +2523,7 @@ const BUILDING_STYLE: Record<BuildingKind, { body: string; top: string; trim: st
   crusher: { body: "#7a5a3a", top: "#a07a4e", trim: "#524026" },
   arcFurnace: { body: "#4a5a6e", top: "#64788e", trim: "#2e3a48" },
   particleAccelerator: { body: "#3a2456", top: "#55357e", trim: "#241539" },
+  lavaGenerator: { body: "#4a3226", top: "#6e4a33", trim: "#2e1e14" },
 };
 
 function drawArrow(
@@ -2392,7 +2664,7 @@ function drawBuilding(
       ctx.fillRect(cxp - armW / 2, y + size * ay, armW, size * 0.09);
       ctx.strokeRect(cxp - armW / 2, y + size * ay, armW, size * 0.09);
       for (const ox of [-0.38, 0, 0.38]) {
-        ctx.fillStyle = powered ? "#ffd94a" : "#c7d0d9";
+        ctx.fillStyle = powered ? (caveTheme ? "#4ae8d8" : "#ffd94a") : "#c7d0d9";
         ctx.beginPath();
         ctx.arc(cxp + ox * size * (big ? 1.1 : 1), y + size * ay - size * 0.035, size * 0.055, 0, Math.PI * 2);
         ctx.fill();
@@ -2441,6 +2713,16 @@ function drawBuilding(
   ctx.strokeStyle = st.trim;
   ctx.lineWidth = Math.max(1.5, size * 0.045);
   ctx.strokeRect(x + inset, y + inset, size - inset * 2, size - inset * 2);
+  if (caveTheme) {
+    // cave finish: crystal-cyan rim light inside the trim + a warm
+    // lava-lit base edge, same on every machine so the factory reads
+    // as one themed set underground
+    ctx.strokeStyle = "rgba(74,232,216,0.38)";
+    ctx.lineWidth = Math.max(1, size * 0.028);
+    ctx.strokeRect(x + inset + size * 0.045, y + inset + size * 0.045, size - inset * 2 - size * 0.09, size - inset * 2 - size * 0.09);
+    ctx.fillStyle = "rgba(255,122,46,0.30)";
+    ctx.fillRect(x + inset, y + size - inset - Math.max(2, size * 0.05), size - inset * 2, Math.max(2, size * 0.05));
+  }
 
   const cx = x + size / 2;
   const cy = y + size / 2 - size * 0.05;
@@ -2653,6 +2935,78 @@ function drawBuilding(
     ctx.arc(cx, cy, size * 0.14, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = b.burnLeft > 0 ? "#ffd94a" : "#555b64";
+    ctx.font = `bold ${Math.max(10, size * 0.24)}px Verdana, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("⚡", x + size - u * 0.18, y + u * 0.3);
+  } else if (b.kind === "lavaGenerator") {
+    // geothermal: stone base, molten core with turbine ring, heat pipe
+    // reaching into the pool (free lava cell only, like the intakes)
+    const lavaDir = lakeDirAt(b.x, b.y, "lava", occupied);
+    if (lavaDir !== null) {
+      const [ldx, ldy] = DIR_VEC[lavaDir] ?? [0, 0];
+      ctx.strokeStyle = "#3a2e26";
+      ctx.lineWidth = size * 0.3;
+      ctx.lineCap = "butt";
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + ldx * size * 0.98, cy + ldy * size * 0.98);
+      ctx.stroke();
+      ctx.strokeStyle = "#e8541e";
+      ctx.lineWidth = size * 0.15;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + ldx * size * 0.98, cy + ldy * size * 0.98);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(255,224,120,0.85)";
+      ctx.lineWidth = Math.max(1.6, size * 0.06);
+      ctx.setLineDash([size * 0.11, size * 0.19]);
+      ctx.lineDashOffset = (time * size * 0.45) % (size * 0.3);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + ldx * size * 0.98, cy + ldy * size * 0.98);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
+    }
+    const generating = b.burnLeft > 0 && !b.off;
+    const pulse = generating ? 0.8 + Math.sin(time * 5 + b.id) * 0.2 : 0.25;
+    const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, size * 0.42);
+    grad.addColorStop(0, `rgba(255,240,176,${pulse})`);
+    grad.addColorStop(0.5, `rgba(255,122,46,${pulse * 0.9})`);
+    grad.addColorStop(1, "rgba(160,40,10,0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    const a = generating ? time * 4.5 : 0.5;
+    ctx.strokeStyle = "#e8d8c8";
+    ctx.lineWidth = Math.max(2.5, size * 0.08);
+    for (let i = 0; i < 6; i++) {
+      const ang = a + (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(ang) * size * 0.3, cy + Math.sin(ang) * size * 0.3);
+      ctx.stroke();
+    }
+    ctx.fillStyle = generating ? "#ff8a2e" : "#6e4a33";
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#2e1e14";
+    ctx.lineWidth = Math.max(1.2, size * 0.04);
+    ctx.stroke();
+    // obsidian corner studs
+    ctx.fillStyle = "#3a2b52";
+    for (const [ox, oy] of [[0.14, 0.14], [0.86, 0.14], [0.14, 0.86], [0.86, 0.86]] as const) {
+      ctx.beginPath();
+      ctx.moveTo(x + size * ox, y + size * oy - size * 0.07);
+      ctx.lineTo(x + size * ox + size * 0.06, y + size * oy + size * 0.05);
+      ctx.lineTo(x + size * ox - size * 0.06, y + size * oy + size * 0.05);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = generating ? "#ffd94a" : "#8a8f96";
     ctx.font = `bold ${Math.max(10, size * 0.24)}px Verdana, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -3286,6 +3640,28 @@ function drawBuilding(
     ctx.fillText("!", x + size - u * 0.17, y + u * 0.18);
   }
 
+  if (caveTheme && heatAffects(b.kind) && u >= 16) {
+    // medidor de calor seal: discreet thermometer bar, bottom-left —
+    // blue cold, neutral warm, orange/red heated (panel has numbers)
+    const heat = heatAt(b.x, b.y).heat;
+    const bw = u * 0.36;
+    const bh = Math.max(4, u * 0.13);
+    const bx = x + u * 0.08;
+    const by = y + size - u * 0.08 - bh;
+    ctx.fillStyle = "rgba(14,16,22,0.78)";
+    ctx.beginPath();
+    ctx.roundRect(bx - 1.5, by - 1.5, bw + 3, bh + 3, bh / 2 + 1.5);
+    ctx.fill();
+    ctx.fillStyle = heat >= 85 ? "#ff5a2e" : heat >= 65 ? "#ff8a2e" : heat >= 45 ? "#ffd94a" : heat >= 35 ? "#7ac7d9" : "#4a9fd8";
+    ctx.beginPath();
+    ctx.roundRect(bx, by, Math.max(bh, bw * (heat / 100)), bh, bh / 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.9)";
+    ctx.beginPath();
+    ctx.arc(bx + bh / 2, by + bh / 2, Math.max(1.4, bh * 0.26), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   if (selected) {
     ctx.strokeStyle = "#ffc93c";
     ctx.lineWidth = 3;
@@ -3313,7 +3689,7 @@ function drawNightLights(
     const c = buildingCenter(b);
     const p = worldToScreen(s, w, h, c.x, c.y);
     if (p.x < -cell * 2 || p.y < -cell * 2 || p.x > w + cell * 2 || p.y > h + cell * 2) continue;
-    const hot = b.kind === "furnace" || b.kind === "arcFurnace" || b.kind === "generator" || b.kind === "fuelGenerator" || b.kind === "refinery" || b.kind === "oilGenerator" || b.kind === "hydroGenerator" || b.kind === "nuclearReactor" || b.kind === "fusionReactor" || b.kind === "voidGenerator" || b.kind === "particleAccelerator";
+    const hot = b.kind === "furnace" || b.kind === "arcFurnace" || b.kind === "generator" || b.kind === "fuelGenerator" || b.kind === "refinery" || b.kind === "oilGenerator" || b.kind === "hydroGenerator" || b.kind === "nuclearReactor" || b.kind === "fusionReactor" || b.kind === "voidGenerator" || b.kind === "particleAccelerator" || b.kind === "lavaGenerator";
     const lit = b.off ? false
       : b.kind === "lamp" ? true
       : b.kind === "powerPole" || b.kind === "bigPowerPole" ? b.state.includes("MW") && !b.state.includes(" 0/")
@@ -3368,20 +3744,26 @@ const TERRAIN_CACHE_PX = 4;
 let terrainCache: HTMLCanvasElement | null = null;
 let terrainCacheSeed = -1;
 let terrainCacheIce = false;
+let terrainCacheCave = false;
 function terrainCacheCanvas(): HTMLCanvasElement | null {
-  if (terrainCache && terrainCacheSeed === getWorldSeed() && terrainCacheIce === getIceWorld()) {
+  const cave = getWorldType() === "cave";
+  if (terrainCache && terrainCacheSeed === getWorldSeed() && terrainCacheIce === getIceWorld() && terrainCacheCave === cave) {
     return terrainCache;
   }
   terrainCacheSeed = getWorldSeed();
   terrainCacheIce = getIceWorld();
+  terrainCacheCave = cave;
+  caveTheme = cave;
   if (typeof document === "undefined") return null;
+  const gw = worldWidthFor(getWorldType());
+  const gh = worldHeightFor(getWorldType());
   terrainCache = document.createElement("canvas");
-  terrainCache.width = GRID_W * TERRAIN_CACHE_PX;
-  terrainCache.height = GRID_H * TERRAIN_CACHE_PX;
+  terrainCache.width = gw * TERRAIN_CACHE_PX;
+  terrainCache.height = gh * TERRAIN_CACHE_PX;
   const tctx = terrainCache.getContext("2d");
   if (!tctx) return terrainCache;
-  for (let gy = 0; gy < GRID_H; gy++) {
-    for (let gx = 0; gx < GRID_W; gx++) {
+  for (let gy = 0; gy < gh; gy++) {
+    for (let gx = 0; gx < gw; gx++) {
       drawTerrainCell(tctx, gx, gy, gx * TERRAIN_CACHE_PX, gy * TERRAIN_CACHE_PX, TERRAIN_CACHE_PX, 0);
     }
   }
@@ -3410,7 +3792,9 @@ function drawRivet(ctx: CanvasRenderingContext2D, x: number, y: number, r: numbe
 function drawIronBackdrop(ctx: CanvasRenderingContext2D, s: GameState, w: number, h: number) {
   const cell = s.camera.cell;
   const simple = cell < 8; // far zoom: flat plates, no rivets/braces
-  ctx.fillStyle = "#202329";
+  const gw = worldWidthFor(s.worldType);
+  const gh = worldHeightFor(s.worldType);
+  ctx.fillStyle = caveTheme ? "#171a21" : "#202329";
   ctx.fillRect(0, 0, w, h);
   // fixed 4-cell plates: clamping the pixel size made plates jump
   // scale/position mid-zoom when the clamp engaged
@@ -3426,10 +3810,10 @@ function drawIronBackdrop(ctx: CanvasRenderingContext2D, s: GameState, w: number
       // skip plates fully under the terrain (nothing of them would show)
       const wx0 = i * plateCells;
       const wy0 = j * plateCells;
-      if (wx0 >= 0 && wy0 >= 0 && wx0 + plateCells <= GRID_W && wy0 + plateCells <= GRID_H) continue;
+      if (wx0 >= 0 && wy0 >= 0 && wx0 + plateCells <= gw && wy0 + plateCells <= gh) continue;
       const x = origin.x + i * plate;
       const y = origin.y + j * plate;
-      ctx.fillStyle = (i + j) % 2 === 0 ? "#262a31" : "#22262d";
+      ctx.fillStyle = caveTheme ? ((i + j) % 2 === 0 ? "#1e222c" : "#1a1e27") : (i + j) % 2 === 0 ? "#262a31" : "#22262d";
       ctx.fillRect(x, y, plate, plate);
       if (simple) continue;
       ctx.strokeStyle = "rgba(0,0,0,0.55)";
@@ -3471,12 +3855,14 @@ function drawIronBackdrop(ctx: CanvasRenderingContext2D, s: GameState, w: number
 function drawIronFrame(ctx: CanvasRenderingContext2D, s: GameState, w: number, h: number) {
   const cell = s.camera.cell;
   const o = worldToScreen(s, w, h, 0, 0);
-  const W = GRID_W * cell;
-  const H = GRID_H * cell;
+  const gw = worldWidthFor(s.worldType);
+  const gh = worldHeightFor(s.worldType);
+  const W = gw * cell;
+  const H = gh * cell;
   const t = Math.min(32, Math.max(7, cell * 0.85)); // beam thickness
   if (o.x - t > w || o.y - t > h || o.x + W + t < 0 || o.y + H + t < 0) return;
   // beam band (fully outside the playable edge)
-  ctx.fillStyle = "#33383f";
+  ctx.fillStyle = caveTheme ? "#2b303c" : "#33383f";
   ctx.fillRect(o.x - t, o.y - t, W + 2 * t, t);
   ctx.fillRect(o.x - t, o.y + H, W + 2 * t, t);
   ctx.fillRect(o.x - t, o.y, t, H);
@@ -3496,7 +3882,7 @@ function drawIronFrame(ctx: CanvasRenderingContext2D, s: GameState, w: number, h
   ctx.fillRect(o.x + W + t - outer, o.y, outer, H);
   if (cell < 8) {
     // far zoom: beam + gold pinstripe only (rivets would be sub-pixel)
-    ctx.strokeStyle = "rgba(201,162,39,0.85)";
+    ctx.strokeStyle = caveTheme ? "rgba(74,232,216,0.8)" : "rgba(201,162,39,0.85)";
     ctx.lineWidth = 1.5;
     ctx.strokeRect(o.x - 1.5, o.y - 1.5, W + 3, H + 3);
     return;
@@ -3505,7 +3891,7 @@ function drawIronFrame(ctx: CanvasRenderingContext2D, s: GameState, w: number, h
   ctx.strokeStyle = "rgba(0,0,0,0.5)";
   ctx.lineWidth = Math.max(1.5, t * 0.07);
   ctx.beginPath();
-  for (let gx = 8; gx < GRID_W; gx += 8) {
+  for (let gx = 8; gx < gw; gx += 8) {
     const x = o.x + gx * cell;
     if (x < -t || x > w + t) continue;
     ctx.moveTo(x, o.y - t);
@@ -3513,7 +3899,7 @@ function drawIronFrame(ctx: CanvasRenderingContext2D, s: GameState, w: number, h
     ctx.moveTo(x, o.y + H);
     ctx.lineTo(x, o.y + H + t);
   }
-  for (let gy = 8; gy < GRID_H; gy += 8) {
+  for (let gy = 8; gy < gh; gy += 8) {
     const y = o.y + gy * cell;
     if (y < -t || y > h + t) continue;
     ctx.moveTo(o.x - t, y);
@@ -3523,13 +3909,13 @@ function drawIronFrame(ctx: CanvasRenderingContext2D, s: GameState, w: number, h
   }
   ctx.stroke();
   const rr = Math.min(4.5, Math.max(1.6, t * 0.16));
-  for (let gx = 4; gx < GRID_W; gx += 8) {
+  for (let gx = 4; gx < gw; gx += 8) {
     const x = o.x + gx * cell;
     if (x < -t || x > w + t) continue;
     if (o.y - t / 2 > -t && o.y - t / 2 < h + t) drawRivet(ctx, x, o.y - t / 2, rr);
     if (o.y + H + t / 2 > -t && o.y + H + t / 2 < h + t) drawRivet(ctx, x, o.y + H + t / 2, rr);
   }
-  for (let gy = 4; gy < GRID_H; gy += 8) {
+  for (let gy = 4; gy < gh; gy += 8) {
     const y = o.y + gy * cell;
     if (y < -t || y > h + t) continue;
     if (o.x - t / 2 > -t && o.x - t / 2 < w + t) drawRivet(ctx, o.x - t / 2, y, rr);
@@ -3557,7 +3943,7 @@ function drawIronFrame(ctx: CanvasRenderingContext2D, s: GameState, w: number, h
     drawRivet(ctx, cx + c / 2 - inset, cy + c / 2 - inset, rr);
   }
   // gold pinstripe against the terrain + dark outer edge
-  ctx.strokeStyle = "rgba(201,162,39,0.85)";
+  ctx.strokeStyle = caveTheme ? "rgba(74,232,216,0.8)" : "rgba(201,162,39,0.85)";
   ctx.lineWidth = Math.min(3, Math.max(1.5, cell * 0.07));
   ctx.strokeRect(o.x - 1.5, o.y - 1.5, W + 3, H + 3);
   ctx.strokeStyle = "rgba(0,0,0,0.7)";
@@ -3569,7 +3955,7 @@ function drawIronFrame(ctx: CanvasRenderingContext2D, s: GameState, w: number, h
 function overviewMarkerColor(kind: BuildingKind): string {
   switch (kind) {
     case "hydroGenerator": case "generator": case "oilGenerator": case "solarPanel":
-    case "fuelGenerator": case "nuclearReactor": case "fusionReactor": case "voidGenerator":
+    case "fuelGenerator": case "nuclearReactor": case "fusionReactor": case "voidGenerator": case "lavaGenerator":
       return "#ffc93c"; // generation: gold
     case "batteryBank": case "batteryBank2": case "accumulator":
       return "#ffe9a8"; // storage of energy: pale gold
@@ -3606,20 +3992,21 @@ export function drawOverviewStatic(
   w: number,
   h: number,
 ) {
-  setWorldSeed(s.worldSeed, s.iceWorld);
+  setActiveWorld(s);
+  caveTheme = s.worldType === "cave";
   const cell = s.camera.cell;
-  ctx.fillStyle = "#202329";
+  ctx.fillStyle = caveTheme ? "#171a21" : "#202329";
   ctx.fillRect(0, 0, w, h);
   const origin = worldToScreen(s, w, h, 0, 0);
-  const mapW = GRID_W * cell;
-  const mapH = GRID_H * cell;
+  const mapW = worldWidthFor(s.worldType) * cell;
+  const mapH = worldHeightFor(s.worldType) * cell;
   const cache = terrainCacheCanvas();
   if (cache) {
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(cache, origin.x, origin.y, mapW, mapH);
     ctx.imageSmoothingEnabled = true;
   } else {
-    ctx.fillStyle = "#4f9c34";
+    ctx.fillStyle = caveTheme ? "#383e4a" : "#4f9c34";
     ctx.fillRect(origin.x, origin.y, mapW, mapH);
   }
   // veil: the map is a backdrop now, the numbers are the content
@@ -3702,7 +4089,7 @@ export function drawOverviewStatic(
   }
 
   // gold frame so the world edge reads at a glance
-  ctx.strokeStyle = "rgba(201,162,39,0.85)";
+  ctx.strokeStyle = caveTheme ? "rgba(74,232,216,0.8)" : "rgba(201,162,39,0.85)";
   ctx.lineWidth = 1.5;
   ctx.strokeRect(origin.x - 1.5, origin.y - 1.5, mapW + 3, mapH + 3);
 }
@@ -3885,7 +4272,8 @@ export function drawWorld(
   h: number,
   opts: DrawOpts,
 ) {
-  setWorldSeed(s.worldSeed, s.iceWorld);
+  setActiveWorld(s);
+  caveTheme = s.worldType === "cave";
   const cell = s.camera.cell;
   drawIronBackdrop(ctx, s, w, h);
 
@@ -3893,8 +4281,8 @@ export function drawWorld(
   const br = screenToWorld(s, w, h, w, h);
   const x0 = Math.max(0, Math.floor(tl.x));
   const y0 = Math.max(0, Math.floor(tl.y));
-  const x1 = Math.min(GRID_W - 1, Math.ceil(br.x));
-  const y1 = Math.min(GRID_H - 1, Math.ceil(br.y));
+  const x1 = Math.min(worldWidthFor(s.worldType) - 1, Math.ceil(br.x));
+  const y1 = Math.min(worldHeightFor(s.worldType) - 1, Math.ceil(br.y));
 
   const lod = cell < LOD_CELL;
   const beltDetail = cell >= BELT_DETAIL_CELL;
@@ -3903,7 +4291,7 @@ export function drawWorld(
     if (cache) {
       const origin = worldToScreen(s, w, h, 0, 0);
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(cache, origin.x, origin.y, GRID_W * cell, GRID_H * cell);
+      ctx.drawImage(cache, origin.x, origin.y, worldWidthFor(s.worldType) * cell, worldHeightFor(s.worldType) * cell);
       ctx.imageSmoothingEnabled = true;
     }
   } else {
@@ -3970,7 +4358,7 @@ export function drawWorld(
     const cells = floorCellsCache(s.floors);
     if (lod) {
       for (const parity of [0, 1]) {
-        ctx.fillStyle = parity ? "#6a7078" : "#757c85";
+        ctx.fillStyle = caveTheme ? (parity ? "#4a4458" : "#554e66") : parity ? "#6a7078" : "#757c85";
         ctx.beginPath();
         for (const c of cells) {
           if (c.x < x0 || c.x > x1 || c.y < y0 || c.y > y1) continue;
@@ -3985,7 +4373,7 @@ export function drawWorld(
       for (const c of cells) {
         if (c.x < x0 || c.x > x1 || c.y < y0 || c.y > y1) continue;
         const p = worldToScreen(s, w, h, c.x, c.y);
-        ctx.fillStyle = (c.x + c.y) % 2 ? "#6a7078" : "#757c85";
+        ctx.fillStyle = caveTheme ? ((c.x + c.y) % 2 ? "#4a4458" : "#554e66") : (c.x + c.y) % 2 ? "#6a7078" : "#757c85";
         ctx.fillRect(p.x, p.y, cell + 1, cell + 1);
         ctx.strokeStyle = "rgba(0,0,0,0.35)";
         ctx.lineWidth = 1;
@@ -3993,7 +4381,7 @@ export function drawWorld(
         // gold trim only on the floor area's outer south edge; on
         // every tile it striped the whole floor with gold lines
         if (!floorSet.has(`${c.x},${c.y + 1}`)) {
-          ctx.fillStyle = "rgba(255,201,60,0.5)";
+          ctx.fillStyle = caveTheme ? "rgba(74,232,216,0.55)" : "rgba(255,201,60,0.5)";
           ctx.fillRect(p.x, p.y + cell - Math.max(2, cell * 0.06), cell, Math.max(2, cell * 0.06));
         }
       }
@@ -4067,8 +4455,8 @@ export function drawWorld(
       if (preview) {
         strokeBatchPaths(ctx, paths, "rgba(255,201,60,0.9)", Math.max(1.4, cell * 0.4));
       } else {
-        strokeBatchPaths(ctx, paths, "#4a4d54", Math.max(1.4, cell * 0.62));
-        strokeBatchPaths(ctx, paths, "#9aa2ac", Math.max(1, cell * 0.3));
+        strokeBatchPaths(ctx, paths, caveTheme ? "#37304a" : "#4a4d54", Math.max(1.4, cell * 0.62));
+        strokeBatchPaths(ctx, paths, caveTheme ? "#8fd8cc" : "#9aa2ac", Math.max(1, cell * 0.3));
       }
       return;
     }
@@ -5157,17 +5545,49 @@ export function drawWorld(
     }
   }
 
-  // day/night veil + lights
-  const darkness = darknessAt(s.dayTime);
+  // day/night veil + lights. Cavernas: a permanent gentle dark veil
+  // (the sun never reaches here), then lava/crystal/mushroom halos and
+  // machine lights glow through it — dark, but always legible.
+  const darkness = caveTheme ? 0.42 : darknessAt(s.dayTime);
   if (darkness > 0.01) {
-    ctx.fillStyle = `rgba(16,24,64,${darkness})`;
+    ctx.fillStyle = caveTheme ? "rgba(10,12,28,0.30)" : `rgba(16,24,64,${darkness})`;
     ctx.fillRect(0, 0, w, h);
+    if (caveTheme && !lod && cell >= 13) {
+      let halos = 0;
+      for (let gy = y0; gy <= y1 && halos < 42; gy++) {
+        for (let gx = x0; gx <= x1 && halos < 42; gx++) {
+          const t = terrainAt(gx, gy);
+          const decor = t === "caveFloor" ? caveDecorAt(gx, gy) : null;
+          if (t !== "lava" && t !== "caveCrystal" && decor !== "mushroom") continue;
+          // one halo per feature patch, not per cell: skip when the
+          // left/top neighbour is the same feature
+          if (t !== "caveFloor" && (terrainAt(gx - 1, gy) === t || terrainAt(gx, gy - 1) === t)) continue;
+          halos += 1;
+          const p = worldToScreen(s, w, h, gx + 0.5, gy + 0.5);
+          const radius = cell * (t === "lava" ? 2.1 : t === "caveCrystal" ? 1.8 : 1.1);
+          const flick = 0.85 + Math.sin(opts.time * 3 + gx * 1.7 + gy * 2.3) * 0.15;
+          const grad = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, radius);
+          if (t === "lava") {
+            grad.addColorStop(0, `rgba(255,140,50,${0.34 * flick})`);
+            grad.addColorStop(1, "rgba(255,110,40,0)");
+          } else if (t === "caveCrystal") {
+            grad.addColorStop(0, `rgba(74,232,216,${0.26 * flick})`);
+            grad.addColorStop(1, "rgba(74,232,216,0)");
+          } else {
+            grad.addColorStop(0, `rgba(90,240,220,${0.2 * flick})`);
+            grad.addColorStop(1, "rgba(90,240,220,0)");
+          }
+          ctx.fillStyle = grad;
+          ctx.fillRect(p.x - radius, p.y - radius, radius * 2, radius * 2);
+        }
+      }
+    }
     if (!lod) drawNightLights(ctx, s, w, h, darkness, opts.time);
   }
 
 
   // gentle weather particles (screen space, capped count, atmosphere only)
-  if (s.weatherOn && s.weather.kind !== "clear" && !lod) {
+  if (!caveTheme && s.weatherOn && s.weather.kind !== "clear" && !lod) {
     const intensity = Math.max(0, Math.min(1, s.weather.intensity));
     if (s.weather.kind === "rain") {
       const drops = Math.min(90, Math.floor(((w * h) / 9000) * intensity));

@@ -1,18 +1,18 @@
 {
   "game": "BoxFactory",
-  "version": "v21-texturas-todos-tiers",
+  "version": "v22-cavernas",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
   "originalFiles": 21,
   "binaryAssets": 0,
-  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css verbatim do artifact (sha256 conferidos; App sem SDK com safe-area env(), theme com #root); manual.tsx fora da lista de exportação; api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage 6 slots, slot 1 = chave antiga, migração segura no deserialize). Varredura de texturas em todos os tiers: só render.ts mudou.",
+  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css/manual.tsx verbatim do artifact (sha256 conferidos; App sem SDK com safe-area env(), theme com #root); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage 6 slots, slot 1 = chave antiga, migração segura no deserialize; mundos antigos seguem Clássico). Expansão Cavernas + info do mundo no objetivo.",
   "originalSha256": {
-    "client/src/App.tsx": "520c02e5ef3b2b9b9f2a9a2ba2a12cde4ddb377aa7b1d230955fd039fa164e52",
-    "client/src/game.ts": "2cba927b0abe63adbf71452e68a474b85c5e203225c44e2e007c507c93ae1dfe",
-    "client/src/sim.ts": "6387ef12a12d5b7ac825feb6b424fb300b16aa4055a60937a4dc425e2e15f8b1",
-    "client/src/render.ts": "69faa50a1b80c0bd7bfd768819be7a429fd59f6a3339024033d6556e7cf1c71c",
+    "client/src/App.tsx": "7536860d3500eb101a805e928597e26ed960fa565241e6114165e7a4dcbc857a",
+    "client/src/game.ts": "05d7c0d2780c5077d602bbb6a284c838f1fcae3ec8cba5fcc56ac5134d9a8531",
+    "client/src/sim.ts": "7da92fc0ba47c3a6ae4a75f182fb1cd059c6319fea24eed770052c278e52a664",
+    "client/src/render.ts": "f8fccca5e6ea8f8eb99628b3806f4808a8479f8ba549a4c7df75099e0c9666bf",
     "client/src/audio.ts": "b2686b3fe05f35a76672eb3f2b8a62cc3116f44da7f2e633bfe3e9352a2d7d81",
-    "client/src/theme.css": "8a814c6d9a2ac8b6c96928e10275dd5c6b686d1cb78eb6fa763e23ce542da995",
+    "client/src/theme.css": "3cbb3b4016f4f9756cba0439513e3b289268d82ef202dde1103579b874879701",
     "client/src/gamepad.ts": "e270875aaa9ba7301896a9ec752c63fa4efc1e2ac85dccbb52bb091b6db6a44f",
-    "client/src/manual.tsx": "be18291054b374d765b6122f1767933eeabb702819a820cdac9eb88355e075c1"
+    "client/src/manual.tsx": "8cd0e3e03049d39883a626f30acc343c4a5a76951681f51149da31fdfce217b3"
   }
 }
