@@ -43,7 +43,10 @@ moduleSpeedFactor,
 returnToCentral,
 nodePurity,
 robotLimit,
-setWorldSeed,
+setActiveWorld,
+getWorldType,
+buildingHeat,
+recipesForWorld,
 solarFactor,
 takeFromCentralNetwork,
 yieldPercentText,
@@ -194,6 +197,11 @@ function generatingState(y: GeneratorYield | undefined): string {
     : "gerando energia";
 }
 
+/** Cavernas heat speed factor for a production machine (1 in classic). */
+function heatSpeed(s: GameState, b: Building): number {
+  return s.worldType === "cave" ? buildingHeat(s, b).factor : 1;
+}
+
 function tickGenerator(b: Building, dt: number, y?: GeneratorYield): void {
   let burnTime = b.kind === "voidGenerator" ? VOID_BURN_SECONDS : b.kind === "fusionReactor" ? 45 : b.kind === "fuelGenerator" ? 20 : BURN_TIME;
   // Diminishing returns: a reduced generator burns proportionally
@@ -236,7 +244,7 @@ function tickMiner(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: num
   }
   b.state = factor < 1 ? "sobrecarga: lenta" : "minerando";
   const interval = minerIntervalFor(b.resource);
-  b.progress += dt * factor * nodePurity(b.x, b.y) * extractorSpeed(b.level) * moduleSpeedFactor(b);
+  b.progress += dt * factor * heatSpeed(s, b) * nodePurity(b.x, b.y) * extractorSpeed(b.level) * moduleSpeedFactor(b);
   if (b.progress >= interval) {
     b.progress -= interval;
     b.output[b.resource] = (b.output[b.resource] ?? 0) + 1;
@@ -333,7 +341,7 @@ function tickCrafter(
     return;
   }
   b.state = factor < 1 ? "sobrecarga: lenta" : "trabalhando";
-  b.progress += dt * factor * (b.level === 2 ? 2 : 1) * moduleSpeedFactor(b);
+  b.progress += dt * factor * heatSpeed(s, b) * (b.level === 2 ? 2 : 1) * moduleSpeedFactor(b);
   if (b.progress >= recipe.time) {
     b.output[recipe.out] = (b.output[recipe.out] ?? 0) + recipe.n;
     countProduce(s, ev, recipe.out, recipe.n);
@@ -460,7 +468,7 @@ function tickExtractor(s: GameState, idx: Index, b: Building, dt: number, factor
     b.state = fluid === "water" ? "fora da água" : "fora do petróleo";
     return;
   }
-  b.progress += dt * factor * fluidSourcePurity(b.x, b.y, fluid) * extractorSpeed(b.level) * moduleSpeedFactor(b);
+  b.progress += dt * factor * heatSpeed(s, b) * fluidSourcePurity(b.x, b.y, fluid) * extractorSpeed(b.level) * moduleSpeedFactor(b);
   if (b.progress >= 2) {
     b.progress -= 2;
     b.oil = Math.min(20, b.oil + 1);
@@ -469,7 +477,13 @@ function tickExtractor(s: GameState, idx: Index, b: Building, dt: number, factor
 
 function tickRefinery(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number, factor: number, noPower = "sem energia"): void {
   tryPush(s, ev, idx, b);
-  const recipe = REFINERY_RECIPES.find((r) => r.out === (b.recipe ?? "plastic")) ?? REFINERY_RECIPES[0]!;
+  const worldRecipes = recipesForWorld(REFINERY_RECIPES, s.worldType);
+  const recipe = worldRecipes.find((r) => r.out === (b.recipe ?? "plastic")) ?? worldRecipes[0]!;
+  // a classic oil recipe pasted into the cave becomes the acid recipe
+  if (b.recipe !== recipe.out) b.recipe = recipe.out;
+  if (b.crafting && !worldRecipes.some((r) => r.out === b.crafting)) {
+    b.crafting = null; b.craftingRecipeId = null; b.progress = 0;
+  }
   if (!b.crafting) {
     // switching product with the wrong fluid buffered: drain it back
     // into neighbouring pipes/tanks first, never mix or delete it
@@ -505,9 +519,9 @@ function tickRefinery(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
     b.progress = 0;
   }
   if (factor <= 0) { b.state = noPower; return; }
-  const cur = REFINERY_RECIPES.find((r) => r.out === b.crafting) ?? recipe;
+  const cur = worldRecipes.find((r) => r.out === b.crafting) ?? recipe;
   b.state = factor < 1 ? "sobrecarga: lenta" : "refinando";
-  b.progress += dt * factor * (b.level === 2 ? 2 : 1) * moduleSpeedFactor(b);
+  b.progress += dt * factor * heatSpeed(s, b) * (b.level === 2 ? 2 : 1) * moduleSpeedFactor(b);
   if (b.progress >= cur.time) {
     b.output[cur.out] = (b.output[cur.out] ?? 0) + cur.n;
     countProduce(s, ev, cur.out, cur.n);
@@ -619,6 +633,20 @@ function tickFluidGenerator(s: GameState, idx: Index, b: Building, dt: number, y
     } else {
       b.state = fluid === "water" ? "sem água" : "sem petróleo";
     }
+  }
+}
+
+/** Lava generator (Cavernas): 40 MW straight from the pool's heat while
+ *  it stands in/on the shore of lava — no fuel, no fluid. Off the lava
+ *  (only reachable via an impossible paste) it generates nothing. The
+ *  diminishing-returns yield still applies via the network capacity. */
+function tickLavaGenerator(b: Building, dt: number, y?: GeneratorYield): void {
+  if (fluidGeneratorAtSource(b)) {
+    b.burnLeft = 10;
+    b.state = generatingState(y);
+  } else {
+    b.burnLeft = Math.max(0, b.burnLeft - dt * (y?.multiplier ?? 1));
+    b.state = b.burnLeft > 0 ? generatingState(y) : "sem lava";
   }
 }
 
@@ -1139,13 +1167,13 @@ function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
   }
   switch (b.kind) {
     case "miner": tickMiner(s, ev, idx, b, dt, factor, noPower); break;
-    case "furnace": tickCrafter(s, ev, idx, b, dt, factor, FURNACE_RECIPES, noPower); break;
-    case "constructor": tickCrafter(s, ev, idx, b, dt, factor, CONSTRUCTOR_RECIPES, noPower); break;
-    case "assembler": tickCrafter(s, ev, idx, b, dt, factor, ASSEMBLER_RECIPES, noPower); break;
-    case "advancedAssembler": tickCrafter(s, ev, idx, b, dt, factor, ADVANCED_RECIPES, noPower); break;
-    case "particleAccelerator": tickCrafter(s, ev, idx, b, dt, factor, ACCELERATOR_RECIPES, noPower); break;
-    case "crusher": tickCrafter(s, ev, idx, b, dt, factor, CRUSHER_RECIPES, noPower); break;
-    case "arcFurnace": tickCrafter(s, ev, idx, b, dt, factor, ARC_FURNACE_RECIPES, noPower); break;
+    case "furnace": tickCrafter(s, ev, idx, b, dt, factor, recipesForWorld(FURNACE_RECIPES, s.worldType), noPower); break;
+    case "constructor": tickCrafter(s, ev, idx, b, dt, factor, recipesForWorld(CONSTRUCTOR_RECIPES, s.worldType), noPower); break;
+    case "assembler": tickCrafter(s, ev, idx, b, dt, factor, recipesForWorld(ASSEMBLER_RECIPES, s.worldType), noPower); break;
+    case "advancedAssembler": tickCrafter(s, ev, idx, b, dt, factor, recipesForWorld(ADVANCED_RECIPES, s.worldType), noPower); break;
+    case "particleAccelerator": tickCrafter(s, ev, idx, b, dt, factor, recipesForWorld(ACCELERATOR_RECIPES, s.worldType), noPower); break;
+    case "crusher": tickCrafter(s, ev, idx, b, dt, factor, recipesForWorld(CRUSHER_RECIPES, s.worldType), noPower); break;
+    case "arcFurnace": tickCrafter(s, ev, idx, b, dt, factor, recipesForWorld(ARC_FURNACE_RECIPES, s.worldType), noPower); break;
     case "silo": tickSilo(s, ev, idx, b, dt); break;
     case "powerPole":
     case "bigPowerPole":
@@ -1181,6 +1209,7 @@ function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
     case "waterPump": tickExtractor(s, idx, b, dt, factor, noPower); break;
     case "hydroGenerator":
     case "oilGenerator": tickFluidGenerator(s, idx, b, dt, yields.get(b.id)); break;
+    case "lavaGenerator": tickLavaGenerator(b, dt, yields.get(b.id)); break;
     case "refinery": tickRefinery(s, ev, idx, b, dt, factor, noPower); break;
     case "tank": b.state = `${b.fluid === "water" ? "água" : "petróleo"} ${Math.floor(b.oil)}/${TANK_CAPACITY}`; break;
     case "bigTank": b.state = `${b.fluid === "water" ? "água" : "petróleo"} ${Math.floor(b.oil)}/${BIG_TANK_CAPACITY}`; break;
@@ -1226,24 +1255,26 @@ const ROBOT_SPEED = 3.4; // cells/s
 // Terrain passability for robots, cached per world seed: A* asks this
 // for every neighbour of every expanded cell, and terrainAt() walks the
 // procedural layout each time — one 160x160 grid per world, built once.
-let passableCache: { seed: number; ice: boolean; grid: Uint8Array } | null = null;
+let passableCache: { seed: number; ice: boolean; cave: boolean; grid: Uint8Array } | null = null;
 function terrainPassable(x: number, y: number): boolean {
   const seed = getWorldSeed();
   const ice = getIceWorld();
-  if (!passableCache || passableCache.seed !== seed || passableCache.ice !== ice) {
+  const cave = getWorldType() === "cave";
+  if (!passableCache || passableCache.seed !== seed || passableCache.ice !== ice || passableCache.cave !== cave) {
     const grid = new Uint8Array(160 * 160);
     for (let gy = 0; gy < 160; gy++) {
       for (let gx = 0; gx < 160; gx++) {
         const t = terrainAt(gx, gy);
-        grid[gy * 160 + gx] = t !== "tree" && t !== "water" && t !== "oilLake" ? 1 : 0;
+        grid[gy * 160 + gx] = t !== "tree" && t !== "water" && t !== "oilLake" && t !== "lava" && t !== "caveRock" ? 1 : 0;
       }
     }
-    passableCache = { seed, ice, grid };
+    passableCache = { seed, ice, cave, grid };
   }
   return passableCache.grid[y * 160 + x] === 1;
 }
 function robotPassable(blocked: Set<number>, x: number, y: number): boolean {
-  if (x < 0 || y < 0 || x >= 160 || y >= 160) return false;
+  const lim = getWorldType() === "cave" ? 112 : 160;
+  if (x < 0 || y < 0 || x >= lim || y >= lim) return false;
   if (blocked.has(nkey(x, y))) return false;
   return terrainPassable(x, y);
 }
@@ -1351,7 +1382,8 @@ function robotStandCell(s: GameState, robot: Robot, b: Building): { x: number; y
       const [dx, dy] = DIR_VEC[d] ?? [0, 0];
       const nx = cell.x + dx;
       const ny = cell.y + dy;
-      if (own.has(nkey(nx, ny)) || nx < 0 || ny < 0 || nx >= 160 || ny >= 160 || blockedAt(nx, ny)) continue;
+      const lim = getWorldType() === "cave" ? 112 : 160;
+      if (own.has(nkey(nx, ny)) || nx < 0 || ny < 0 || nx >= lim || ny >= lim || blockedAt(nx, ny)) continue;
       if (!terrainPassable(nx, ny)) continue;
       const dist = Math.hypot(nx + 0.5 - robot.x, ny + 0.5 - robot.y);
       if (dist < bestDist) {
@@ -1608,6 +1640,11 @@ function tickRobots(s: GameState, ev: SimEvents, dt: number): void {
 // Clear spells alternate with light rain or a breeze. The sky is part of the
 // save; switching weather off in settings just renders/sounds clear.
 function tickWeather(s: GameState): void {
+  if (s.worldType === "cave") {
+    // underground: no rain, no wind — the cave air stays still
+    if (s.weather.kind !== "clear") s.weather = { kind: "clear", until: s.playSeconds + 3600, intensity: 0 };
+    return;
+  }
   if (s.playSeconds < s.weather.until) return;
   const roll = Math.random();
   if (s.weather.kind !== "clear" || roll < 0.55) {
@@ -1806,9 +1843,10 @@ function tickTrains(s: GameState, ev: SimEvents, dt: number): void {
  */
 export function tick(s: GameState, ev: SimEvents, dt: number): void {
   if (dt <= 0) return;
-  setWorldSeed(s.worldSeed, s.iceWorld);
+  setActiveWorld(s);
   s.playSeconds += dt;
-  const explore = Math.hypot(s.camera.x - 8.5, s.camera.y - 8.5);
+  const home = s.worldType === "cave" ? { x: 16.5, y: 16.5 } : { x: 8.5, y: 8.5 };
+  const explore = Math.hypot(s.camera.x - home.x, s.camera.y - home.y);
   if (explore > s.maxExplore) s.maxExplore = explore;
   if (s.fixDay) {
     const target = 0.42;

@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import {
-ACHIEVEMENTS,
 BIG_TANK_CAPACITY,
 ACCELERATOR_MW,
 ACCELERATOR_RECIPES,
@@ -26,23 +25,17 @@ DIR_NAMES,
 DIR_VEC,
 DRONE_UPGRADE_COST,
 EXTRACTOR_UPGRADE_COST,
-GRID_H,
-GRID_W,
 FLOOR_COST,
 ITEMS_BY_GROUP,
 ITEM_GROUP_LABEL,
 ITEM_LABEL,
 ITEM_SHORT,
-LEVELS,
-MISSIONS,
 PIPE_BRIDGE_COST,
 PIPE_COST,
-RECIPE_GATE,
 SILO_CAPACITY,
-SOLAR_PEAK_MW,
+SOLAR_PEAK_MW, WORLD_TYPE_LABEL,
 REFINERY_RECIPES,
 RAIL_COST,
-RESEARCH,
 ROBOT_UNLOCK_LEVELS,
 TRAIN_CAPACITY,
 TRAIN_COST,
@@ -52,15 +45,18 @@ applyMachineConfig, bottlenecks,
 copyMachineConfig,
 machineConfigText,
 searchMachines,
+achievementsForWorld,
 availableOf,
 beltAt,
 biomeAt,
 buildingCenter,
+buildingHeat,
 blueprintCost,
 buildingAt,
 buildingSize,
 canAfford,
 canExtractOilAt,
+canGenerateLavaAt,
 canPumpWaterAt,
 canPasteBlueprint,
 canPlaceBelt,
@@ -98,18 +94,22 @@ captureBlueprint,
 costText,
 dedupeTrains,
 deserialize,
+setActiveWorld,
 factoryReport,
 freshState,
 grantItems,
 hasResearch,
+heatAffects,
 isNight,
 isPowerNode,
-isExtractorKind,
-isOilAt,
+isExtractorKind, isOilAt,
 isWaterWellAt,
 levelDef,
+levelsForWorld,
 levelGate,
 makeBuilding,
+maxLevelFor,
+missionsForWorld,
 minerIntervalFor,
 normalizeQuickSlots,
 mineGate,
@@ -122,10 +122,14 @@ pipeAt,
 planDemolish,
 poleRadius,
 railAt,
-researchGate,
+researchDefFor,
+researchForWorld,
+researchGateFor,
 robotLimit,
 payCost,
 powerInfo,
+recipeGateFor,
+recipesForWorld,
 recipeText,
 refineryRecipeText,
 canUseModule,
@@ -136,7 +140,6 @@ relocateBuilding,
 rotateBlueprint,
 sendChestToCentral,
 serialize,
-setWorldSeed,
 solarFactor,
 storageCapacity,
 storageChargeMw,
@@ -147,7 +150,10 @@ terrainAt,
 trainOnLine,
 tryAdvanceLevel,
 withdrawFromCentrals,
+toolAllowedInWorld,
 totalOf,
+worldHeightFor,
+worldWidthFor,
 type Belt,
 type BeltItem,
 type Blueprint,
@@ -164,7 +170,8 @@ type MachineConfig,
 type ModuleKind,
 type Pipe,
 type Rail,
-type Robot
+type Robot,
+type WorldType
 } from "./game";
 import { BELT_SPEED, tick } from "./sim";
 import { aimAnchor, drawOverviewStatic, drawWorld, isOverviewZoom, screenToWorld, worldToScreen, type Ghost } from "./render";
@@ -208,7 +215,7 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   furnace: { label: "Fornalha", short: "Forn.", tip: "Minério vira lingote em 3s; 2 quartzos viram silício, bauxita vira alumínio, pó vira lingote em 2s. Consome 3 MW." },
   constructor: { label: "Construtora", short: "Constr.", tip: "Fabrica a receita do painel: placa, fio, parafuso, engrenagem, motor, circuito, módulos e mais. Consome 4 MW." },
   crusher: { label: "Triturador (N2)", short: "Tritur.", tip: "1 minério de ferro vira 2 pós em 2s — cada pó vira 1 lingote na fornalha em 2s. Também moe quartzo em areia. Consome 6 MW." },
-  arcFurnace: { label: "Fornalha de arco (N4)", short: "Arco", tip: "3 lingotes de ferro + carvão viram 2 aços em 6s; no nível 6, silício vira vidro temperado. Consome 22 MW." },
+  arcFurnace: { label: "Fornalha de arco (N4)", short: "Arco", tip: "3 lingotes de ferro + carvão viram 2 aços em 6s; no Clássico nível 6, silício vira vidro temperado (nas Cavernas, vidro temperado vem da obsidiana na fornalha). Consome 22 MW." },
   generator: { label: "Gerador a carvão (N2)", short: "Gerador", tip: "Nível 2: queima carvão entregue a ele (esteira, baú via robô ou painel) e gera 30 MW. Sem carvão, não gera. Ligue um cabo dele até um poste." },
   powerPole: { label: "Poste de energia", short: "Poste", tip: "Máquinas dentro do raio do poste funcionam se ele estiver ligado por cabo a um gerador. O círculo mostra o raio ao posicionar." },
   bigPowerPole: { label: "Poste grande de energia", short: "Poste+", tip: "Raio de cobertura e alcance de cabo bem maiores (14 células). Para ligar áreas distantes com poucos postes." },
@@ -241,12 +248,13 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
   beltBridge: { label: "Elevador de carga (esteira)", short: "Elevador", tip: "Nível 2: arraste traçando por cima de outra esteira, cano ou trilho — os itens sobem, cruzam sem misturar e descem do outro lado. Comece onde a esteira do chão termina (ou direto da máquina) e termine sobre a continuação." },
   pipeBridge: { label: "Elevador de cano", short: "Elev. cano", tip: "Arraste traçando por cima de outro cano, esteira ou trilho — o fluido cruza elevado sem misturar com o de baixo. Ligue nas pontas em cano do chão, tanque ou máquina, no sentido do traçado." },
   floor: { label: "Piso de fábrica", short: "Piso", tip: "Arraste para pintar o chão da base. Fica embaixo de máquinas e esteiras." },
-  waterPump: { label: "Bomba d'água", short: "Bomba", tip: "Na margem ou dentro do lago azul, bombeia água para canos. Consome 8 MW (12/16 MW nas melhorias). Energia N1 começa aqui." },
+  waterPump: { label: "Bomba d'água", short: "Bomba", tip: "Na margem ou dentro do lago azul (nas Cavernas, o rio subterrâneo), bombeia água para canos. Consome 8 MW (12/16 MW nas melhorias). Energia N1 começa aqui." },
   hydroGenerator: { label: "Gerador a água (N1)", short: "Água", tip: "15 MW na margem ou dentro do lago azul (ou no poço), gerando direto da água. Longe, recebe por cano. Ligue um cabo dele até um poste." },
+  lavaGenerator: { label: "Gerador de lava (geotérmico)", short: "Lava", tip: "Só nas Cavernas: 40 MW na margem ou dentro da poça de lava, gerando direto do calor, sem combustível. Ligue um cabo dele até um poste. Como todo gerador, do 4º do mesmo tipo em diante rende menos (50%, 25%…)." },
   oilGenerator: { label: "Gerador a óleo (N3)", short: "Óleo", tip: "50 MW na margem ou dentro do lago de petróleo (ou no poço), captando direto. Longe, petróleo cru por cano." },
   extractor: { label: "Extrator de petróleo", short: "Extrat.", tip: "Sobre ou na margem do lago de petróleo (mancha preta). Consome 8 MW; melhore no painel: N2 no nível 3 (2×, 12 MW), N3 no nível 5 (3,5×, 16 MW). Bomba d'água acompanha." },
   tank: { label: "Tanque", short: "Tanque", tip: "Guarda 200 de água ou petróleo. Ligue canos nele." },
-  refinery: { label: "Refinaria", short: "Refin.", tip: "Petróleo vira plástico (+enxofre), borracha, combustível ou polímero; enxofre + água vira ácido. Consome 12 MW." },
+  refinery: { label: "Refinaria", short: "Refin.", tip: "Petróleo vira plástico (+enxofre), borracha, combustível ou polímero; enxofre + água vira ácido (nas Cavernas, é só o ácido, com a água do rio subterrâneo). Consome 12 MW." },
   fuelGenerator: { label: "Gerador a combustível (N4)", short: "Comb.", tip: "90 MW queimando combustível refinado entregue por esteira, baú ou painel. Sem combustível, não gera." },
   dronePad: { label: "Estação de drone", short: "Drone", tip: "Drones em pares: estações com o mesmo nome de par (A com A, B com B) só voam entre si. Nomeie o par no painel. 10 itens por viagem (20 na N2)." },
   delivery: { label: "Terminal de entregas", short: "Entrega", tip: "Entregue os pedidos por esteira ou pelo painel. Sem prazo, só recompensa." },
@@ -259,7 +267,7 @@ const TOOL_META: Record<string, { label: string; short: string; tip: string }> =
 
 const CATEGORIES: Array<{ id: Category; label: string; short: string; tools: string[] }> = [
   { id: "machines", label: "Máquinas", short: "Máq.", tools: ["move", "miner", "furnace", "crusher", "constructor", "arcFurnace", "chest", "silo", "storageTerminal", "delivery"] },
-  { id: "energy", label: "Energia", short: "Energia", tools: ["move", "powerPole", "cable", "bigPowerPole", "hydroGenerator", "generator", "oilGenerator", "solarPanel", "fuelGenerator", "batteryBank", "batteryBank2", "accumulator"] },
+  { id: "energy", label: "Energia", short: "Energia", tools: ["move", "powerPole", "cable", "bigPowerPole", "hydroGenerator", "lavaGenerator", "generator", "oilGenerator", "solarPanel", "fuelGenerator", "batteryBank", "batteryBank2", "accumulator"] },
   { id: "belts", label: "Transporte", short: "Transp.", tools: ["move", "belt", "belt2", "belt3", "belt4", "beltBridge", "splitter", "merger", "dronePad", "rail", "trainStation"] },
   { id: "fluids", label: "Fluidos", short: "Fluidos", tools: ["move", "waterPump", "pipe", "pipeBridge", "tank", "bigTank", "extractor", "refinery"] },
   { id: "advanced", label: "Avançado", short: "Avanç.", tools: ["move", "assembler", "advancedAssembler", "particleAccelerator", "nuclearReactor", "fusionReactor", "voidGenerator", "wasteStorage"] },
@@ -318,11 +326,13 @@ function normalizeSearch(text: string): string {
  *  default for that position instead of breaking the bar. */
 function quickSlotsOf(s: GameState): string[] {
   return normalizeQuickSlots(s.quickSlots).map((id, i) =>
-    QUICK_SLOT_SET.has(id) ? id : (DEFAULT_QUICK_SLOTS[i] ?? "move"),
+    QUICK_SLOT_SET.has(id) && toolAllowedInWorld(s.worldType, id)
+      ? id
+      : (DEFAULT_QUICK_SLOTS[i] ?? "move"),
   );
 }
 
-/** Zoom range: far enough out to see the whole 160x160 factory at once
+/** Zoom range: far enough out to see the whole factory at once
  *  (that far out the detailed scene stops rendering and the numbers
  *  overview takes over — see isOverviewZoom in render.ts), close enough
  *  to place with a finger. */
@@ -340,16 +350,22 @@ function parseSeedDraft(value: string): number | null {
 
 /** Lock reason for a tool ("o nível 3…", "a pesquisa X…"), or null when free. */
 function toolLock(s: GameState, id: string): string | null {
+  if (!toolAllowedInWorld(s.worldType, id)) {
+    return s.worldType === "cave" ? "um mundo Clássico (não existe nas Cavernas)" : "as Cavernas (só existe lá)";
+  }
   if (s.freeMode || s.creative) return null; // free mode / creative: everything unlocked
   const lvl = levelGate(id);
   if (lvl !== null && s.level < lvl) return `o nível ${lvl} na tela Progresso (aba Extra)`;
-  const gate = researchGate(id);
+  const gate = researchGateFor(s.worldType, id);
   if (!gate) return null;
   if (gate === "fluids") {
-    return hasResearch(s, "water") || hasResearch(s, "oil") ? null : "a pesquisa Energia a água ou Petróleo e canos";
+    if (hasResearch(s, "water") || hasResearch(s, "oil")) return null;
+    return s.worldType === "cave"
+      ? "a pesquisa Rio subterrâneo (tela Progresso)"
+      : "a pesquisa Energia a água ou Petróleo e canos";
   }
   if (hasResearch(s, gate)) return null;
-  const def = RESEARCH.find((r) => r.id === gate);
+  const def = researchDefFor(s.worldType, gate);
   if (def && s.level < def.level) return `o nível ${def.level} e a pesquisa ${def.name} (tela Progresso)`;
   return `a pesquisa ${def?.name ?? gate} (tela Progresso)`;
 }
@@ -433,6 +449,8 @@ function ToolIcon({ tool }: { tool: string }) {
       return (<svg {...p}><path d="M12 3c3 4.5 6 7.5 6 11a6 6 0 1 1-12 0c0-3.5 3-6.5 6-11z" /></svg>);
     case "hydroGenerator":
       return (<svg {...p}><circle cx="12" cy="12" r="3" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3" /></svg>);
+    case "lavaGenerator":
+      return (<svg {...p}><path d="M4 20c2-1.6 4-1.6 6 0s4 1.6 6 0 3-1.4 4-.6M12 3c1.6 3 4.5 4.8 4.5 8.5a4.5 4.5 0 1 1-9 0C7.5 8 9.5 6.2 10.5 4.6c.7 1.2 1.4 1.8 2.2 1.9C12.4 5.2 12.2 4 12 3z" /></svg>);
     case "oilGenerator":
     case "fuelGenerator":
       return (<svg {...p}><path d="M5 21V8l7-5 7 5v13M5 21h14M9 21v-6h6v6M12 3v4" /></svg>);
@@ -532,6 +550,29 @@ const TUTORIAL = [
   },
 ];
 
+/** Tutorial das Cavernas: mesmos passos, textos do bioma (lava/calor,
+ *  resina sem petróleo, grade 1→5). O clássico acima não muda. */
+const TUTORIAL_CAVE = [
+  TUTORIAL[0]!,
+  TUTORIAL[1]!,
+  {
+    title: "Esteiras, divisor e misturador",
+    body: "Arraste a Esteira traçando o caminho, com curvas. Vazão por nível nas Cavernas: N1 1 item/s, N2 2,5 e N3 5 itens/s (com alumínio) — arraste por cima de trechos antigos para melhorar. Parede de pedra e poça de lava não aceitam esteira: contorne a rocha. O Divisor reparte uma linha em até três; o Misturador junta até três numa só. Junção em T também funciona: se a máquina da frente encher, o item desvia sozinho pelo ramo do lado.",
+  },
+  {
+    title: "Receitas em cadeia (sem petróleo)",
+    body: "Mineradora → Fornalha (lingote em 3s) → Construtora: placa, fio, parafuso (1 placa → 4), engrenagem (2 placas) e placa reforçada. Os cristais ciano brilhantes são o cristal da caverna: mineire para a resina de cristal (nível 3), que vira plástico, borracha e polímero sem petróleo. Quartzo vira silício para o circuito; bauxita vira alumínio; lítio entra nas baterias. As missões no topo guiam cada passo.",
+  },
+  {
+    title: "Energia da lava e calor das máquinas",
+    body: "Pesquise Calor da lava e coloque o Gerador de lava na margem ou dentro de uma poça de lava: 40 MW direto do calor, sem combustível. O rio subterrâneo dá o gerador a água de 15 MW. Ligue um Cabo do gerador até um Poste perto das máquinas. E fique de olho no medidor de calor de cada máquina: perto de lava ou cristal ela trabalha aquecida e mais rápido (até 1,35×); longe do brilho, fria e um pouco mais devagar (0,80×). Um robozinho ajudante já mora na fábrica (o 2º libera no nível 3 e o 3º no nível 5). Bom relaxamento!",
+  },
+  {
+    title: "Grade das Cavernas 1 → 5",
+    body: "As Cavernas sobem em 5 níveis (aba Extra → Progresso): 1 Calor da lava 40 MW → 2 Cristais e carvão 30 MW → 3 Resina de cristal → 4 Ouro, aço e baterias → 5 Coração Geotérmico, o item final montado com liga de titânio, cristais da caverna, obsidiana e baterias. Entregando o Coração, tela de agradecimento e modo livre. O mundo Clássico continua o maior, com 7 níveis. Sem pressa: nada tem prazo.",
+  },
+];
+
 interface PointerTrack {
   x: number;
   y: number;
@@ -609,6 +650,7 @@ interface UndoRecord {
 interface SlotInfo {
   slot: number;
   worldSeed: number;
+  worldType?: WorldType;
   creative: boolean;
   name: string | null;
   updatedAt: string;
@@ -722,6 +764,9 @@ export function App() {
   /** mode chosen for the next new world (null = not chosen yet, creation
    *  blocked): Normal or Criativo, definitive for that world */
   const [pendingCreative, setPendingCreative] = useState<boolean | null>(null);
+  /** biome chosen for the next new world (null = not chosen yet):
+   *  Clássico or Cavernas, definitive for that world like the mode */
+  const [pendingWorldType, setPendingWorldType] = useState<WorldType | null>(null);
   /** slot the dedicated new-world panel will create in, and where Cancel
    *  returns to (the Saves panel, or the title menu) */
   const [newWorldSlot, setNewWorldSlot] = useState<number | null>(null);
@@ -994,8 +1039,8 @@ export function App() {
     if (!cursorRef.current) {
       const s0 = gameRef.current;
       cursorRef.current = {
-        x: Math.min(GRID_W - 1, Math.max(0, Math.floor(s0.camera.x))),
-        y: Math.min(GRID_H - 1, Math.max(0, Math.floor(s0.camera.y))),
+        x: Math.min(worldWidthFor(s0.worldType) - 1, Math.max(0, Math.floor(s0.camera.x))),
+        y: Math.min(worldHeightFor(s0.worldType) - 1, Math.max(0, Math.floor(s0.camera.y))),
       };
     }
     refreshGhost();
@@ -1413,7 +1458,7 @@ export function App() {
             x: g.buildings.reduce((n, b) => n + b.x + 0.5, 0) / g.buildings.length,
             y: g.buildings.reduce((n, b) => n + b.y + 0.5, 0) / g.buildings.length,
           }
-        : { x: 8.5, y: 8.5 };
+        : g.worldType === "cave" ? { x: 16.5, y: 16.5 } : { x: 8.5, y: 8.5 };
       const nearest = g.buildings.length
         ? Math.min(...g.buildings.map((b) => Math.hypot(b.x + 0.5 - g.camera.x, b.y + 0.5 - g.camera.y)))
         : Math.hypot(anchor.x - g.camera.x, anchor.y - g.camera.y);
@@ -1425,7 +1470,7 @@ export function App() {
     // D-pad stays off by default on every screen (it eats map space on
     // phones); the player turns it on in Settings / the Extra tab, and
     // that explicit choice is what the save remembers (see deserialize).
-    setWorldSeed(gameRef.current.worldSeed, gameRef.current.iceWorld);
+    setActiveWorld(gameRef.current);
     loadedRef.current = true;
     if (slotsLoad.data) {
       setCurrentSlot(slotsLoad.data.currentSlot);
@@ -1494,7 +1539,7 @@ export function App() {
       // zoom renders at 1.25x (fill-bound on big screens); detailed
       // zoom keeps full sharpness.
       const cellNow = gameRef.current.camera.cell;
-      const dprCap = isOverviewZoom(cellNow, sizeRef.current.w, sizeRef.current.h, overviewRef.current)
+      const dprCap = isOverviewZoom(cellNow, sizeRef.current.w, sizeRef.current.h, overviewRef.current, gameRef.current.worldType === "cave")
         ? 1
         : cellNow < 10 ? 1.25 : 2;
       const dpr = Math.min(dprCap, window.devicePixelRatio || 1);
@@ -1523,8 +1568,8 @@ export function App() {
         if (dist < 0.05) cameraTargetRef.current = null;
         else {
           const step = Math.min(dist, Math.max(7, dist * 4.5) * dt);
-          s.camera.x = clamp(s.camera.x + (dx / dist) * step, 0, GRID_W);
-          s.camera.y = clamp(s.camera.y + (dy / dist) * step, 0, GRID_H);
+          s.camera.x = clamp(s.camera.x + (dx / dist) * step, 0, worldWidthFor(s.worldType));
+          s.camera.y = clamp(s.camera.y + (dy / dist) * step, 0, worldHeightFor(s.worldType));
         }
       }
       if (loadedRef.current && !pausedRef.current && dt > 0) {
@@ -1550,7 +1595,7 @@ export function App() {
       // snapshot below + the live numbers panel replace it while the
       // simulation above keeps ticking; zooming back in (past the
       // hysteresis band) resumes the normal scene exactly as it was.
-      const overviewNow = isOverviewZoom(s.camera.cell, sizeRef.current.w, sizeRef.current.h, overviewRef.current);
+      const overviewNow = isOverviewZoom(s.camera.cell, sizeRef.current.w, sizeRef.current.h, overviewRef.current, s.worldType === "cave");
       if (overviewNow !== overviewRef.current) setOverview(overviewNow);
       const wantDpr = Math.min(overviewNow ? 1 : s.camera.cell < 10 ? 1.25 : 2, window.devicePixelRatio || 1);
       if (Math.abs(wantDpr - currentDpr) > 0.01) resize();
@@ -1675,8 +1720,9 @@ export function App() {
       const s = gameRef.current;
       if (!loadedRef.current) return;
       let advanced = false;
-      while (!s.creative && s.missionIndex < MISSIONS.length) {
-        const mission = MISSIONS[s.missionIndex];
+      const worldMissions = missionsForWorld(s.worldType);
+      while (!s.creative && s.missionIndex < worldMissions.length) {
+        const mission = worldMissions[s.missionIndex];
         if (!mission || !mission.check(s)) break;
         s.missionIndex += 1;
         grantItems(s, mission.reward);
@@ -1685,7 +1731,7 @@ export function App() {
         showToast(`★ ${mission.title} · +${costText(mission.reward)}`);
       }
       if (advanced) saveSoon();
-      for (const ach of s.creative ? [] : ACHIEVEMENTS) {
+      for (const ach of s.creative ? [] : achievementsForWorld(s.worldType)) {
         if (s.achievements.includes(ach.id)) continue;
         const [cur, goal] = ach.progress(s);
         if (cur >= goal) {
@@ -1828,19 +1874,19 @@ export function App() {
       else if (key === "w" || e.key === "ArrowUp") {
         e.preventDefault();
         if (building) moveCursor(0, -1, cursorStep);
-        else { cameraTargetRef.current = null; s.camera.y = clamp(s.camera.y - stepCells, 0, GRID_H); }
+        else { cameraTargetRef.current = null; s.camera.y = clamp(s.camera.y - stepCells, 0, worldHeightFor(s.worldType)); }
       } else if (key === "s" || e.key === "ArrowDown") {
         e.preventDefault();
         if (building) moveCursor(0, 1, cursorStep);
-        else { cameraTargetRef.current = null; s.camera.y = clamp(s.camera.y + stepCells, 0, GRID_H); }
+        else { cameraTargetRef.current = null; s.camera.y = clamp(s.camera.y + stepCells, 0, worldHeightFor(s.worldType)); }
       } else if (key === "a" || e.key === "ArrowLeft") {
         e.preventDefault();
         if (building) moveCursor(-1, 0, cursorStep);
-        else { cameraTargetRef.current = null; s.camera.x = clamp(s.camera.x - stepCells, 0, GRID_W); }
+        else { cameraTargetRef.current = null; s.camera.x = clamp(s.camera.x - stepCells, 0, worldWidthFor(s.worldType)); }
       } else if (key === "d" || e.key === "ArrowRight") {
         e.preventDefault();
         if (building) moveCursor(1, 0, cursorStep);
-        else { cameraTargetRef.current = null; s.camera.x = clamp(s.camera.x + stepCells, 0, GRID_W); }
+        else { cameraTargetRef.current = null; s.camera.x = clamp(s.camera.x + stepCells, 0, worldWidthFor(s.worldType)); }
       } else if (e.key === "+" || e.key === "=") zoomBy(1.25);
       else if (e.key === "-") zoomBy(0.8);
       else if (e.key === " ") { e.preventDefault(); setPaused(!pausedRef.current); }
@@ -2052,14 +2098,14 @@ export function App() {
       const s = gameRef.current;
       const cells = (pxPerSec * dt) / s.camera.cell;
       cameraTargetRef.current = null;
-      s.camera.x = clamp(s.camera.x + ax * cells, 0, GRID_W);
-      s.camera.y = clamp(s.camera.y + ay * cells, 0, GRID_H);
+      s.camera.x = clamp(s.camera.x + ax * cells, 0, worldWidthFor(s.worldType));
+      s.camera.y = clamp(s.camera.y + ay * cells, 0, worldHeightFor(s.worldType));
     };
     const cursorToCameraCenter = () => {
       const s = gameRef.current;
       cursorRef.current = {
-        x: clamp(Math.floor(s.camera.x), 0, GRID_W - 1),
-        y: clamp(Math.floor(s.camera.y), 0, GRID_H - 1),
+        x: clamp(Math.floor(s.camera.x), 0, worldWidthFor(s.worldType) - 1),
+        y: clamp(Math.floor(s.camera.y), 0, worldHeightFor(s.worldType) - 1),
       };
     };
     const PSEUDO_TOOLS = new Set([
@@ -2068,7 +2114,7 @@ export function App() {
     ]);
     const realTools = (cat: Category) =>
       (CATEGORIES.find((c) => c.id === cat)?.tools ?? ["move"]).filter(
-        (id) => !PSEUDO_TOOLS.has(id),
+        (id) => !PSEUDO_TOOLS.has(id) && toolAllowedInWorld(gameRef.current.worldType, id),
       );
     const pickTool = (id: string) => {
       gameRef.current.hotbarMinimized = false;
@@ -2555,8 +2601,8 @@ export function App() {
     // centred where the player pointed, never shifted a cell over
     const anchor = aimAnchor(world.x, world.y, foot.w, foot.h);
     cursorRef.current = {
-      x: Math.min(GRID_W - foot.w, Math.max(0, anchor.x)),
-      y: Math.min(GRID_H - foot.h, Math.max(0, anchor.y)),
+      x: Math.min(worldWidthFor(s.worldType) - foot.w, Math.max(0, anchor.x)),
+      y: Math.min(worldHeightFor(s.worldType) - foot.h, Math.max(0, anchor.y)),
     };
     if (toolRef.current === "blueprintPaste") bpHoverRef.current = { ...cursorRef.current };
     refreshGhost();
@@ -2596,16 +2642,19 @@ export function App() {
       gameAudio.error();
       const oreHere = oreAt(x, y);
       const gate = oreHere ? mineGate(oreHere) : null;
-      if (t === "miner" && oreHere && gate && !hasResearch(s, gate)) showToast(`🔒 Pesquise ${RESEARCH.find((r) => r.id === gate)?.name ?? gate} para minerar ${ITEM_LABEL[oreHere]}.`);
+      if (t === "miner" && oreHere && gate && !hasResearch(s, gate)) showToast(`🔒 Pesquise ${researchDefFor(s.worldType, gate)?.name ?? gate} para minerar ${ITEM_LABEL[oreHere]}.`);
       else if (t === "miner" && !oreHere) showToast("Mineradora vai sobre um nó de minério.");
       else if (t === "extractor" && !canExtractOilAt(x, y)) showToast("Extrator vai sobre ou na margem de um lago de petróleo (mancha preta).");
-      else if (t === "waterPump" && !canPumpWaterAt(x, y)) showToast("Bomba vai na margem ou dentro de um lago de água (azul).");
+      else if (t === "waterPump" && !canPumpWaterAt(x, y)) showToast(s.worldType === "cave" ? "Bomba vai na margem ou dentro do rio subterrâneo (azul)." : "Bomba vai na margem ou dentro de um lago de água (azul).");
+      else if (t === "lavaGenerator" && !canGenerateLavaAt(x, y)) showToast("Gerador de lava vai na margem ou dentro de uma poça de lava (laranja).");
+      else if (terrainAt(x, y) === "lava") showToast("Poça de lava: só o gerador de lava, na margem ou dentro dela.");
+      else if (terrainAt(x, y) === "caveRock") showToast("Parede de pedra: nada constrói aí — contorne a rocha.");
       else if (terrainAt(x, y) === "oilLake") showToast("Lago de petróleo: só extrator e gerador a óleo, na margem ou dentro dele.");
       else if (isOilAt(x, y)) showToast("Poço de petróleo: só extrator e gerador a óleo.");
       else if (isWaterWellAt(x, y)) showToast("Poço de água: só bomba d'água e gerador a água.");
       else if (oreHere) showToast("Nó de minério: só mineradora.");
       else if (terrainAt(x, y) === "tree") showToast("Árvore no caminho.");
-      else if (terrainAt(x, y) === "water") showToast("No lago só bomba e gerador a água.");
+      else if (terrainAt(x, y) === "water") showToast(s.worldType === "cave" ? "No rio subterrâneo só bomba e gerador a água." : "No lago só bomba e gerador a água.");
       else showToast("Não dá para construir aí.");
       return false;
     }
@@ -2744,11 +2793,14 @@ export function App() {
       const occupant = buildingAt(s, x, y);
       if (carried.kind === "miner" && !oreAt(x, y)) showToast("Mineradora só vai sobre um nó de minério.");
       else if (carried.kind === "extractor" && !canExtractOilAt(x, y)) showToast("Extrator só vai sobre ou na margem de um lago de petróleo (mancha preta).");
-      else if (carried.kind === "waterPump" && !canPumpWaterAt(x, y)) showToast("Bomba só vai na margem ou dentro de um lago de água (azul).");
+      else if (carried.kind === "waterPump" && !canPumpWaterAt(x, y)) showToast(s.worldType === "cave" ? "Bomba só vai na margem ou dentro do rio subterrâneo (azul)." : "Bomba só vai na margem ou dentro de um lago de água (azul).");
+      else if (carried.kind === "lavaGenerator" && !canGenerateLavaAt(x, y)) showToast("Gerador de lava só vai na margem ou dentro de uma poça de lava (laranja).");
       else if (occupant && occupant.id !== carried.id) showToast("Lugar ocupado — escolha outro cantinho.");
       else if (beltAt(s, x, y) || beltAt(s, x, y, true) || pipeAt(s, x, y) || pipeAt(s, x, y, true)) showToast("Esteira/cano/elevador no caminho — eles ficam onde estão; escolha outra célula.");
       else if (terrainAt(x, y) === "tree") showToast("Árvore no caminho.");
-      else if (terrainAt(x, y) === "water") showToast("No lago só bomba e gerador a água.");
+      else if (terrainAt(x, y) === "lava") showToast("Poça de lava: só o gerador de lava, na margem ou dentro dela.");
+      else if (terrainAt(x, y) === "caveRock") showToast("Parede de pedra: nada constrói aí — contorne a rocha.");
+      else if (terrainAt(x, y) === "water") showToast(s.worldType === "cave" ? "No rio subterrâneo só bomba e gerador a água." : "No lago só bomba e gerador a água.");
       else if (terrainAt(x, y) === "oilLake") showToast("Lago de petróleo: só extrator e gerador a óleo.");
       else if (oreAt(x, y)) showToast("Nó de minério: só mineradora.");
       else if (isOilAt(x, y)) showToast("Poço de petróleo: só extrator e gerador a óleo.");
@@ -3263,9 +3315,11 @@ export function App() {
       const ore = oreAt(x, y);
       if (ore) {
         const gate = mineGate(ore);
-        showToast(`${ITEM_LABEL[ore]} · ${nodeGradeLabel(x, y)}${gate && !hasResearch(s, gate) ? ` · 🔒 ${RESEARCH.find((r) => r.id === gate)?.name}` : ""}`);
+        showToast(`${ITEM_LABEL[ore]} · ${nodeGradeLabel(x, y)}${gate && !hasResearch(s, gate) ? ` · 🔒 ${researchDefFor(s.worldType, gate)?.name}` : ""}`);
       } else if (terrainAt(x, y) === "oilLake") showToast(`Lago de petróleo · ${nodeGradeLabel(x, y)} · extrator na margem ou dentro`);
-      else if (terrainAt(x, y) === "water") showToast(`Lago de água · ${nodeGradeLabel(x, y)} · bomba na margem ou dentro`);
+      else if (terrainAt(x, y) === "lava") showToast("Poça de lava · gerador de lava na margem ou dentro · aquece as máquinas perto");
+      else if (terrainAt(x, y) === "caveRock") showToast("Parede de pedra das Cavernas");
+      else if (terrainAt(x, y) === "water") showToast(s.worldType === "cave" ? "Rio subterrâneo · bomba e gerador a água na margem ou dentro" : `Lago de água · ${nodeGradeLabel(x, y)} · bomba na margem ou dentro`);
       else if (isOilAt(x, y)) showToast(`Poço de petróleo · ${nodeGradeLabel(x, y)}`);
       else if (isWaterWellAt(x, y)) showToast(`Poço de água · ${nodeGradeLabel(x, y)}`);
       else {
@@ -3293,15 +3347,15 @@ export function App() {
     const s = gameRef.current;
     if (!cursorRef.current) {
       cursorRef.current = {
-        x: Math.min(GRID_W - 1, Math.max(0, Math.floor(s.camera.x))),
-        y: Math.min(GRID_H - 1, Math.max(0, Math.floor(s.camera.y))),
+        x: Math.min(worldWidthFor(s.worldType) - 1, Math.max(0, Math.floor(s.camera.x))),
+        y: Math.min(worldHeightFor(s.worldType) - 1, Math.max(0, Math.floor(s.camera.y))),
       };
     }
     const t = toolRef.current;
     for (let i = 0; i < steps; i++) {
       const cur: { x: number; y: number } = cursorRef.current;
-      const nx = Math.min(GRID_W - 1, Math.max(0, cur.x + dx));
-      const ny = Math.min(GRID_H - 1, Math.max(0, cur.y + dy));
+      const nx = Math.min(worldWidthFor(s.worldType) - 1, Math.max(0, cur.x + dx));
+      const ny = Math.min(worldHeightFor(s.worldType) - 1, Math.max(0, cur.y + dy));
       if (nx === cur.x && ny === cur.y) break;
       cursorRef.current = { x: nx, y: ny };
       if (tracingRef.current) {
@@ -3341,7 +3395,7 @@ export function App() {
     if (cur.y + 0.5 < s.camera.y - halfH + marginY) ty = cur.y + 0.5 + halfH - marginY;
     else if (cur.y + 0.5 > s.camera.y + halfH - marginY) ty = cur.y + 0.5 - halfH + marginY;
     if (tx !== s.camera.x || ty !== s.camera.y) {
-      cameraTargetRef.current = { x: clamp(tx, 0, GRID_W), y: clamp(ty, 0, GRID_H) };
+      cameraTargetRef.current = { x: clamp(tx, 0, worldWidthFor(s.worldType)), y: clamp(ty, 0, worldHeightFor(s.worldType)) };
     }
     setUiTick((v) => v + 1);
   }
@@ -3352,8 +3406,8 @@ export function App() {
     const s = gameRef.current;
     if (!cursorRef.current) {
       cursorRef.current = {
-        x: Math.min(GRID_W - 1, Math.max(0, Math.floor(s.camera.x))),
-        y: Math.min(GRID_H - 1, Math.max(0, Math.floor(s.camera.y))),
+        x: Math.min(worldWidthFor(s.worldType) - 1, Math.max(0, Math.floor(s.camera.x))),
+        y: Math.min(worldHeightFor(s.worldType) - 1, Math.max(0, Math.floor(s.camera.y))),
       };
     }
     const { x, y } = cursorRef.current;
@@ -3680,8 +3734,8 @@ export function App() {
       cameraTargetRef.current = null;
       const dx = sx - track.x;
       const dy = sy - track.y;
-      s.camera.x = clamp(s.camera.x - dx / s.camera.cell, 0, GRID_W);
-      s.camera.y = clamp(s.camera.y - dy / s.camera.cell, 0, GRID_H);
+      s.camera.x = clamp(s.camera.x - dx / s.camera.cell, 0, worldWidthFor(s.worldType));
+      s.camera.y = clamp(s.camera.y - dy / s.camera.cell, 0, worldHeightFor(s.worldType));
     } else if (t === "belt" || t === "belt2" || t === "belt3" || t === "belt4" || t === "beltBridge") {
       const cell = cellAt(sx, sy);
       const target = straighten(cell.x, cell.y, beltPathRef.current);
@@ -3696,14 +3750,14 @@ export function App() {
     } else if (t === "demolish" && track.moved) {
       const { x, y } = cellAt(sx, sy);
       addDemolishTrailCell(
-        Math.min(GRID_W - 1, Math.max(0, x)),
-        Math.min(GRID_H - 1, Math.max(0, y)),
+        Math.min(worldWidthFor(s.worldType) - 1, Math.max(0, x)),
+        Math.min(worldHeightFor(s.worldType) - 1, Math.max(0, y)),
       );
       updateDemolishPreview(false);
     } else if (t === "blueprintSelect" && selectionRef.current) {
       const { x, y } = cellAt(sx, sy);
-      selectionRef.current.x1 = clamp(x, 0, GRID_W - 1);
-      selectionRef.current.y1 = clamp(y, 0, GRID_H - 1);
+      selectionRef.current.x1 = clamp(x, 0, worldWidthFor(s.worldType) - 1);
+      selectionRef.current.y1 = clamp(y, 0, worldHeightFor(s.worldType) - 1);
     }
     track.x = sx;
     track.y = sy;
@@ -3852,8 +3906,8 @@ export function App() {
     const before = screenToWorld(s, w, h, sx, sy);
     s.camera.cell = clamp(s.camera.cell * Math.exp(-e.deltaY * 0.0012), MIN_CELL, MAX_CELL);
     const after = screenToWorld(s, w, h, sx, sy);
-    s.camera.x = clamp(s.camera.x + (before.x - after.x), 0, GRID_W);
-    s.camera.y = clamp(s.camera.y + (before.y - after.y), 0, GRID_H);
+    s.camera.x = clamp(s.camera.x + (before.x - after.x), 0, worldWidthFor(s.worldType));
+    s.camera.y = clamp(s.camera.y + (before.y - after.y), 0, worldHeightFor(s.worldType));
   };
 
   const zoomBy = (factor: number) => {
@@ -3862,19 +3916,19 @@ export function App() {
     gameAudio.select();
   };
 
-  /** Zoom all the way out: the whole 160x160 world / factory in one view. */
+  /** Zoom all the way out: the whole world (160x160 classic, 112x112 cave) in one view. */
   const zoomFit = () => {
     const s = gameRef.current;
     const { w, h } = sizeRef.current;
-    s.camera.cell = clamp(Math.min(w, h) / (GRID_W + 4), MIN_CELL, MAX_CELL);
-    cameraTargetRef.current = { x: GRID_W / 2, y: GRID_H / 2 };
+    s.camera.cell = clamp(Math.min(w, h) / (worldWidthFor(s.worldType) + 4), MIN_CELL, MAX_CELL);
+    cameraTargetRef.current = { x: worldWidthFor(s.worldType) / 2, y: worldHeightFor(s.worldType) / 2 };
     gameAudio.select();
     saveSoon();
   };
 
   const s = gameRef.current;
   const power = powerInfo(s);
-  const mission = MISSIONS[s.missionIndex];
+  const mission = missionsForWorld(s.worldType)[s.missionIndex];
   const selected: Building | undefined = s.buildings.find((b) => b.id === selectedId);
   const optionsBuilding: Building | undefined = optionsFor
     ? s.buildings.find((b) => b.id === optionsFor.id)
@@ -3952,7 +4006,7 @@ export function App() {
     ? s.blueprints.find((b) => b.id === selectedBpId) ?? null
     : null;
   const night = isNight(s.dayTime);
-  const biome = BIOME_LABEL[biomeAt(clamp(Math.floor(s.camera.x), 0, GRID_W - 1), clamp(Math.floor(s.camera.y), 0, GRID_H - 1))];
+  const biome = BIOME_LABEL[biomeAt(clamp(Math.floor(s.camera.x), 0, worldWidthFor(s.worldType) - 1), clamp(Math.floor(s.camera.y), 0, worldHeightFor(s.worldType) - 1))];
 
   const insertFuelItem = (b: Building, item: ItemId, n: number, cap: number) => {
     const have = availableOf(s, item);
@@ -4013,14 +4067,14 @@ export function App() {
   };
 
   const doResearch = (id: string) => {
-    const def = RESEARCH.find((r) => r.id === id);
+    const def = researchDefFor(s.worldType, id);
     if (!def || hasResearch(s, id)) return;
     if (s.level < def.level) {
       showToast(`🔒 Alcance o nível ${def.level} primeiro (objetivo de entrega na tela Progresso).`);
       return;
     }
     if (def.requires && !hasResearch(s, def.requires)) {
-      showToast(`Pesquise ${RESEARCH.find((r) => r.id === def.requires)?.name} antes.`);
+      showToast(`Pesquise ${researchDefFor(s.worldType, def.requires)?.name} antes.`);
       return;
     }
     if (!canAfford(s, def.cost)) {
@@ -4618,8 +4672,8 @@ export function App() {
 
   /** Fresh world in the chosen mode (definitive for that world), keeping
    *  the player's interface preferences. */
-  const freshWorldKeepingPrefs = (seed = pendingSeedRef.current, creative = false) => {
-    const fresh = freshState(seed, creative);
+  const freshWorldKeepingPrefs = (seed = pendingSeedRef.current, creative = false, worldType: WorldType = "classic") => {
+    const fresh = freshState(seed, creative, worldType);
     fresh.tutorialSeen = true;
     fresh.camera.cell = window.innerWidth < 640 ? 28 : 42;
     fresh.soundOn = s.soundOn;
@@ -4633,7 +4687,7 @@ export function App() {
     fresh.dpadChosen = s.dpadChosen;
     fresh.showGrid = s.showGrid;
     fresh.hotbarMinimized = s.hotbarMinimized;
-    fresh.quickSlots = quickSlotsOf(s);
+    fresh.quickSlots = normalizeQuickSlots(s.quickSlots);
     fresh.missionMinimized = s.missionMinimized;
     fresh.mapMaximized = s.mapMaximized;
     fresh.robotEnabled = s.robotEnabled;
@@ -4643,7 +4697,7 @@ export function App() {
   };
 
   const adoptWorld = (world: GameState) => {
-    setWorldSeed(world.worldSeed, world.iceWorld);
+    setActiveWorld(world);
     gameRef.current = world;
     prodEventsRef.current = [];
     lastSampleRef.current = world.playSeconds;
@@ -4664,14 +4718,14 @@ export function App() {
   /** New world in a slot (default: the open slot, replacing it — callers
    *  confirm first, or pass an empty slot to keep every world), in the
    *  mode the player just chose: Normal or Criativo, definitive. */
-  const newWorld = (enter = false, slot = currentSlotRef.current, creative = false) => {
+  const newWorld = (enter = false, slot = currentSlotRef.current, creative = false, worldType: WorldType = "classic") => {
     deletedRef.current = false;
     setCurrentSlot(slot);
     void api.setCurrentSlot({ slot }).catch(() => {});
     resetMutation.mutate(slot);
     const seed = pendingSeedRef.current;
-    adoptWorld(freshWorldKeepingPrefs(seed, creative));
-    showToast(`🌱 Novo mundo ${creative ? "✦ criativo" : "🏭 normal"} criado no slot ${slot} (seed ${seed}).`);
+    adoptWorld(freshWorldKeepingPrefs(seed, creative, worldType));
+    showToast(`🌱 Novo mundo ${WORLD_TYPE_LABEL[worldType]} ${creative ? "✦ criativo" : "🏭 normal"} criado no slot ${slot} (seed ${seed}).`);
     rerollSeed(); // the next new world gets a fresh seed of its own
     setTitlePanel(null);
     setSaveExists(true);
@@ -4709,7 +4763,7 @@ export function App() {
       if (restored.freeMode && !restored.endingSeen) setOverlay("ending");
       gameAudio.unlock();
       gameAudio.select();
-      showToast(`💾 ${res.name ?? `Mundo ${slot}`} carregado (nível ${restored.level} · ${restored.creative ? "✦ criativo" : "🏭 normal"}).`);
+      showToast(`💾 ${res.name ?? `Mundo ${slot}`} carregado (${WORLD_TYPE_LABEL[restored.worldType]} · nível ${restored.level}/${maxLevelFor(restored.worldType)} · ${restored.creative ? "✦ criativo" : "🏭 normal"}).`);
       void refreshSlots();
     } catch {
       showToast("Não consegui carregar esse mundo agora — seu mundo atual está a salvo.");
@@ -4719,7 +4773,7 @@ export function App() {
   };
 
   /** Create a fresh world in an empty slot, keeping the current one saved. */
-  const createInSlot = async (slot: number, creative: boolean) => {
+  const createInSlot = async (slot: number, creative: boolean, worldType: WorldType) => {
     if (slotBusy) return;
     setSlotBusy(true);
     try {
@@ -4733,13 +4787,14 @@ export function App() {
       return;
     }
     setSlotBusy(false);
-    newWorld(true, slot, creative);
+    newWorld(true, slot, creative, worldType);
   };
 
   /** Open a new-world choice (mode + seed): nothing is created until the
    *  player picks Normal/Criativo and confirms; the mode is definitive. */
   const openNewWorldChoice = (slot: number, returnTo: null | "saves") => {
     setPendingCreative(null);
+    setPendingWorldType(null);
     setSeedDraft(String(pendingSeedRef.current));
     setNewWorldSlot(slot);
     setNewWorldReturn(returnTo);
@@ -4747,6 +4802,7 @@ export function App() {
   };
   const openConfirmNew = () => {
     setPendingCreative(null);
+    setPendingWorldType(null);
     setSeedDraft(String(pendingSeedRef.current));
   };
 
@@ -4905,7 +4961,7 @@ export function App() {
    *  world. Creation stays blocked until both are valid/chosen. */
   const seedValue = parseSeedDraft(seedDraft);
   const seedValid = seedValue !== null;
-  const canCreateWorld = seedValid && pendingCreative !== null;
+  const canCreateWorld = seedValid && pendingCreative !== null && pendingWorldType !== null;
   const seedRow = (
     <div className="w-full rounded-xl border border-white/12 bg-black/25 px-3 py-2.5">
       <label htmlFor="world-seed" className="text-[12.5px] font-bold text-white/75">
@@ -4964,6 +5020,50 @@ export function App() {
     </div>
   );
 
+  const biomePicker = (
+    <div role="group" aria-label="Bioma do novo mundo" className="flex flex-col gap-2">
+      <p className="text-[13px] font-bold text-white/85">Onde fica a sua fábrica?</p>
+      {([
+        {
+          type: "classic" as WorldType,
+          label: "🌳 Clássico",
+          aria: "Escolher bioma Clássico para o novo mundo",
+          desc: "O mundo de sempre: mapa gigante 160×160, níveis 1–7, da água ao vazio.",
+          selectedClass: "border-[#ffc93c] bg-[#3a3423]",
+          badgeClass: "bg-[#c9a227] text-black",
+        },
+        {
+          type: "cave" as WorldType,
+          label: "🕳 Cavernas",
+          aria: "Escolher bioma Cavernas para o novo mundo",
+          desc: "Expansão subterrânea: mapa 112×112 escuro e aconchegante, cristais brilhantes, poças de lava que geram 40 MW e aquecem as máquinas, rio subterrâneo e níveis 1–5 até o Coração Geotérmico.",
+          selectedClass: "border-[#67e8f9] bg-[#1d2b3a] shadow-[0_0_14px_rgba(103,232,249,0.35)]",
+          badgeClass: "bg-[#67e8f9] text-black",
+        },
+      ]).map((biome) => {
+        const selected = pendingWorldType === biome.type;
+        return (
+          <button
+            key={biome.type}
+            type="button"
+            aria-label={biome.aria}
+            aria-pressed={selected}
+            onClick={() => { gameAudio.unlock(); gameAudio.select(); setPendingWorldType(biome.type); }}
+            className={`rounded-xl border-2 px-3 py-2.5 text-left ${
+              selected ? biome.selectedClass : "border-white/15 bg-black/25 active:bg-black/40"
+            }`}
+          >
+            <span className="flex items-center justify-between gap-2 text-[15px] font-black">
+              {biome.label}
+              {selected && <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${biome.badgeClass}`}>escolhido ✓</span>}
+            </span>
+            <span className="mt-0.5 block text-[12.5px] font-normal leading-snug text-white/70">{biome.desc}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
   const modePicker = (
     <div role="group" aria-label="Modo do novo mundo" className="flex flex-col gap-2">
       <p className="text-[13px] font-bold text-white/85">Como você quer jogar neste mundo?</p>
@@ -4972,7 +5072,9 @@ export function App() {
           creative: false,
           label: "🏭 Normal",
           aria: "Escolher modo Normal para o novo mundo",
-          desc: "Custos, missões, pedidos e conquistas valem — caminho pelos 7 níveis até o final e o modo livre.",
+          desc: pendingWorldType === "cave"
+            ? "Custos, missões, pedidos e conquistas valem — caminho pelos 5 níveis das Cavernas até o Coração Geotérmico e o modo livre."
+            : "Custos, missões, pedidos e conquistas valem — caminho pelos 7 níveis até o final e o modo livre.",
         },
         {
           creative: true,
@@ -5004,13 +5106,15 @@ export function App() {
         );
       })}
       <p className="text-[12px] font-bold leading-snug text-[#ffd970]">
-        ⚠ A escolha é definitiva para este mundo: depois de criar, não dá para trocar o modo.
+        ⚠ As escolhas são definitivas para este mundo: depois de criar, não dá para trocar o bioma nem o modo.
       </p>
       {!canCreateWorld && (
         <p className="text-[12px] text-white/60">
           {!seedValid
             ? "Corrija a seed para continuar."
-            : "Escolha Normal ou Criativo para continuar."}
+            : pendingWorldType === null
+              ? "Escolha o bioma (Clássico ou Cavernas) para continuar."
+              : "Escolha Normal ou Criativo para continuar."}
         </p>
       )}
     </div>
@@ -5211,26 +5315,27 @@ export function App() {
           setUiTick((v) => v + 1);
         },
         "Linhas suaves com mestras douradas a cada 5 células, só com ferramenta de construir. Some no zoom amplo.")}
-      {settingRow("☀ Dia / noite", s.fixDay ? "dia fixo" : "ciclo ligado", s.fixDay,
-        s.fixDay ? "Ligar ciclo dia e noite" : "Fixar dia", toggleFixDay)}
+      {settingRow("☀ Dia / noite", s.worldType === "cave" ? "subterrâneo" : s.fixDay ? "dia fixo" : "ciclo ligado", s.fixDay,
+        s.fixDay ? "Ligar ciclo dia e noite" : "Fixar dia", toggleFixDay,
+        s.worldType === "cave" ? "Nas Cavernas é sempre escuro e aconchegante: cristais, lava e máquinas iluminam a fábrica." : undefined)}
       {settingRow("🌧 Clima suave", s.weatherOn ? "ligado" : "desligado", s.weatherOn,
         s.weatherOn ? "Desligar clima suave (chuva e vento)" : "Ligar clima suave (chuva e vento)",
         () => {
           s.weatherOn = !s.weatherOn;
           gameAudio.select();
-          showToast(s.weatherOn ? "🌧 Clima ligado: chuva leve e vento de vez em quando, só atmosfera." : "Clima desligado: céu sempre limpo.");
+          showToast(s.worldType === "cave" ? "🕳 Nas Cavernas não chove: o teto é de pedra. O clima vale no mundo Clássico." : s.weatherOn ? "🌧 Clima ligado: chuva leve e vento de vez em quando, só atmosfera." : "Clima desligado: céu sempre limpo.");
           saveSoon();
           setUiTick((v) => v + 1);
         },
-        "Chuva leve e vento ocasionais, só atmosfera — não muda a produção.")}
+        s.worldType === "cave" ? "Nas Cavernas não chove nem venta: o teto é de pedra. Vale no mundo Clássico." : "Chuva leve e vento ocasionais, só atmosfera — não muda a produção.")}
       {settingRow("🤖 Robôs ajudantes", s.robotEnabled ? "ligados" : "desligados", s.robotEnabled,
         s.robotEnabled ? "Desligar todos os robôs ajudantes" : "Ligar todos os robôs ajudantes", toggleRobot,
         s.creative
           ? `No criativo a equipe vem completa: os 3 robôs (${s.robots.length} na fábrica agora). Desligado, o robô volta pra base e estaciona. Dá pra desligar um por um abaixo.`
-          : `Um já vem com a fábrica, o 2º libera no nível 3 e o 3º no nível 6 (${s.robots.length} na fábrica agora). Desligado, o robô volta pra base e estaciona. Dá pra desligar um por um abaixo.`)}
+          : `Um já vem com a fábrica, o 2º libera no nível 3 e o 3º no nível ${s.worldType === "cave" ? 5 : 6} (${s.robots.length} na fábrica agora). Desligado, o robô volta pra base e estaciona. Dá pra desligar um por um abaixo.`)}
       {s.robots.map((robot, i) => {
         const on = robot.enabled !== false;
-        const unlock = ROBOT_UNLOCK_LEVELS[i];
+        const unlock = i === 2 && s.worldType === "cave" ? 5 : ROBOT_UNLOCK_LEVELS[i];
         return (
           <div key={robot.id} className="pl-4 [&>button]:w-full">
             {settingRow(
@@ -5248,20 +5353,20 @@ export function App() {
         role="status"
         aria-label={
           showTitle && !hasSave
-            ? "Modo do mundo: a escolher ao criar o mundo, Normal ou Criativo, definitivo"
-            : `Modo deste mundo: ${s.creative ? "Criativo" : "Normal"}, escolhido na criação e definitivo`
+            ? "Bioma e modo do mundo: a escolher ao criar o mundo, Clássico ou Cavernas e Normal ou Criativo, definitivos"
+            : `Bioma e modo deste mundo: ${WORLD_TYPE_LABEL[s.worldType]}, ${s.creative ? "Criativo" : "Normal"}, escolhidos na criação e definitivos`
         }
         className="rounded-lg border-2 border-black/65 bg-[#3a3f47] px-3 py-2.5 text-left text-[14px] font-bold"
       >
         <span className="flex items-center justify-between gap-3">
-          <span>{s.creative ? "✦" : "🏭"} Modo do mundo</span>
+          <span>{s.worldType === "cave" ? "🕳" : "🌳"} Bioma e modo do mundo</span>
           <span className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${s.creative ? "bg-[#c9a227] text-black" : "bg-black/40 text-white/70"}`}>
-            {showTitle && !hasSave ? "a escolher" : s.creative ? "Criativo" : "Normal"}
+            {showTitle && !hasSave ? "a escolher" : `${WORLD_TYPE_LABEL[s.worldType]} · ${s.creative ? "Criativo" : "Normal"}`}
           </span>
         </span>
         <span className="mt-0.5 block text-[12px] font-normal text-white/60">
           {showTitle && !hasSave
-            ? "Você escolhe Normal ou Criativo ao criar o mundo — e a escolha é definitiva para ele."
+            ? "Você escolhe o bioma (Clássico ou Cavernas) e o modo (Normal ou Criativo) ao criar o mundo — e as escolhas são definitivas para ele."
             : s.creative
               ? "Escolhido na criação e definitivo: construir e pesquisar grátis e liberado, estoque intocado; pedidos, missões, conquistas e o final pausados. Para jogar no normal, crie outro mundo em Saves."
               : "Escolhido na criação e definitivo: custos, missões, pedidos e conquistas valem, até o final e o modo livre. Para testar no criativo, crie outro mundo em Saves."}
@@ -5330,7 +5435,7 @@ export function App() {
   return (
     <div
       ref={rootRef}
-      className={`game-root flex flex-col bg-[#1c1f24] text-white ${
+      className={`game-root flex flex-col bg-[#1c1f24] text-white ${s.worldType === "cave" ? "cave-theme" : ""} ${
         expandedFallback ? "fixed inset-0 z-[70] h-[100dvh]" : "h-full"
       }`}
     >
@@ -5397,9 +5502,9 @@ export function App() {
         <div
           className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-black/60 bg-[#2b2f36]/95 px-2 py-1 font-mono text-[10.5px] leading-none text-white/70"
           role="status"
-          aria-label={`Nível ${s.level} de 7, ${levelDef(s.level).name}. Estoque para construir: ${availableOf(s, "ironPlate")} placas, ${availableOf(s, "copperWire")} fios, ${availableOf(s, "coal")} carvão`}
+          aria-label={`${WORLD_TYPE_LABEL[s.worldType]}, nível ${s.level} de ${maxLevelFor(s.worldType)}, ${levelDef(s.level, s.worldType).name}. Estoque para construir: ${availableOf(s, "ironPlate")} placas, ${availableOf(s, "copperWire")} fios, ${availableOf(s, "coal")} carvão`}
         >
-          <span className="rounded bg-[#c9a227] px-1.5 py-0.5 font-bold text-black">Nv {s.level}</span>
+          <span className="rounded bg-[#c9a227] px-1.5 py-0.5 font-bold text-black">Nv {s.level}/{maxLevelFor(s.worldType)}</span>
           <span className="flex items-center gap-2.5">
             <span><b className="text-[12.5px] text-white">{availableOf(s, "ironPlate")}</b> pl.</span>
             <span><b className="text-[12.5px] text-white">{availableOf(s, "copperWire")}</b> fio</span>
@@ -5409,15 +5514,21 @@ export function App() {
         {/* Mission box: ▼ Minimizar shrinks it to one thin line (step +
             title) so the map gains the hint's space; ▲ Maximizar brings
             the full hint back. The choice is remembered in the save, and
-            the thin line still updates when the mission advances. */}
+            the thin line still updates when the mission advances. The
+            world info (biome · level · mode, plus day/night and weather
+            in the classic world) lives at the bottom-right corner of
+            this box and only shows while it is expanded — nothing
+            floats over the map. */}
         <div
           className={`mt-1.5 rounded-md border border-black/60 bg-[#2b2f36]/95 px-2.5 ${s.missionMinimized ? "py-1" : "py-1.5"}`}
           role="status"
-          aria-label={mission ? `Missão atual: ${mission.title}. ${mission.hint}` : "Todas as missões cumpridas"}
+          aria-label={`${mission ? `Missão atual: ${mission.title}. ${mission.hint}` : "Todas as missões cumpridas"}${s.missionMinimized ? "" : s.worldType === "cave"
+            ? ` Cavernas · nível ${s.level} de 5, ${levelDef(s.level, s.worldType).name} · ${s.creative ? "modo criativo" : "modo normal"}.`
+            : ` ${night ? "Noite" : "Dia"} · ${biome} · nível ${s.level}, ${levelDef(s.level, s.worldType).name}${s.weatherOn && s.weather.kind === "rain" ? " · chuva leve" : s.weatherOn && s.weather.kind === "wind" ? " · vento" : ""} · ${s.creative ? "modo criativo" : "modo normal"}.`}`}
         >
           <div className="flex items-center gap-2">
             <span className="shrink-0 rounded bg-[#c9a227] px-1.5 py-0.5 font-mono text-[11px] font-bold text-black">
-              {mission ? `${s.missionIndex + 1}/${MISSIONS.length}` : "★"}
+              {mission ? `${s.missionIndex + 1}/${missionsForWorld(s.worldType).length}` : "★"}
             </span>
             <p className={`min-w-0 flex-1 font-bold leading-snug ${s.missionMinimized ? "truncate text-[12px]" : "text-[13px]"}`}>
               {mission ? mission.title : "Fábrica completa — continue expandindo!"}
@@ -5435,9 +5546,18 @@ export function App() {
             </button>
           </div>
           {!s.missionMinimized && (
-            <p className="mt-1 text-[11.5px] leading-snug text-white/65">
-              {mission ? mission.hint : "Explore os biomas, cole blueprints e veja a fábrica acesa à noite."}
-            </p>
+            <>
+              <p className="mt-1 text-[11.5px] leading-snug text-white/65">
+                {mission ? mission.hint : s.worldType === "cave" ? "Explore as Cavernas, cole blueprints e veja a fábrica brilhando entre os cristais." : "Explore os biomas, cole blueprints e veja a fábrica acesa à noite."}
+              </p>
+              {/* World info, bottom-right of the expanded mission box
+                  only (Richard, 2026-12-19): biome · level · mode. */}
+              <p className="mt-1 text-right text-[11px] font-bold leading-none text-white/80">
+                {s.worldType === "cave" ? <>🕳 Cavernas · Nv {s.level}/5</> : <>{night ? "☾" : "☀"} {biome} · Nv {s.level}</>}
+                {s.worldType !== "cave" && s.weatherOn && s.weather.kind === "rain" ? " · 🌧" : s.worldType !== "cave" && s.weatherOn && s.weather.kind === "wind" ? " · 🍃" : ""}
+                {s.creative ? <span className="text-[#ffd970]"> · ✦ Criativo</span> : <span className="text-white/55"> · Normal</span>}
+              </p>
+            </>
           )}
         </div>
       </header>
@@ -5534,21 +5654,11 @@ export function App() {
           </button>
         )}
 
-        <div
-          className={`ui-scale absolute right-2 top-2 rounded-lg border-2 border-black/65 bg-[#2b2f36]/92 px-2 py-1 text-[11px] font-bold shadow-lg ${s.mapMaximized || showTitle ? "hidden" : ""}`}
-          role="status"
-          aria-label={`${night ? "Noite" : "Dia"} · ${biome} · nível ${s.level}, ${levelDef(s.level).name}${s.weatherOn && s.weather.kind === "rain" ? " · chuva leve" : s.weatherOn && s.weather.kind === "wind" ? " · vento" : ""}${s.creative ? " · modo criativo ativo" : ""}`}
-        >
-          {night ? "☾" : "☀"} {biome} · Nv {s.level}
-          {s.weatherOn && s.weather.kind === "rain" ? " · 🌧" : s.weatherOn && s.weather.kind === "wind" ? " · 🍃" : ""}
-          {s.creative ? <span className="text-[#ffd970]"> · ✦ Criativo</span> : null}
-        </div>
-
         {overview && !selected && (
           <section
             role="status"
             aria-label={`Visão de números da fábrica inteira. Energia gerando ${Math.round(generationMw)} de ${Math.round(hudDemand)} megawatts de consumo, ${hudFree >= 0 ? `${Math.round(hudFree)} livres` : `faltando ${Math.round(-hudFree)}`}. Produção total ${overviewTotalRate} itens por minuto. Aproxime o zoom para voltar ao mapa e construir.`}
-            className="overview-panel ui-scale pointer-events-none absolute inset-x-2 bottom-2 z-20 rounded-xl border-2 border-black/70 bg-[#22262c]/92 px-3 py-2 shadow-xl sm:inset-x-auto sm:bottom-auto sm:right-2 sm:top-12 sm:w-[300px]"
+            className="overview-panel ui-scale pointer-events-none absolute inset-x-2 bottom-2 z-20 rounded-xl border-2 border-black/70 bg-[#22262c]/92 px-3 py-2 shadow-xl sm:inset-x-auto sm:bottom-auto sm:right-2 sm:top-2 sm:w-[300px]"
           >
             <div className="flex items-baseline justify-between gap-2">
               <h2 className="text-[13px] font-bold leading-tight">📊 Visão de números</h2>
@@ -5707,6 +5817,30 @@ export function App() {
               <button type="button" aria-label="Fechar painel" onClick={() => setSelected(null)} className="hud-btn shrink-0">✕</button>
             </div>
             <p className="mt-1 text-[12.5px] leading-snug text-white/75">{BUILDING_DESC[selected.kind]}</p>
+            {s.worldType === "cave" && heatAffects(selected.kind) && (() => {
+              const heat = buildingHeat(s, selected);
+              const pct = Math.round(heat.heat);
+              const factorText = heat.factor.toFixed(2).replace(".", ",");
+              const barColor = heat.heat < 35 ? "#38bdf8" : heat.heat < 45 ? "#22d3ee" : heat.heat < 65 ? "#facc15" : heat.heat < 85 ? "#fb923c" : "#f4511e";
+              return (
+                <div
+                  className="mt-2 rounded-lg border border-[#67e8f9]/35 bg-[#16202e] px-2.5 py-2"
+                  role="status"
+                  aria-label={`Medidor de calor: ${pct} de 100, máquina ${heat.label}, velocidade ${factorText} vezes. Perto de lava ou cristal da caverna ela aquece e trabalha mais rápido; longe, esfria e anda um pouco mais devagar.`}
+                >
+                  <p className="flex items-center justify-between gap-2 text-[12.5px] font-bold text-white/90">
+                    <span>🌡 Calor da máquina · {heat.label}</span>
+                    <span className="font-mono text-[#ffd970]">{pct}/100 · {factorText}×</span>
+                  </p>
+                  <div className="mt-1.5 h-2.5 overflow-hidden rounded bg-black/55" aria-hidden>
+                    <div className="h-full rounded transition-all" style={{ width: `${pct}%`, background: barColor }} />
+                  </div>
+                  <p className="mt-1 text-[11.5px] leading-snug text-white/60">
+                    Perto de lava ou cristal da caverna ela aquece e trabalha mais rápido; longe, esfria e anda um pouco mais devagar.
+                  </p>
+                </div>
+              );
+            })()}
             {(ROTATABLE_KINDS.includes(selected.kind) || COPYABLE_KINDS.includes(selected.kind) || hasSwitch(selected.kind)) && (
               <div className="mt-2.5 flex flex-wrap gap-2">
                 {hasSwitch(selected.kind) && (
@@ -5779,14 +5913,15 @@ export function App() {
               }
               return null;
             })()}
-            {(selected.kind === "hydroGenerator" || selected.kind === "generator" || selected.kind === "oilGenerator" || selected.kind === "fuelGenerator" || selected.kind === "nuclearReactor" || selected.kind === "fusionReactor" || selected.kind === "voidGenerator") && (() => {
+            {(selected.kind === "hydroGenerator" || selected.kind === "lavaGenerator" || selected.kind === "generator" || selected.kind === "oilGenerator" || selected.kind === "fuelGenerator" || selected.kind === "nuclearReactor" || selected.kind === "fusionReactor" || selected.kind === "voidGenerator") && (() => {
               const y = power.yieldByGenerator.get(selected.id);
               const mult = y?.multiplier ?? 1;
               const out = generatorOutputMw(s, selected) * mult;
               const max = generatorMw(selected.kind);
               const atSource = fluidGeneratorAtSource(selected);
               const reason = selected.off ? "desligado no interruptor — ligue no painel para voltar a gerar"
-                : selected.kind === "hydroGenerator" ? "sem água — coloque na margem/dentro do lago ou no poço, ou ligue canos de uma bomba"
+                : selected.kind === "lavaGenerator" ? "sem lava — coloque na margem ou dentro de uma poça de lava"
+                : selected.kind === "hydroGenerator" ? (s.worldType === "cave" ? "sem água — coloque na margem/dentro do rio subterrâneo, ou ligue canos de uma bomba" : "sem água — coloque na margem/dentro do lago ou no poço, ou ligue canos de uma bomba")
                 : selected.kind === "oilGenerator" ? "sem petróleo — coloque na margem/dentro do lago ou no poço, ou ligue canos de um extrator"
                 : selected.kind === "generator" ? "sem combustível (carvão) — a mineradora tira do nó e ele chega por esteira, pelo baú (robô leva) ou pelo botão + abaixo"
                 : selected.kind === "fuelGenerator" ? "sem combustível refinado — entregue por esteira, pelo baú (robô leva) ou pelo botão + abaixo"
@@ -5799,7 +5934,7 @@ export function App() {
               return (
                 <p className={`mt-1.5 font-mono text-[12.5px] font-bold ${out > 0 ? (mult < 1 ? "text-[#ffd970]" : "text-[#8fe388]") : "text-[#ff8589]"}`}>
                   {out > 0
-                    ? `⚡ Gerando agora: ${Math.round(out * 10) / 10} MW${mult < 1 ? ` de ${max} MW` : ""}${atSource ? (selected.kind === "hydroGenerator" ? " · captando direto da água" : " · captando direto do petróleo") : ""}${yieldNote}`
+                    ? `⚡ Gerando agora: ${Math.round(out * 10) / 10} MW${mult < 1 ? ` de ${max} MW` : ""}${atSource ? (selected.kind === "lavaGenerator" ? " · gerando direto do calor da lava" : selected.kind === "hydroGenerator" ? " · captando direto da água" : " · captando direto do petróleo") : ""}${yieldNote}`
                     : `Parado: 0 de ${Math.round(max * mult * 10) / 10} MW · ${reason}${yieldNote}`}
                 </p>
               );
@@ -5830,11 +5965,11 @@ export function App() {
                       Automática
                     </button>
                   )}
-                  {(selected.kind === "constructor" ? CONSTRUCTOR_RECIPES : selected.kind === "assembler" ? ASSEMBLER_RECIPES : selected.kind === "crusher" ? CRUSHER_RECIPES : selected.kind === "arcFurnace" ? ARC_FURNACE_RECIPES : selected.kind === "particleAccelerator" ? ACCELERATOR_RECIPES : ADVANCED_RECIPES)
+                  {recipesForWorld(selected.kind === "constructor" ? CONSTRUCTOR_RECIPES : selected.kind === "assembler" ? ASSEMBLER_RECIPES : selected.kind === "crusher" ? CRUSHER_RECIPES : selected.kind === "arcFurnace" ? ARC_FURNACE_RECIPES : selected.kind === "particleAccelerator" ? ACCELERATOR_RECIPES : ADVANCED_RECIPES, s.worldType)
                     .filter((r) => {
                       if (selected.recipe === r.out) return true; // never take a set recipe away
-                      const gate = RECIPE_GATE[r.out];
-                      if (gate && !hasResearch(s, gate)) return false;
+                      const gate = recipeGateFor(s.worldType, r.out);
+                      if (gate && !hasResearch(s, gate) && !s.creative && !s.freeMode) return false;
                       return true;
                     })
                     .map((r) => (
@@ -5852,21 +5987,25 @@ export function App() {
                     ))}
                 </div>
                 {selected.kind === "constructor" && !s.creative && (
-                  <p className="mt-1.5 text-[12px] text-[#ffd970]">Cabo, motor e estrutura pedem borracha do petróleo (pesquisa Petróleo).</p>
+                  <p className="mt-1.5 text-[12px] text-[#ffd970]">
+                    {s.worldType === "cave"
+                      ? "Nas Cavernas, plástico, borracha e polímero vêm da resina de cristal (pesquisa Resina de cristal, nível 3) — sem petróleo."
+                      : "Cabo, motor e estrutura pedem borracha do petróleo (pesquisa Petróleo)."}
+                  </p>
                 )}
               </div>
             )}
             {selected.kind === "furnace" && (
-              <p className="mt-1.5 font-mono text-[12.5px]">Receitas automáticas: minério → lingote (3s) · 2 quartzos → silício (4s) · bauxita → alumínio (3s) · pó → lingote (2s) · areia → vidro · consome 3 MW</p>
+              <p className="mt-1.5 font-mono text-[12.5px]">Receitas automáticas: minério → lingote (3s) · 2 quartzos → silício (4s) · bauxita → alumínio (3s) · pó → lingote (2s) · areia → vidro{s.worldType === "cave" ? " · 2 obsidianas → vidro temperado (5s)" : ""} · consome 3 MW</p>
             )}
             {selected.kind === "refinery" && (
               <div className="mt-2">
-                <p className="text-[12.5px] font-bold text-white/85">Produto (fluido no tanque interno: {selected.oil.toFixed(1)} de {selected.fluid === "water" ? "água" : "petróleo"}) · consome 12 MW:</p>
+                <p className="text-[12.5px] font-bold text-white/85">{s.worldType === "cave" ? "Produto das Cavernas: ácido do enxofre com a água do rio" : "Produto"} (fluido no tanque interno: {selected.oil.toFixed(1)} de {selected.fluid === "water" ? "água" : "petróleo"}) · consome 12 MW:</p>
                 <div className="mt-1 flex flex-wrap gap-1.5">
-                  {REFINERY_RECIPES.filter((r) => {
+                  {recipesForWorld(REFINERY_RECIPES, s.worldType).filter((r) => {
                     if ((selected.recipe ?? "plastic") === r.out) return true;
-                    const gate = RECIPE_GATE[r.out];
-                    return !gate || hasResearch(s, gate);
+                    const gate = recipeGateFor(s.worldType, r.out);
+                    return !gate || hasResearch(s, gate) || s.creative || s.freeMode;
                   }).map((r) => (
                     <button
                       key={r.out}
@@ -5901,7 +6040,7 @@ export function App() {
                       ? `⚠ Captando ${fluidLabel} para o reservatório, mas sem saída: encoste um cano nela (o cano pode passar sobre o lago) até um tanque ou máquina.`
                       : selected.oil >= 20
                         ? `⚠ Reservatório cheio: a saída está entupida — confira o cano/tanque de destino.`
-                        : `💧 Captando ${fluidLabel} do lago e empurrando pelo cano.`;
+                        : `💧 Captando ${fluidLabel} ${s.worldType === "cave" && selected.kind === "waterPump" ? "do rio subterrâneo" : "do lago"} e empurrando pelo cano.`;
               return (
                 <p className={`mt-1.5 font-mono text-[12.5px] font-bold ${status.startsWith("💧") ? "text-[#8fe388]" : "text-[#ffd970]"}`}>
                   {status} Reservatório: {selected.oil.toFixed(1)}/20.
@@ -6806,7 +6945,7 @@ export function App() {
              quadrado no canto direito, mesmo estilo de antes (borda
              amarela, ▲), sem texto largo apertando os ícones. Toque
              usa, segurar também troca o slot. */
-          <div className="hotbar-anim mx-auto flex max-w-xl items-center gap-1 rounded-lg border-2 border-black/70 bg-[#22262c]/97 px-1 py-1 shadow-xl lg:max-w-2xl">
+          <div className="hotbar-anim cave-hotbar mx-auto flex max-w-xl items-center gap-1 rounded-lg border-2 border-black/70 bg-[#22262c]/97 px-1 py-1 shadow-xl lg:max-w-2xl">
             <div className="grid min-w-0 flex-1 grid-cols-8 gap-[3px] sm:grid-cols-9" role="group" aria-label="Slots rápidos de construção">
               {(() => {
                 const slots = quickSlotsOf(s).slice(0, visibleQuickCount);
@@ -6966,9 +7105,10 @@ export function App() {
                 .join(" ");
               return normalizeSearch(`${labelOf(id)} ${shortOf(id)} ${cats}`).includes(query);
             };
-            const items = query
+            const items = (query
               ? [...QUICK_SLOT_CHOICES, ...extraIds].filter(matches)
-              : tabTools;
+              : tabTools
+            ).filter((id) => toolAllowedInWorld(s.worldType, id));
             const target = Math.min(quickSlotIndex, visibleQuickCount - 1);
             const barSlots = quickSlotsOf(s).slice(0, visibleQuickCount);
             const primaryItemId =
@@ -7257,7 +7397,7 @@ export function App() {
             );
           })()
         ) : (
-        <div className="hotbar-anim relative mx-auto max-w-xl rounded-xl border-2 border-black/70 bg-[#22262c]/97 px-1.5 pb-1.5 pt-[26px] shadow-xl lg:max-w-2xl">
+        <div className="hotbar-anim cave-hotbar relative mx-auto max-w-xl rounded-xl border-2 border-black/70 bg-[#22262c]/97 px-1.5 pb-1.5 pt-[26px] shadow-xl lg:max-w-2xl">
           <button
             type="button"
             aria-label="Minimizar menu de máquinas"
@@ -7284,8 +7424,8 @@ export function App() {
               </button>
             ))}
           </div>
-          <div className={`grid gap-1 ${(() => { const n = CATEGORIES.find((c) => c.id === category)?.tools.length ?? 0; return n > 10 ? "grid-cols-6" : n > 7 ? "grid-cols-5" : "grid-cols-7"; })()}`}>
-            {(CATEGORIES.find((c) => c.id === category)?.tools ?? []).map((id) => {
+          <div className={`grid gap-1 ${(() => { const n = (CATEGORIES.find((c) => c.id === category)?.tools ?? []).filter((id) => toolAllowedInWorld(s.worldType, id)).length; return n > 10 ? "grid-cols-6" : n > 7 ? "grid-cols-5" : "grid-cols-7"; })()}`}>
+            {(CATEGORIES.find((c) => c.id === category)?.tools ?? []).filter((id) => toolAllowedInWorld(s.worldType, id)).map((id) => {
               const isExtraAction = ["blueprint", "sound", "daynight", "help", "progress", "orders", "achievements", "dpad", "report", "robot"].includes(id);
               const lock = isExtraAction ? null : toolLock(s, id);
               const active =
@@ -7297,7 +7437,7 @@ export function App() {
                 (id === "daynight" && s.fixDay);
               const cost = toolCost(id);
               const label = isExtraAction
-                ? ({ progress: "Progresso e pesquisas, níveis 1 a 7", report: "Relatório da fábrica: redes, produção e gargalos", robot: s.robotEnabled ? `Robôs ajudantes ligados (${s.robots.length}), toque para desligar todos` : "Robôs ajudantes desligados, toque para ligar", orders: "Entregas", achievements: "Conquistas", dpad: s.showDpad ? "D-pad ligado, toque para desligar" : "D-pad desligado, toque para ligar", sound: s.soundOn ? "Som ligado" : "Som desligado", daynight: s.fixDay ? "Dia fixo" : "Dia e noite", blueprint: "Blueprints", help: "Ajuda" } as Record<string, string>)[id] ?? extraLabel(id)
+                ? ({ progress: `Progresso e pesquisas, níveis 1 a ${maxLevelFor(s.worldType)}`, report: "Relatório da fábrica: redes, produção e gargalos", robot: s.robotEnabled ? `Robôs ajudantes ligados (${s.robots.length}), toque para desligar todos` : "Robôs ajudantes desligados, toque para ligar", orders: "Entregas", achievements: "Conquistas", dpad: s.showDpad ? "D-pad ligado, toque para desligar" : "D-pad desligado, toque para ligar", sound: s.soundOn ? "Som ligado" : "Som desligado", daynight: s.fixDay ? "Dia fixo" : "Dia e noite", blueprint: "Blueprints", help: "Ajuda" } as Record<string, string>)[id] ?? extraLabel(id)
                 : TOOL_META[id]?.label ?? id;
               return (
                 <button
@@ -7333,8 +7473,9 @@ export function App() {
       {quickEditSlot !== null && (() => {
         const slots = quickSlotsOf(s);
         const current = slots[quickEditSlot] ?? "move";
-        const unlocked = QUICK_SLOT_CHOICES.filter((id) => !toolLock(s, id));
-        const lockedCount = QUICK_SLOT_CHOICES.length - unlocked.length;
+        const allowedChoices = QUICK_SLOT_CHOICES.filter((id) => toolAllowedInWorld(s.worldType, id));
+        const unlocked = allowedChoices.filter((id) => !toolLock(s, id));
+        const lockedCount = allowedChoices.length - unlocked.length;
         return (
           <Overlay label="Editar slots rápidos" onClose={() => setQuickEditSlot(null)}>
             <h2 className="text-xl font-bold">
@@ -7427,15 +7568,16 @@ export function App() {
       {tutorialStep !== null && (
         <Overlay label="Tutorial">
           {(() => {
-            const step = TUTORIAL[tutorialStep] ?? TUTORIAL[0]!;
+            const tutorial = s.worldType === "cave" ? TUTORIAL_CAVE : TUTORIAL;
+            const step = tutorial[tutorialStep] ?? tutorial[0]!;
             return (
               <>
-                <p className="font-mono text-[12px] text-white/55">Passo {tutorialStep + 1} de {TUTORIAL.length}</p>
+                <p className="font-mono text-[12px] text-white/55">Passo {tutorialStep + 1} de {tutorial.length}</p>
                 <h2 className="mt-1 text-xl font-bold">{step.title}</h2>
                 <p className="mt-2 text-[14.5px] leading-relaxed text-white/85">{step.body}</p>
                 <div className="mt-4 flex gap-2">
                   <button type="button" aria-label="Pular tutorial" onClick={finishTutorial} className="action-btn flex-1">Pular</button>
-                  {tutorialStep < TUTORIAL.length - 1 ? (
+                  {tutorialStep < tutorial.length - 1 ? (
                     <button type="button" aria-label="Próximo passo do tutorial" onClick={() => setTutorialStep(tutorialStep + 1)} className="action-btn flex-1 !bg-[#c9a227] !text-black">Próximo</button>
                   ) : (
                     <button type="button" aria-label="Começar a jogar" onClick={finishTutorial} className="action-btn flex-1 !bg-[#c9a227] !text-black">Começar a construir!</button>
@@ -7475,9 +7617,9 @@ export function App() {
             <button type="button" aria-label="Abrir painel de produção" onClick={() => setOverlay("production")} className="action-btn !py-3 text-left">Produção e gráfico</button>
             <button type="button" aria-label="Abrir blueprints" onClick={() => setOverlay("blueprints")} className="action-btn !py-3 text-left">Blueprints ({s.blueprints.length})</button>
             <button type="button" aria-label="Buscar máquina no mapa" onClick={() => setOverlay("search")} className="action-btn !py-3 text-left">🔎 Buscar máquina — ir até ela no mapa</button>
-            <button type="button" aria-label="Abrir progresso e pesquisas" onClick={() => setOverlay("progress")} className="action-btn !py-3 text-left">Progresso — nível {s.level}/7 · {s.creative ? "✦ criativo, pesquisas liberadas" : `pesquisas ${s.research.length}/${RESEARCH.length}`}{s.freeMode ? " · 🌟 modo livre" : ""}</button>
+            <button type="button" aria-label="Abrir progresso e pesquisas" onClick={() => setOverlay("progress")} className="action-btn !py-3 text-left">Progresso — {WORLD_TYPE_LABEL[s.worldType]} · nível {s.level}/{maxLevelFor(s.worldType)} · {s.creative ? "✦ criativo, pesquisas liberadas" : `pesquisas ${researchForWorld(s.worldType).filter((r) => s.research.includes(r.id)).length}/${researchForWorld(s.worldType).length}`}{s.freeMode ? " · 🌟 modo livre" : ""}</button>
             <button type="button" aria-label="Abrir pedidos de entrega" onClick={() => setOverlay("orders")} className="action-btn !py-3 text-left">Entregas — pedido: {s.delivery.need} {ITEM_SHORT[s.delivery.item]} ({s.delivery.delivered}/{s.delivery.need})</button>
-            <button type="button" aria-label="Abrir conquistas" onClick={() => setOverlay("achievements")} className="action-btn !py-3 text-left">Conquistas ({s.achievements.length}/{ACHIEVEMENTS.length})</button>
+            <button type="button" aria-label="Abrir conquistas" onClick={() => setOverlay("achievements")} className="action-btn !py-3 text-left">Conquistas ({achievementsForWorld(s.worldType).filter((a) => s.achievements.includes(a.id)).length}/{achievementsForWorld(s.worldType).length})</button>
             <button type="button" aria-label="Abrir relatório da fábrica" onClick={() => setOverlay("report")} className="action-btn !py-3 text-left">Relatório da fábrica — redes e gargalos</button>
             <button type="button" aria-label="Abrir ajuda" onClick={() => { setHelpFromTitle(false); setOverlay("help"); }} className="action-btn !py-3 text-left">Ajuda — como jogar</button>
             <button type="button" aria-label="Abrir manual de máquinas, itens e minérios" onClick={() => { setHelpFromTitle(false); setOverlay("manual"); }} className="action-btn !py-3 text-left">📖 Manual — máquinas, itens e minérios</button>
@@ -7506,6 +7648,7 @@ export function App() {
             ou apague o atual e recomece nele. Os outros mundos nunca são tocados.
           </p>
           <div className="mt-3 flex flex-col gap-3">
+            {biomePicker}
             {modePicker}
             {seedRow}
           </div>
@@ -7516,11 +7659,11 @@ export function App() {
                 aria-label="Novo mundo em slot vazio, mantendo o atual"
                 disabled={!canCreateWorld || slotBusy}
                 onClick={() => {
-                  if (pendingCreative === null || !seedValid) return;
+                  if (pendingCreative === null || pendingWorldType === null || !seedValid) return;
                   const empty = Array.from({ length: MAX_SLOTS }, (_, i) => i + 1).find(
                     (slot) => !slots.some((entry) => entry.slot === slot),
                   );
-                  if (empty) void createInSlot(empty, pendingCreative);
+                  if (empty) void createInSlot(empty, pendingCreative, pendingWorldType);
                 }}
                 className="action-btn !bg-[#c9a227] !py-3 !text-black disabled:opacity-40"
               >
@@ -7531,7 +7674,7 @@ export function App() {
               type="button"
               aria-label="Apagar o mundo atual e recomeçar nele"
               disabled={!canCreateWorld}
-              onClick={() => { if (pendingCreative !== null && seedValid) newWorld(false, currentSlotRef.current, pendingCreative); }}
+              onClick={() => { if (pendingCreative !== null && pendingWorldType !== null && seedValid) newWorld(false, currentSlotRef.current, pendingCreative, pendingWorldType); }}
               className="action-btn !bg-[#e5484d] !py-3 !text-white disabled:opacity-40"
             >
               Apagar o atual e recomeçar
@@ -7710,7 +7853,7 @@ export function App() {
 
       {overlay === "progress" && (
         <Overlay label="Progresso e pesquisas" onClose={() => setOverlay(null)}>
-          <h2 className="text-xl font-bold">Progresso · nível {s.level} de 7</h2>
+          <h2 className="text-xl font-bold">Progresso · {WORLD_TYPE_LABEL[s.worldType]} · nível {s.level} de {maxLevelFor(s.worldType)}</h2>
           <p className="mt-1 text-[13.5px] leading-relaxed text-white/75">
             A grade de evolução: cada nível traz uma energia nova, recursos e máquinas.
             Entregue o objetivo do nível atual no Terminal de entregas para destravar o próximo — sem prazo e sem punição.
@@ -7736,9 +7879,9 @@ export function App() {
             </div>
           )}
           <div className="mt-3 max-h-[62vh] space-y-2 overflow-y-auto pr-1">
-            {LEVELS.map((lv) => {
+            {levelsForWorld(s.worldType).map((lv) => {
               const isCurrent = lv.level === s.level;
-              const isDone = lv.level < s.level || (lv.level === 7 && s.coresDelivered > 0);
+              const isDone = lv.level < s.level || (lv.level === maxLevelFor(s.worldType) && s.coresDelivered > 0);
               const locked = lv.level > s.level;
               const objective = lv.objective ?? {};
               const afford = canAfford(s, objective);
@@ -7766,14 +7909,14 @@ export function App() {
                         {" "}· recompensa {costText(lv.reward)}
                       </span>
                     )}
-                    {lv.level === 7 && s.coresDelivered > 0 && (
-                      <span className="font-mono font-normal text-white/65"> · núcleos entregues: {s.coresDelivered} (modo livre)</span>
+                    {lv.level === maxLevelFor(s.worldType) && s.coresDelivered > 0 && (
+                      <span className="font-mono font-normal text-white/65"> · {s.worldType === "cave" ? "corações geotérmicos" : "núcleos"} entregues: {s.coresDelivered} (modo livre)</span>
                     )}
                   </p>
                   {isCurrent && !s.creative && (
                     <button
                       type="button"
-                      aria-label={lv.level >= 7 ? "Entregar o Núcleo da Fábrica" : `Entregar objetivo e subir para o nível ${lv.level + 1}`}
+                      aria-label={lv.level >= maxLevelFor(s.worldType) ? (s.worldType === "cave" ? "Entregar o Coração Geotérmico" : "Entregar o Núcleo da Fábrica") : `Entregar objetivo e subir para o nível ${lv.level + 1}`}
                       disabled={!afford || !hasTerminal}
                       onClick={() => {
                         const robotsBefore = robotLimit(s);
@@ -7781,11 +7924,11 @@ export function App() {
                         if (result === "advanced") {
                           gameAudio.levelUp();
                           const newRobot = robotLimit(s) > robotsBefore;
-                          showToast(`🎉 Nível ${s.level} desbloqueado: ${levelDef(s.level).name}!${newRobot ? ` 🤖 Novo robô ajudante liberado (${robotLimit(s)} na equipe)!` : ""}`, newRobot ? 5200 : undefined);
+                          showToast(`🎉 Nível ${s.level} desbloqueado: ${levelDef(s.level, s.worldType).name}!${newRobot ? ` 🤖 Novo robô ajudante liberado (${robotLimit(s)} na equipe)!` : ""}`, newRobot ? 5200 : undefined);
                         } else if (result === "core") {
                           gameAudio.levelUp();
                           if (!s.endingSeen) setOverlay("ending");
-                          else showToast("🌟 Núcleo da Fábrica entregue! Modo livre: tudo liberado, pedidos infinitos.");
+                          else showToast(s.worldType === "cave" ? "🌟 Coração Geotérmico entregue! Modo livre: tudo liberado, pedidos infinitos." : "🌟 Núcleo da Fábrica entregue! Modo livre: tudo liberado, pedidos infinitos.");
                         } else if (result === "creative") {
                           showToast("Objetivos de nível ficam pausados neste mundo criativo.");
                         } else if (result === "no-terminal") {
@@ -7802,13 +7945,13 @@ export function App() {
                       {!hasTerminal
                         ? "Falta o Terminal de entregas (aba Máquinas)"
                         : afford
-                          ? lv.level >= 7 ? "Entregar o Núcleo da Fábrica" : `Entregar e subir para o nível ${lv.level + 1}`
+                          ? lv.level >= maxLevelFor(s.worldType) ? (s.worldType === "cave" ? "Entregar o Coração Geotérmico" : "Entregar o Núcleo da Fábrica") : `Entregar e subir para o nível ${lv.level + 1}`
                           : `Falta: ${costText(missingCost(s, objective))}`}
                     </button>
                   )}
                   {/* pesquisas deste nível */}
                   <div className="mt-2 space-y-1.5">
-                    {RESEARCH.filter((r) => r.level === lv.level).map((r) => {
+                    {researchForWorld(s.worldType).filter((r) => r.level === lv.level).map((r) => {
                       const done = hasResearch(s, r.id);
                       const prereqOk = !r.requires || hasResearch(s, r.requires);
                       const levelOk = s.level >= r.level;
@@ -7822,7 +7965,7 @@ export function App() {
                               <span className="font-mono text-[11.5px] text-white/70">
                                 Custo: {costText(r.cost)}
                                 {!levelOk ? ` · requer nível ${r.level}` : ""}
-                                {levelOk && !prereqOk ? ` · requer ${RESEARCH.find((o) => o.id === r.requires)?.name}` : ""}
+                                {levelOk && !prereqOk ? ` · requer ${researchDefFor(s.worldType, r.requires ?? "")?.name}` : ""}
                                 {levelOk && prereqOk && !canPay ? ` · falta ${costText(missingCost(s, r.cost))}` : ""}
                               </span>
                               <button
@@ -7855,9 +7998,9 @@ export function App() {
           ["🛤 Esteiras", s.belts.length.toLocaleString("pt-BR")],
           ["📦 Itens produzidos", totalProduced.toLocaleString("pt-BR")],
           ["🚚 Pedidos completos", s.deliveriesDone.toLocaleString("pt-BR")],
-          ["🔬 Pesquisas", `${s.research.length}/${RESEARCH.length}`],
-          ["🏆 Conquistas", `${s.achievements.length}/${ACHIEVEMENTS.length}`],
-          ["🌟 Núcleos entregues", s.coresDelivered.toLocaleString("pt-BR")],
+          ["🔬 Pesquisas", `${researchForWorld(s.worldType).filter((r) => s.research.includes(r.id)).length}/${researchForWorld(s.worldType).length}`],
+          ["🏆 Conquistas", `${achievementsForWorld(s.worldType).filter((a) => s.achievements.includes(a.id)).length}/${achievementsForWorld(s.worldType).length}`],
+          [s.worldType === "cave" ? "🌋 Corações entregues" : "🌟 Núcleos entregues", s.coresDelivered.toLocaleString("pt-BR")],
         ];
         return (
           <Overlay label="Obrigado por jogar BoxFactory" onClose={closeEnding}>
@@ -7865,8 +8008,13 @@ export function App() {
               <p aria-hidden className="text-[44px] leading-none">🌟</p>
               <h2 className="mt-2 text-[26px] font-black leading-tight text-[#ffd970]">Obrigado por jogar!</h2>
               <p className="mx-auto mt-2 max-w-sm text-[14.5px] leading-relaxed text-white/85">
-                Você subiu os 7 níveis — da água ao vazio —, ligou o acelerador de partículas,
-                forjou antimatéria e entregou o <b>Núcleo da Fábrica</b>. Todos os objetivos completos. 🎉
+                {s.worldType === "cave" ? (
+                  <>Você subiu os 5 níveis das Cavernas — do calor da lava aos cristais —, acendeu a
+                  fábrica no escuro e entregou o <b>Coração Geotérmico</b>. Todos os objetivos completos. 🎉</>
+                ) : (
+                  <>Você subiu os 7 níveis — da água ao vazio —, ligou o acelerador de partículas,
+                  forjou antimatéria e entregou o <b>Núcleo da Fábrica</b>. Todos os objetivos completos. 🎉</>
+                )}
               </p>
               <p className="mx-auto mt-2 max-w-sm text-[14px] leading-relaxed text-white/75">
                 Agora é <b className="text-[#ffd970]">modo livre</b>: <b>todas as construções e pesquisas liberadas</b>,
@@ -7930,9 +8078,9 @@ export function App() {
       {overlay === "achievements" && (
         <Overlay label="Conquistas" onClose={() => setOverlay(null)}>
           <h2 className="text-xl font-bold">Conquistas</h2>
-          <p className="mt-1 text-[13.5px] text-white/75">{s.achievements.length} de {ACHIEVEMENTS.length} — coleção relaxante, sem pressa.</p>
+          <p className="mt-1 text-[13.5px] text-white/75">{achievementsForWorld(s.worldType).filter((a) => s.achievements.includes(a.id)).length} de {achievementsForWorld(s.worldType).length} — coleção relaxante, sem pressa.</p>
           <div className="mt-3 max-h-[56vh] space-y-2 overflow-y-auto pr-1">
-            {ACHIEVEMENTS.map((a) => {
+            {achievementsForWorld(s.worldType).map((a) => {
               const done = s.achievements.includes(a.id);
               const [cur, goal] = a.progress(s);
               return (
@@ -8064,7 +8212,7 @@ export function App() {
                 <p className="mt-1 text-[13px] leading-relaxed text-white/70">
                   {s.robots.length} de {robotLimit(s)} na fábrica · {s.robotDeliveries} entrega(s) feita(s) ·{" "}
                   {s.robotEnabled ? "ligados: levam combustível a geradores famintos e esvaziam máquinas cheias para o baú/silo mais próximo." : "desligados (aba Extra ou menu para ligar)."}
-                  {s.level < 3 ? " O 2º robô libera no nível 3 e o 3º no nível 6." : s.level < 6 ? " O 3º robô libera no nível 6." : ""}
+                  {s.level < 3 ? ` O 2º robô libera no nível 3 e o 3º no nível ${s.worldType === "cave" ? 5 : 6}.` : s.level < (s.worldType === "cave" ? 5 : 6) ? ` O 3º robô libera no nível ${s.worldType === "cave" ? 5 : 6}.` : ""}
                 </p>
               </section>
 
@@ -8073,9 +8221,11 @@ export function App() {
                 <p className="mt-1 text-[13px] leading-relaxed text-white/70">
                   {s.rails.length} trilho(s) · {s.buildings.filter((b) => b.kind === "trainStation").length} estação(ões) · {s.trains.length} trem(ns)
                   {s.trains.length ? ` (${s.trains.filter((tr) => tr.speed > 0).length} andando)` : ""} ·{" "}
-                  {s.weatherOn
-                    ? s.weather.kind === "rain" ? "chuva leve agora" : s.weather.kind === "wind" ? "vento agora" : "céu limpo agora"
-                    : "clima desligado nas configurações"}
+                  {s.worldType === "cave"
+                    ? "subterrâneo: sem chuva nem vento, só o brilho dos cristais e da lava"
+                    : s.weatherOn
+                      ? s.weather.kind === "rain" ? "chuva leve agora" : s.weather.kind === "wind" ? "vento agora" : "céu limpo agora"
+                      : "clima desligado nas configurações"}
                   . Pesquisa Ferrovia (nível 4) libera trilho, estação e trem.
                 </p>
               </section>
@@ -8100,9 +8250,11 @@ export function App() {
             <section aria-label="O objetivo">
               <h3 className="text-[15px] font-bold text-[#ffd970]">🎯 O objetivo</h3>
               <p className="mt-1.5">
-                Monte uma fábrica que se alimenta sozinha e suba os <b>7 níveis de energia</b>, da Água ao Vazio.
+                Monte uma fábrica que se alimenta sozinha e suba os níveis de energia do seu bioma:
+                no <b>Clássico</b>, 7 níveis da Água ao Vazio até o Núcleo da Fábrica; nas <b>Cavernas</b>,
+                5 níveis do calor da lava até o Coração Geotérmico.
                 As missões no topo guiam o caminho; cada nível pede uma entrega no Terminal.
-                No fim fica o Núcleo da Fábrica — depois dele, tela de agradecimento e modo livre com tudo liberado.
+                Depois do item final, tela de agradecimento e modo livre com tudo liberado.
               </p>
             </section>
 
@@ -8193,6 +8345,24 @@ export function App() {
               </p>
             </section>
 
+            <section aria-label="Cavernas">
+              <h3 className="text-[15px] font-bold text-[#67e8f9]">🕳 Cavernas</h3>
+              <p className="mt-1.5">
+                A expansão subterrânea: mapa <b>112×112</b> (metade da área do Clássico), escuro e
+                aconchegante, com <b>cristais brilhantes</b>, <b>poças de lava</b>, <b>rio subterrâneo</b>,
+                cogumelos que brilham e estalactites. As mecânicas são as mesmas — esteiras, canos,
+                hotbar e interface — com temática própria e hotbar com brilho de cristal.
+                Nível máximo <b>5</b>: o Clássico continua o maior, com 7.
+              </p>
+              <ul className="mt-1.5 list-disc space-y-1 pl-5">
+                <li><b>Gerador de lava (geotérmico): 40 MW</b> na margem ou dentro da poça de lava, sem combustível (pesquisa <b>Calor da lava</b>, nível 1). O rio subterrâneo dá o gerador a água de 15 MW e o carvão entra no nível 2 (30 MW). Como todo gerador, do 4º do mesmo tipo em diante rende menos.</li>
+                <li><b>Medidor de calor</b> embutido nas máquinas de produção (painel + selinho no mapa): longe de tudo ela fica <b>fria (20/100, 0,80×)</b>; perto de <b>cristal da caverna</b> aquece até <b>72 (1,20×)</b>; encostada na <b>lava</b>, <b>muito quente (100, 1,35×)</b>. Morna (45) é o ritmo normal de 1,00×. Monte a linha perto do brilho para produzir mais rápido, sem punição brusca longe dele.</li>
+                <li><b>Sem petróleo:</b> plástico, borracha e polímero vêm da <b>resina de cristal</b> (cristal da caverna + carvão, nível 3); a refinaria faz <b>ácido</b> com enxofre e a água do rio. <b>Obsidiana</b> perto das lavas distantes vira vidro temperado na fornalha (nível 5).</li>
+                <li>Os 5 níveis: <b>1 Calor da lava</b> (20 placas) → <b>2 Cristais e carvão</b> (12 engrenagens) → <b>3 Resina de cristal</b> (6 circuitos) → <b>4 Ouro, aço e baterias</b> (4 circuitos avançados) → <b>5 Coração Geotérmico</b>: entregue 1 Coração (2 ligas de titânio + 6 cristais da caverna + 4 obsidianas + 2 baterias, na montadora) e abra o modo livre.</li>
+                <li>Parede de pedra não aceita construção e na lava só entra o gerador de lava — esteira e cano contornam. O 3º robô ajudante libera no nível 5.</li>
+              </ul>
+            </section>
+
             <section aria-label="Transporte">
               <h3 className="text-[15px] font-bold text-[#ffd970]">🚚 Transporte</h3>
               <ul className="mt-1.5 list-disc space-y-1 pl-5">
@@ -8209,7 +8379,7 @@ export function App() {
             <section aria-label="Robôs e relatório">
               <h3 className="text-[15px] font-bold text-[#ffd970]">🤖 Robôs e relatório</h3>
               <p className="mt-1.5">
-                Um robozinho ajuda desde o início (+1 no nível 3, +1 no nível 6): leva combustível a
+                Um robozinho ajuda desde o início (+1 no nível 3, +1 no nível 6 — nas Cavernas, no nível 5): leva combustível a
                 geradores famintos e esvazia máquinas cheias. Liga e desliga na aba Extra ou nas configurações.
               </p>
               <p className="mt-1.5">
@@ -8242,17 +8412,18 @@ export function App() {
               <h3 className="text-[15px] font-bold text-[#ffd970]">💾 Mundos e modo criativo</h3>
               <p className="mt-1.5">
                 O jogo salva sozinho. Na tela inicial, <b>Saves</b> guarda até 6 mundos separados —
-                criar, carregar, renomear e apagar (sempre com confirmação), cada um com seu modo e sua seed.
+                criar, carregar, renomear e apagar (sempre com confirmação), cada um com seu bioma, seu modo e sua seed.
                 Cada mundo novo é gerado pela <b>seed</b>: digite um número de 1 a 999999 para recriar
-                um mundo que você já viu (mesma seed = mesmo mundo), ou sorteie outra no <b>🎲 Outro mundo</b>.
+                um mundo que você já viu (mesma seed + mesmo bioma = mesmo mundo), ou sorteie outra no <b>🎲 Outro mundo</b>.
                 Recursos de nível maior ficam mais longe de onde você nasce.
               </p>
               <p className="mt-1.5">
-                Ao criar um mundo você escolhe <b>🏭 Normal</b> ou <b>✦ Criativo</b> — e a escolha é
-                <b> definitiva</b> para aquele mundo, sem trocar depois. No normal valem custos, missões,
+                Ao criar um mundo você escolhe o bioma (<b>🌳 Clássico</b> ou <b>🕳 Cavernas</b>) e o modo
+                (<b>🏭 Normal</b> ou <b>✦ Criativo</b>) — e as escolhas são
+                <b> definitivas</b> para aquele mundo, sem trocar depois. Mundos antigos são Clássico. No normal valem custos, missões,
                 pedidos e conquistas até o final e o modo livre. No criativo, construções e pesquisas
                 ficam liberadas e grátis, com pedidos, missões, conquistas e o final pausados.
-                As <b>Configurações</b> (menu ☰) mostram o modo do mundo e têm o botão
+                As <b>Configurações</b> (menu ☰) mostram o bioma e o modo do mundo e têm o botão
                 <b> Voltar à tela inicial</b>, que salva antes de sair.
               </p>
             </section>
@@ -8660,7 +8831,7 @@ export function App() {
                   <button type="button" aria-label="Fechar saves" onClick={() => setTitlePanel(null)} className="hud-btn">✕</button>
                 </div>
                 <p className="mt-1 text-[12.5px] leading-snug text-white/65">
-                  Cada slot é um mundo separado, salvo sozinho, com seu modo (Normal/Criativo, definitivo) e sua seed.
+                  Cada slot é um mundo separado, salvo sozinho, com seu bioma (Clássico/Cavernas), seu modo (Normal/Criativo) — os dois definitivos — e sua seed.
                   Trocar de mundo salva o atual antes — nada se perde.
                 </p>
                 <div className="mt-3 flex max-h-[58vh] flex-col gap-2 overflow-y-auto pr-1">
@@ -8685,6 +8856,7 @@ export function App() {
                       );
                     }
                     const level = isCurrent ? s.level : info?.level ?? 1;
+                    const worldType: WorldType = isCurrent ? s.worldType : info?.worldType ?? "classic";
                     const creative = isCurrent ? s.creative : info?.creative ?? false;
                     const buildings = isCurrent ? s.buildings.length : info?.buildings ?? 0;
                     const playSeconds = isCurrent ? s.playSeconds : info?.playSeconds ?? 0;
@@ -8693,8 +8865,11 @@ export function App() {
                         key={slot}
                         className={`rounded-xl border-2 p-3 ${isCurrent ? "border-[#ffc93c]/70 bg-[#3a3423]" : "border-white/12 bg-black/25"}`}
                       >
-                        <p className="flex items-center gap-2 text-[15px] font-bold">
-                          <span className="min-w-0 truncate">{name}</span>
+                        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] font-bold">
+                          <span className="min-w-[7rem] flex-1 truncate">{name}</span>
+                          <span className={`shrink-0 rounded px-1.5 py-px text-[10.5px] font-bold ${worldType === "cave" ? "bg-[#67e8f9] text-black" : "bg-white/15 text-white/75"}`}>
+                            {worldType === "cave" ? "🕳 Cavernas" : "🌳 Clássico"}
+                          </span>
                           <span className={`shrink-0 rounded px-1.5 py-px text-[10.5px] font-bold ${creative ? "bg-[#c9a227] text-black" : "bg-white/15 text-white/75"}`}>
                             {creative ? "✦ Criativo" : "🏭 Normal"}
                           </span>
@@ -8704,11 +8879,11 @@ export function App() {
                           <span className="ml-auto shrink-0 font-mono text-[11px] font-normal text-white/55">slot {slot}</span>
                         </p>
                         <p className="mt-0.5 font-mono text-[12px] leading-relaxed text-white/70">
-                          Nível {level} de 7 · {levelDef(level).name} · {buildings} construções
+                          Nível {level} de {maxLevelFor(worldType)} · {levelDef(level, worldType).name} · {buildings} construções
                           <br />
                           {(isCurrent ? s.worldSeed : info?.worldSeed ?? 0) > 0
                             ? <>seed {isCurrent ? s.worldSeed : info?.worldSeed} · </>
-                            : <>mundo clássico · </>}
+                            : <>mapa clássico original · </>}
                           Tempo de jogo: {formatPlayTime(playSeconds)}
                           {(isCurrent ? lastSavedAt ?? info?.updatedAt : info?.updatedAt) ? (
                             <> · salvo em {formatSavedAt((isCurrent ? lastSavedAt ?? info?.updatedAt : info?.updatedAt) as string)}</>
@@ -8805,7 +8980,8 @@ export function App() {
                   crie o novo mundo num slot vazio, ou apague o atual e recomece nele.
                 </p>
                 <div className="mt-3 flex flex-col gap-3">
-                  {modePicker}
+                  {biomePicker}
+            {modePicker}
                   {seedRow}
                 </div>
                 <div className="mt-4 flex flex-col gap-2">
@@ -8815,11 +8991,11 @@ export function App() {
                       aria-label="Novo mundo em slot vazio, mantendo o atual"
                       disabled={!canCreateWorld || slotBusy}
                       onClick={() => {
-                        if (pendingCreative === null || !seedValid) return;
+                        if (pendingCreative === null || pendingWorldType === null || !seedValid) return;
                         const empty = Array.from({ length: MAX_SLOTS }, (_, i) => i + 1).find(
                           (slot) => !slots.some((entry) => entry.slot === slot),
                         );
-                        if (empty) void createInSlot(empty, pendingCreative);
+                        if (empty) void createInSlot(empty, pendingCreative, pendingWorldType);
                       }}
                       className="w-full rounded-xl border-2 border-black/70 bg-[#c9a227] px-4 py-3 text-[15px] font-black text-black active:translate-y-0.5 disabled:opacity-40"
                     >
@@ -8831,10 +9007,10 @@ export function App() {
                     aria-label="Apagar o mundo atual e recomeçar nele"
                     disabled={!canCreateWorld}
                     onClick={() => {
-                      if (pendingCreative === null || !seedValid) return;
+                      if (pendingCreative === null || pendingWorldType === null || !seedValid) return;
                       gameAudio.unlock();
                       gameAudio.select();
-                      newWorld(true, currentSlotRef.current, pendingCreative);
+                      newWorld(true, currentSlotRef.current, pendingCreative, pendingWorldType);
                     }}
                     className="action-btn w-full !bg-[#e5484d] !py-3 !text-white disabled:opacity-40"
                   >
@@ -8846,9 +9022,9 @@ export function App() {
             </div>
           )}
 
-          {/* painel: novo mundo — escolha de modo (definitiva) + seed */}
+          {/* painel: novo mundo — escolha de bioma + modo (definitivos) + seed */}
           {titlePanel === "newWorld" && newWorldSlot !== null && (
-            <div data-pad-scope className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Novo mundo: escolher modo e seed">
+            <div data-pad-scope className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/65 p-4" role="dialog" aria-label="Novo mundo: escolher bioma, modo e seed">
               <div className="ui-scale my-auto w-full max-w-sm rounded-2xl border-2 border-black/80 bg-[#2b2f36] p-4 text-left shadow-2xl lg:max-w-md">
                 <div className="flex items-center justify-between">
                   <h2 className="text-lg font-bold">🌱 Novo mundo</h2>
@@ -8865,30 +9041,33 @@ export function App() {
                   {newWorldReturn === "saves"
                     ? `O novo mundo nasce no slot ${newWorldSlot}; os outros mundos continuam salvos.`
                     : "Sua primeira fábrica nasce aqui."}{" "}
-                  Escolha o modo e a seed antes de começar.
+                  Escolha o bioma, o modo e a seed antes de começar.
                 </p>
                 <div className="mt-3 flex flex-col gap-3">
-                  {modePicker}
+                  {biomePicker}
+            {modePicker}
                   {seedRow}
                 </div>
                 <div className="mt-4 flex flex-col gap-2">
                   <button
                     type="button"
                     aria-label={
-                      pendingCreative === null
-                        ? "Criar mundo: escolha Normal ou Criativo primeiro"
-                        : `Criar mundo ${pendingCreative ? "criativo" : "normal"} com a seed ${seedDraft} e começar`
+                      pendingWorldType === null
+                        ? "Criar mundo: escolha o bioma Clássico ou Cavernas primeiro"
+                        : pendingCreative === null
+                          ? "Criar mundo: escolha Normal ou Criativo primeiro"
+                          : `Criar mundo ${WORLD_TYPE_LABEL[pendingWorldType]} ${pendingCreative ? "criativo" : "normal"} com a seed ${seedDraft} e começar`
                     }
                     disabled={!canCreateWorld || slotBusy}
                     data-pad-primary
                     onClick={() => {
-                      if (pendingCreative === null || !seedValid) return;
+                      if (pendingCreative === null || pendingWorldType === null || !seedValid) return;
                       gameAudio.unlock();
                       gameAudio.select();
                       if (newWorldSlot === currentSlotRef.current && !hasSave) {
-                        newWorld(true, newWorldSlot, pendingCreative);
+                        newWorld(true, newWorldSlot, pendingCreative, pendingWorldType);
                       } else {
-                        void createInSlot(newWorldSlot, pendingCreative);
+                        void createInSlot(newWorldSlot, pendingCreative, pendingWorldType);
                       }
                     }}
                     className="w-full rounded-xl border-2 border-black/70 bg-[#c9a227] px-4 py-3.5 text-[16px] font-black text-black shadow-[0_4px_0_rgba(0,0,0,0.6)] active:translate-y-0.5 disabled:opacity-40"

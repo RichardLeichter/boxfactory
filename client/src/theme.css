@@ -340,3 +340,53 @@ html[data-tab-hidden="1"] .logo-furnace-glow {
 @media (min-width: 1700px) {
   .ui-scale { zoom: 1.2; }
 }
+
+/* Expansão Cavernas: temática própria (ardósia violeta + brilho de
+   cristal ciano, calor de lava com moderação). Só vale com a classe
+   .cave-theme na raiz (mundo Cavernas); o Clássico não muda nada.
+   Tamanhos, safe areas e contraste ficam os mesmos. */
+.game-root.cave-theme {
+  background: #141826;
+}
+.cave-theme .hud-btn,
+.cave-theme .zoom-btn {
+  border-color: rgba(103, 232, 249, 0.35);
+  background: #232a3d;
+}
+.cave-theme .hud-btn:active,
+.cave-theme .zoom-btn:active {
+  background: #2e3850;
+}
+.cave-theme .action-btn {
+  border-color: rgba(103, 232, 249, 0.28);
+  background: #2b3348;
+}
+.cave-theme .action-btn:active {
+  background: #36415c;
+}
+/* Hotbar shine: borda de cristal, brilho interno no topo e halo ciano
+   discreto, com um fio quente de lava embaixo. */
+.cave-theme .cave-hotbar {
+  border-color: rgba(103, 232, 249, 0.55);
+  background: linear-gradient(180deg, #262f47 0%, #1a2033 55%, #171c2b 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(165, 243, 252, 0.35),
+    inset 0 -2px 0 rgba(249, 115, 22, 0.35),
+    0 0 14px rgba(103, 232, 249, 0.22),
+    0 10px 24px rgba(0, 0, 0, 0.55);
+}
+.cave-theme .cave-hotbar button {
+  box-shadow:
+    inset 0 1px 0 rgba(165, 243, 252, 0.18),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.45);
+}
+/* Seleção nos painéis: cristal ciano em vez do amarelo clássico. */
+.cave-theme .select-btn[aria-pressed="true"] {
+  border-color: rgba(0, 0, 0, 0.65);
+  background: #67e8f9;
+  color: #082f3a;
+  box-shadow: 0 0 10px rgba(103, 232, 249, 0.45);
+}
+.cave-theme .select-btn[aria-pressed="true"] .select-sub {
+  color: rgba(8, 47, 58, 0.7);
+}
