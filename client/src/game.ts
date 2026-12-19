@@ -697,6 +697,20 @@ export const GENERATOR_KINDS: BuildingKind[] = [
 export function isGeneratorKind(kind: BuildingKind): boolean {
   return GENERATOR_KINDS.includes(kind);
 }
+/** Kinds with a panel power switch: every production machine and
+ *  every generator (solar included). Logistics/storage/network
+ *  pieces (belts, splitter/merger, chest/silo/central, batteries,
+ *  poles, drone pad, train station) have no switch — they draw no
+ *  production power and stopping them is removing the piece. */
+export const SWITCHABLE_KINDS: BuildingKind[] = [
+  "miner", "furnace", "constructor", "crusher", "refinery",
+  "arcFurnace", "assembler", "advancedAssembler", "particleAccelerator",
+  "extractor", "waterPump",
+  ...GENERATOR_KINDS,
+];
+export function hasSwitch(kind: BuildingKind): boolean {
+  return SWITCHABLE_KINDS.includes(kind);
+}
 /** Cable endpoints: poles, generators and energy storage. */
 export function isPowerNode(kind: BuildingKind): boolean {
   return kind === "powerPole" || kind === "bigPowerPole" || isStorageKind(kind) || isGeneratorKind(kind);
@@ -724,6 +738,7 @@ export function generatorMw(kind: BuildingKind): number {
  *  burn next tick (keeps HUD/report stable between burn cycles/paused).
  *  A hydro/oil generator standing at its lake or well is always fed. */
 export function generatorGenerating(b: Building): boolean {
+  if (b.off) return false; // switched off: generates nothing, burns nothing
   if (b.kind === "solarPanel") return true; // output shaped by the sun, below
   if (b.burnLeft > 0) return true;
   if (b.kind === "hydroGenerator" || b.kind === "oilGenerator")
@@ -744,6 +759,7 @@ export function solarFactor(s: GameState): number {
 /** MW this generator would feed its network right now at full yield,
  *  before the diminishing-returns rule below scales it. */
 export function generatorOutputMw(s: GameState, b: Building): number {
+  if (b.off) return 0;
   if (b.kind === "solarPanel") return SOLAR_PEAK_MW * solarFactor(s);
   return generatorGenerating(b) ? generatorMw(b.kind) : 0;
 }
@@ -931,6 +947,7 @@ export function moduleDemandFactor(b: Building): number {
  *  extractors use their own tier table; modules and the hungry waste
  *  reprocessing recipe adjust the result). */
 export function consumerDemand(b: Building): number {
+  if (b.off) return 0; // switched off: draws nothing from the network
   const module = moduleDemandFactor(b);
   if (isExtractorKind(b.kind)) return extractorMw(b.kind, b.level) * module;
   if (b.kind === "assembler" && (b.recipe === "reprocessedIsotope" || b.crafting === "reprocessedIsotope")) {
@@ -1055,6 +1072,12 @@ export interface Building {
       silo. Undefined/false in old saves = off, so no existing central
       starts draining its stock onto a belt by surprise. */
   centralOutput?: boolean;
+  /** power switch (panel): true = switched off — produces nothing,
+      draws/generates 0 MW, pulls no items, buffers kept exactly as
+      they were; switching back on resumes where it stopped.
+      Undefined/false in old saves = on, as always. Only production
+      machines and generators have the switch (hasSwitch). */
+  off?: boolean;
 }
 
 export interface Belt {
@@ -1205,6 +1228,8 @@ export interface BlueprintBuilding {
   trainMode?: "load" | "unload";
   droneChannel?: string;
   centralOutput?: boolean;
+  /** power switch state copied with the building; absent = on */
+  off?: boolean;
 }
 export interface BlueprintBelt {
   dx: number;
@@ -1949,6 +1974,13 @@ export function canExtractOilAt(x: number, y: number): boolean {
  *  the shore of its lake, or on/beside its classic well. Standing there
  *  it generates on its own — pipes are only for building far from the
  *  water/oil (pump/extractor + tank). */
+/** An extractor/pump standing on its real source (lake, shore or
+ *  classic well). Off the source it captures nothing. */
+export function extractorAtSource(b: Building): boolean {
+  if (b.kind === "waterPump") return canPumpWaterAt(b.x, b.y);
+  if (b.kind === "extractor") return canExtractOilAt(b.x, b.y);
+  return false;
+}
 export function fluidGeneratorAtSource(b: Building): boolean {
   if (b.kind === "hydroGenerator")
     return canPumpWaterAt(b.x, b.y) || adjacentToTerrain(b.x, b.y, "waterWell");
@@ -1957,11 +1989,22 @@ export function fluidGeneratorAtSource(b: Building): boolean {
   return false;
 }
 /** Direction from a shore building toward its lake (for the intake pipe),
- *  or null when it stands in the lake / has no lake neighbour. */
-export function lakeDirAt(x: number, y: number, kind: "water" | "oilLake"): Dir | null {
+ *  or null when it has no lake neighbour. A lake cell already occupied by
+ *  another building/pipe never counts: each pump/extractor/generator
+ *  drinks from the lake itself, never through its neighbour — two pumps
+ *  side by side in the water must not draw (or read as) a pipe joining
+ *  one to the other, so the intake aims at a free lake cell instead. */
+export function lakeDirAt(
+  x: number,
+  y: number,
+  kind: "water" | "oilLake",
+  occupied?: (x: number, y: number) => boolean,
+): Dir | null {
   for (let d = 0; d < 4; d++) {
     const [dx, dy] = DIR_VEC[d] ?? [0, 0];
-    if (terrainAt(x + dx, y + dy) === kind) return d as Dir;
+    if (terrainAt(x + dx, y + dy) !== kind) continue;
+    if (occupied?.(x + dx, y + dy)) continue;
+    return d as Dir;
   }
   return null;
 }
@@ -2146,8 +2189,11 @@ export const RECIPE_GATE: Partial<Record<ItemId, string>> = {
   moduleEfficiency: "modules",
   reprocessedIsotope: "reprocessing",
 };
-/** Constructor recipes that need progression level 2 (carvão era). */
-export const LEVEL2_RECIPES: ItemId[] = ["reinforcedPlate"];
+/** Reinforced plate is a level-1 constructor recipe: mission 8 asks
+ *  for it before any level-up, so it must never sit behind a level
+ *  gate (it did once — the recipe vanished from the panel and the
+ *  mission could not be completed). No constructor recipe is
+ *  level-gated; later ones gate on research (RECIPE_GATE). */
 
 export function recipeText(r: Recipe): string {
   const ins = Object.entries(r.inputs)
@@ -2268,8 +2314,8 @@ export interface LevelDef {
   reward: Cost;
 }
 export const LEVELS: LevelDef[] = [
-  { level: 1, name: "Água", energy: "Gerador a água · 15 MW", resources: "Ferro, cobre, carvão e água (lago azul)", machines: "Mineradora (2 MW), fornalha (3 MW), construtora (4 MW) · poste e cabo · placa, fio, parafuso, engrenagem · esteira N1 (1 item/s)", objective: { ironPlate: 20 }, objectiveText: "Entregue 20 placas de ferro no Terminal de entregas", reward: { copperWire: 20, coal: 20, gear: 6 } },
-  { level: 2, name: "Carvão", energy: "Gerador a carvão · 30 MW", resources: "Nós ricos e puros longe da base · quartzo a uma viagem curta (silício)", machines: "Esteira N2 (2,5 itens/s), divisor, misturador, elevador de carga, central de estoque, drone em pares · placa reforçada · triturador, combustível sólido e silício (pesquisas)", objective: { gear: 12 }, objectiveText: "Entregue 12 engrenagens", reward: { ironPlate: 40, copperWire: 30 } },
+  { level: 1, name: "Água", energy: "Gerador a água · 15 MW", resources: "Ferro, cobre, carvão e água (lago azul)", machines: "Mineradora (2 MW), fornalha (3 MW), construtora (4 MW) · poste e cabo · placa, fio, parafuso, engrenagem e placa reforçada · esteira N1 (1 item/s)", objective: { ironPlate: 20 }, objectiveText: "Entregue 20 placas de ferro no Terminal de entregas", reward: { copperWire: 20, coal: 20, gear: 6 } },
+  { level: 2, name: "Carvão", energy: "Gerador a carvão · 30 MW", resources: "Nós ricos e puros longe da base · quartzo a uma viagem curta (silício)", machines: "Esteira N2 (2,5 itens/s), divisor, misturador, elevador de carga, central de estoque, drone em pares · triturador, combustível sólido e silício (pesquisas)", objective: { gear: 12 }, objectiveText: "Entregue 12 engrenagens", reward: { ironPlate: 40, copperWire: 30 } },
   { level: 3, name: "Óleo", energy: "Gerador a óleo · 50 MW · solar até 25 MW", resources: "Petróleo → plástico (+enxofre), borracha e polímero · areia → vidro · enxofre + água → ácido · bauxita → alumínio", machines: "Extrator/bomba (8 MW), canos, tanque, refinaria (12 MW) · cabo isolado, motor elétrico, estrutura modular e circuito com silício · painel solar, tecido e ácido (pesquisas) · mineradora/extrator/bomba N2", objective: { circuit: 6 }, objectiveText: "Entregue 6 circuitos", reward: { plastic: 10, ironPlate: 40, silicon: 8 } },
   { level: 4, name: "Combustível, ouro e lítio", energy: "Gerador a combustível refinado · 90 MW · bateria N1 500 MJ", resources: "Ouro → lingote · lingotes + carvão → aço e ímã · lítio longe da base", machines: "Esteira N3 de alumínio (5 itens/s), máquinas N2, módulos overclock/eficiência, poste grande, bateria N1, ferrovia e fornalha de arco (22 MW) · circuito avançado", objective: { advancedCircuit: 4 }, objectiveText: "Entregue 4 circuitos avançados", reward: { crystal: 6, goldIngot: 6, copperWire: 40 } },
   { level: 5, name: "Nuclear", energy: "Reator nuclear · 250 MW · bateria N2 2.500 MJ", resources: "Titânio → liga com alumínio · urânio raro → célula · resíduo → isótopo reprocessado · gelo longe (neve)", machines: "Montadora (18 MW; 120 MW reprocessando): microprocessador, bateria de lítio, célula de urânio · bateria N2 e depósito de resíduo · mineradora/extrator/bomba N3", objective: { titaniumAlloy: 6 }, objectiveText: "Entregue 6 ligas de titânio", reward: { advancedCircuit: 6, crystal: 8 } },
@@ -2865,6 +2911,7 @@ export function canPlaceFloor(s: GameState, x: number, y: number): boolean {
  * which matters for splitter (only from behind) and merger (not from front).
  */
 export function accepts(b: Building, item: ItemId, fromDir?: Dir): boolean {
+  if (b.off) return false; // switched off: pulls no items (belt/chest wait)
   switch (b.kind) {
     case "furnace":
       return (item === "ironOre" || item === "copperOre" || item === "goldOre" || item === "titaniumOre" || item === "bauxite" || item === "quartz" || item === "orePowder" || item === "sand") && totalOf(b.input) < 20;
@@ -3233,6 +3280,7 @@ export function captureBlueprint(
     kind: b.kind, dx: b.x - minX, dy: b.y - minY, dir: b.dir, recipe: b.recipe,
     module: b.module ?? null, trainMode: b.trainMode, droneChannel: b.droneChannel,
     centralOutput: b.centralOutput,
+    off: b.off,
   }));
   const belts = s.belts
     .filter((b) => b.x >= minX && b.x <= maxX && b.y >= minY && b.y <= maxY)
@@ -3461,6 +3509,7 @@ export function pasteBlueprint(s: GameState, bp: Blueprint, ox: number, oy: numb
     if (b.trainMode) nb.trainMode = b.trainMode;
     if (b.droneChannel) nb.droneChannel = b.droneChannel;
     if (b.centralOutput !== undefined) nb.centralOutput = b.centralOutput;
+    if (b.off !== undefined) nb.off = b.off;
     s.buildings.push(nb);
     placedByAnchor.set(key(b.dx, b.dy), nb.id);
   }
@@ -4362,6 +4411,8 @@ export interface MachineConfig {
   trainMode?: "load" | "unload";
   droneChannel?: string;
   centralOutput?: boolean;
+  /** power switch state travels with the copied adjustments */
+  off?: boolean;
 }
 
 export function copyMachineConfig(b: Building): MachineConfig {
@@ -4372,6 +4423,7 @@ export function copyMachineConfig(b: Building): MachineConfig {
     trainMode: b.trainMode,
     droneChannel: b.droneChannel,
     centralOutput: b.centralOutput,
+    off: hasSwitch(b.kind) ? Boolean(b.off) : undefined,
   };
 }
 
@@ -4384,6 +4436,7 @@ export function machineConfigText(c: MachineConfig): string {
   if (c.trainMode) parts.push(c.trainMode === "unload" ? "descarga" : "carga");
   if (c.droneChannel) parts.push(`par ${c.droneChannel}`);
   if (c.centralOutput !== undefined) parts.push(c.centralOutput ? "saída ligada" : "saída desligada");
+  if (c.off !== undefined) parts.push(c.off ? "desligada" : "ligada");
   return parts.length ? parts.join(" · ") : "ajustes padrão";
 }
 
@@ -4405,6 +4458,7 @@ export function applyMachineConfig(
   if (c.trainMode) target.trainMode = c.trainMode;
   if (c.droneChannel) target.droneChannel = c.droneChannel;
   if (c.centralOutput !== undefined) target.centralOutput = c.centralOutput;
+  if (c.off !== undefined && hasSwitch(target.kind)) target.off = c.off;
   return { ok: true, reason: "" };
 }
 
@@ -4537,7 +4591,7 @@ export const MISSIONS: Mission[] = [
   },
   {
     title: "Fabrique 1 placa reforçada",
-    hint: "Receita nova na Construtora: 2 placas + 6 parafusos em 4s. Use um Misturador para juntar as duas linhas numa entrada só.",
+    hint: "Receita na Construtora: 2 placas + 6 parafusos em 4s. Toque na Construtora, escolha Placa reforçada e mande placas e parafusos por esteiras para ela (um baú ligado por esteira também alimenta a máquina).",
     reward: { reinforcedPlate: 2, copperWire: 15 },
     check: (s) => (s.produced.reinforcedPlate ?? 0) >= 1,
   },
@@ -4932,6 +4986,20 @@ export function deserialize(raw: string | null): GameState | null {
       // central output starts off in old worlds (opt-in in the panel),
       // so no existing central drains onto a belt by surprise
       if (b.kind === "storageTerminal") b.centralOutput = b.centralOutput === true;
+      // power switch: absent in old saves = on; only switchable kinds keep it
+      b.off = hasSwitch(b.kind) && b.off === true ? true : undefined;
+      // negative buffers came from the old selected-recipe bug
+      // (machine consuming ingredients it did not have): clamp the
+      // debt to zero, keep every real item exactly as saved
+      for (const rec of [b.input, b.output, b.storage]) {
+        for (const k of Object.keys(rec)) {
+          const v = rec[k as ItemId] ?? 0;
+          if (!(v > 0)) delete rec[k as ItemId];
+        }
+      }
+      if (!(b.fuel > 0)) b.fuel = 0;
+      if (!(b.oil > 0)) b.oil = 0;
+      if (!(b.charge > 0)) b.charge = 0;
     }
     // Antimatter moved to the particle accelerator: an advanced
     // assembler set to (or mid-craft of) antimatter keeps everything —

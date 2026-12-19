@@ -487,23 +487,102 @@ const BELT_ACCEPTING: ReadonlySet<string> = new Set([
  *  Returns null for straight/junction cells. Shared by the detailed
  *  belt drawing and by item positioning, so items ride the same bend
  *  the player sees. Coordinates are cell units from the top-left. */
-export function beltCurve(
+/** Sides of a belt cell that items ENTER from: neighbouring belts
+ *  pointing into it, plus a neighbouring building that pushes items
+ *  into it — a machine out of its arrow (splitter also sideways), a
+ *  silo/central/unload station out of its arrow side, or a chest on
+ *  any side the belt does not point back into (the chest feeds the
+ *  belt, unless another belt already feeds the cell: a line merely
+ *  passing beside a chest is not glued to it). This is what makes a
+ *  ONE-block belt between a machine and a turning line bend and
+ *  show its mouth on the machine instead of drawing straight past
+ *  it. Returns entry side vectors (from the belt cell toward the
+ *  feeder). */
+export function beltEntrySides(
   beltMap: Map<number, Belt>,
   belt: Belt,
-): { entry: [number, number]; exit: [number, number] } | null {
-  const [dx, dy] = DIR_VEC[belt.dir] ?? [1, 0];
-  let entry: [number, number] | null = null;
-  let inputs = 0;
+  buildingCells?: Map<number, Building>,
+): Array<[number, number]> {
+  const sides: Array<[number, number]> = [];
+  let beltInputs = 0;
   for (let d = 0; d < 4; d++) {
     const [vx, vy] = DIR_VEC[d] ?? [0, 0];
     const nb = beltMap.get(nkey(belt.x - vx, belt.y - vy));
     if (nb && nb.dir === d) {
-      inputs += 1;
-      if (vx === dx && vy === dy) return null; // straight input: main line
-      entry = [-vx, -vy];
+      beltInputs += 1;
+      sides.push([-vx, -vy]);
     }
   }
-  if (inputs !== 1 || !entry) return null;
+  if (buildingCells) {
+    const [dx, dy] = DIR_VEC[belt.dir] ?? [1, 0];
+    for (let d = 0; d < 4; d++) {
+      const [vx, vy] = DIR_VEC[d] ?? [0, 0];
+      const nx = belt.x + vx;
+      const ny = belt.y + vy;
+      const b = buildingCells.get(nkey(nx, ny));
+      if (!b) continue;
+      // the building the belt exits INTO is its destination, even
+      // when that side is also the machine's output side
+      if (vx === dx && vy === dy) continue;
+      if (sides.some(([sx, sy]) => sx === vx && sy === vy)) continue;
+      const [bx, by] = DIR_VEC[b.dir] ?? [1, 0];
+      let feeds = false;
+      switch (b.kind) {
+        case "chest":
+          // belt leaves the chest (does not point back into it) and
+          // no belt line already feeds this cell
+          feeds = beltInputs === 0 && !(dx === vx && dy === vy);
+          break;
+        case "miner":
+        case "furnace":
+        case "constructor":
+        case "assembler":
+        case "advancedAssembler":
+        case "particleAccelerator":
+        case "crusher":
+        case "arcFurnace":
+        case "refinery":
+        case "merger":
+        case "dronePad":
+          feeds = bx === -vx && by === -vy;
+          break;
+        case "splitter":
+          feeds = (bx === -vx && by === -vy) || (by === -vx && -bx === -vy) || (-by === -vx && bx === -vy);
+          break;
+        case "silo": {
+          const sx = b.dir === 0 ? b.x + 2 : b.dir === 2 ? b.x - 1 : b.x;
+          const sy = b.dir === 1 ? b.y + 2 : b.dir === 3 ? b.y - 1 : b.y;
+          feeds = sx === belt.x && sy === belt.y;
+          break;
+        }
+        case "storageTerminal":
+          feeds = Boolean(b.centralOutput) && b.x + bx === belt.x && b.y + by === belt.y;
+          break;
+        case "trainStation":
+          feeds = b.trainMode === "unload" && b.x + bx === belt.x && b.y + by === belt.y;
+          break;
+        default:
+          feeds = false;
+      }
+      if (feeds) sides.push([vx, vy]);
+    }
+  }
+  return sides;
+}
+
+export function beltCurve(
+  beltMap: Map<number, Belt>,
+  belt: Belt,
+  buildingCells?: Map<number, Building>,
+): { entry: [number, number]; exit: [number, number] } | null {
+  const [dx, dy] = DIR_VEC[belt.dir] ?? [1, 0];
+  const entries = beltEntrySides(beltMap, belt, buildingCells);
+  if (entries.length !== 1) return null;
+  const entry = entries[0];
+  if (!entry) return null;
+  // straight input (entry behind the exit) or a feeder in front of
+  // the exit: not a bend
+  if (entry[0] * dx + entry[1] * dy !== 0) return null;
   return { entry, exit: [dx, dy] };
 }
 
@@ -542,8 +621,9 @@ export function beltItemPos(
   beltMap: Map<number, Belt>,
   belt: Belt,
   t: number,
+  buildingCells?: Map<number, Building>,
 ): { x: number; y: number } {
-  const curve = beltCurve(beltMap, belt);
+  const curve = beltCurve(beltMap, belt, buildingCells);
   if (curve) {
     const p = beltCurvePoint(curve, Math.min(1, Math.max(0, t)));
     return { x: belt.x + p.x, y: belt.y + p.y };
@@ -566,12 +646,8 @@ function drawBeltShape(
   const cx = x + size / 2;
   const cy = y + size / 2;
   const [dx, dy] = DIR_VEC[belt.dir] ?? [1, 0];
-  const sides: Array<[number, number]> = [[dx, dy]];
-  for (let d = 0; d < 4; d++) {
-    const [vx, vy] = DIR_VEC[d] ?? [0, 0];
-    const nb = beltMap.get(nkey(belt.x - vx, belt.y - vy));
-    if (nb && nb.dir === d) sides.push([-vx, -vy]);
-  }
+  const entrySides = beltEntrySides(beltMap, belt, buildingCells);
+  const sides: Array<[number, number]> = [[dx, dy], ...entrySides];
   // a machine right behind the belt feeds it: extend the track to that
   // edge too, or the body stops short and the rails float over grass.
   // Same for the branch cell of a T: the junction belt behind it runs
@@ -597,6 +673,10 @@ function drawBeltShape(
     for (let d = 0; d < 4; d++) {
       if (d === belt.dir) continue;
       const [vx, vy] = DIR_VEC[d] ?? [0, 0];
+      // an entry side (feeder machine/chest/belt) is already drawn as
+      // a connection; counting it as an overflow arm would suppress
+      // the one-block curve into the line
+      if (entrySides.some(([sx, sy]) => sx === vx && sy === vy)) continue;
       const nb = beltMap.get(nkey(belt.x + vx, belt.y + vy));
       if (nb) {
         if (nb.dir === d) overflowDirs.push([vx, vy]);
@@ -628,7 +708,7 @@ function drawBeltShape(
     if (!conns.some(([sx, sy]) => sx === arm[0] && sy === arm[1])) conns.push(arm);
   }
   const hasConn = (vx: number, vy: number) => conns.some(([sx, sy]) => sx === vx && sy === vy);
-  const curve = overflowDirs.length === 0 ? beltCurve(beltMap, belt) : null;
+  const curve = overflowDirs.length === 0 ? beltCurve(beltMap, belt, buildingCells) : null;
   if (curve) {
     // ---- curved corner: a quarter-arc band around the inside corner,
     // exactly the straight track's width (0.72 cell), butt caps flush
@@ -2068,7 +2148,11 @@ function drawArrow(
 }
 
 /** Intake pipe from a shore pump/extractor/hydro into its lake, with
- *  gentle ripples where it dips in. Classic wells keep the old look. */
+ *  gentle ripples where it dips in. Classic wells keep the old look.
+ *  The intake only ever enters a FREE lake cell: a neighbour pump/hydro
+ *  standing in the water is not a junction, so when every lake neighbour
+ *  is occupied the pipe stops at this machine's own edge (shore) or the
+ *  ripples stay under the machine itself (standing in the lake). */
 function drawIntakePipe(
   ctx: CanvasRenderingContext2D,
   b: Building,
@@ -2077,9 +2161,13 @@ function drawIntakePipe(
   size: number,
   time: number,
   kind: "water" | "oilLake",
+  occupied?: (x: number, y: number) => boolean,
 ) {
-  const dir = lakeDirAt(b.x, b.y, kind);
   const onLake = terrainAt(b.x, b.y) === kind;
+  const freeDir = lakeDirAt(b.x, b.y, kind, occupied);
+  // shore machine whose lake neighbours are all taken: short intake to
+  // its own edge toward the water, never into the neighbour's cell
+  const dir = freeDir ?? (onLake ? null : lakeDirAt(b.x, b.y, kind));
   if (dir === null && !onLake) return;
   const cx = x + size / 2;
   const cy = y + size / 2;
@@ -2098,8 +2186,9 @@ function drawIntakePipe(
   };
   if (dir !== null) {
     const [dx, dy] = DIR_VEC[dir] ?? [0, 0];
-    const ex = cx + dx * size * 0.98;
-    const ey = cy + dy * size * 0.98;
+    const reach = freeDir !== null ? 0.98 : 0.5;
+    const ex = cx + dx * size * reach;
+    const ey = cy + dy * size * reach;
     // same pipe language as the network: outline, steel, sheen, glass
     // channel with flow dashes running INTO the machine, flanged joint
     // at the machine wall and a screened intake bell in the lake
@@ -2129,7 +2218,7 @@ function drawIntakePipe(
     ctx.beginPath();
     ctx.arc(ex, ey, size * 0.09, 0, Math.PI * 2);
     ctx.fill();
-    ripple(ex, ey);
+    if (freeDir !== null) ripple(ex, ey);
   } else {
     ripple(cx, cy + size * 0.34);
   }
@@ -2146,6 +2235,7 @@ function drawBuilding(
   selected: boolean,
   sun = 0.7,
   showBottlenecks = true,
+  occupied?: (x: number, y: number) => boolean,
 ) {
   const st = BUILDING_STYLE[b.kind];
   if (b.kind === "powerPole" || b.kind === "bigPowerPole") {
@@ -2378,7 +2468,7 @@ function drawBuilding(
       drawArrow(ctx, cx, cy, front, size, "#ffc93c");
     }
   } else if (b.kind === "extractor" || b.kind === "waterPump") {
-    drawIntakePipe(ctx, b, x, y, size, time, b.kind === "waterPump" ? "water" : "oilLake");
+    drawIntakePipe(ctx, b, x, y, size, time, b.kind === "waterPump" ? "water" : "oilLake", occupied);
     // pumpjack: rocking arm over the lake/well
     ctx.fillStyle = b.kind === "waterPump" ? "#2e7fd6" : "#17171c";
     ctx.beginPath();
@@ -2403,7 +2493,7 @@ function drawBuilding(
     ctx.arc(cx + Math.cos(rock) * size * 0.34, cy - size * 0.12 + Math.sin(rock) * size * 0.34, size * 0.11, 0, Math.PI * 2);
     ctx.fill();
   } else if (b.kind === "hydroGenerator" || b.kind === "oilGenerator") {
-    drawIntakePipe(ctx, b, x, y, size, time, b.kind === "hydroGenerator" ? "water" : "oilLake");
+    drawIntakePipe(ctx, b, x, y, size, time, b.kind === "hydroGenerator" ? "water" : "oilLake", occupied);
     // turbine wheel (water = blue, oil = amber flame core)
     const a = b.burnLeft > 0 ? time * 4 : 0.5;
     ctx.strokeStyle = "#d8dee6";
@@ -2933,7 +3023,30 @@ function drawBuilding(
     ctx.textBaseline = "middle";
     ctx.fillText(b.module === "overclock" ? "»" : "−", bx, by + size * 0.01);
   }
-  if (b.state === "sem ligação") {
+  if (b.off) {
+    // switched off: muted veil + discreet grey power seal, top-right
+    ctx.fillStyle = "rgba(18,20,24,0.38)";
+    ctx.fillRect(x + inset, y + inset, size - inset * 2, size - inset * 2);
+    const bx = x + size * 0.85;
+    const by = y + size * 0.15;
+    ctx.fillStyle = "#3a3f47";
+    ctx.beginPath();
+    ctx.arc(bx, by, size * 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,0.55)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.strokeStyle = "#c9d1da";
+    ctx.lineWidth = Math.max(1.6, size * 0.04);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(bx, by + size * 0.02, size * 0.075, Math.PI * 0.75, Math.PI * 2.25);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(bx, by - size * 0.09);
+    ctx.lineTo(bx, by + size * 0.01);
+    ctx.stroke();
+  } else if (b.state === "sem ligação") {
     // amber badge with a crossed bolt: no pole/cable reaching this machine
     const bx = x + size * 0.85;
     const by = y + size * 0.15;
@@ -3034,7 +3147,8 @@ function drawNightLights(
     const p = worldToScreen(s, w, h, c.x, c.y);
     if (p.x < -cell * 2 || p.y < -cell * 2 || p.x > w + cell * 2 || p.y > h + cell * 2) continue;
     const hot = b.kind === "furnace" || b.kind === "arcFurnace" || b.kind === "generator" || b.kind === "fuelGenerator" || b.kind === "refinery" || b.kind === "oilGenerator" || b.kind === "hydroGenerator" || b.kind === "nuclearReactor" || b.kind === "fusionReactor" || b.kind === "voidGenerator" || b.kind === "particleAccelerator";
-    const lit = b.kind === "lamp" ? true
+    const lit = b.off ? false
+      : b.kind === "lamp" ? true
       : b.kind === "powerPole" || b.kind === "bigPowerPole" ? b.state.includes("MW") && !b.state.includes(" 0/")
       : hot ? b.state === "trabalhando" || b.state === "refinando" || b.burnLeft > 0
       : b.kind !== "chest" && b.kind !== "fence" && b.kind !== "sign" && b.kind !== "tank" && b.kind !== "bigTank" && b.kind !== "silo" && b.kind !== "wasteStorage" && b.kind !== "storageTerminal";
@@ -3865,6 +3979,15 @@ export function drawWorld(
         for (let dx = 0; dx < size; dx++) fluidBuildingCells.set(nkey(b.x + dx, b.y + dy), b);
     }
   }
+  // cells an intake pipe must never enter: another fluid machine standing
+  // in the lake (pump beside pump is not a junction) or a pipe crossing
+  // the water — each intake dips into a free lake cell of its own
+  const pipePreviewCells = new Set((opts.pipePreview ?? []).map((c) => nkey(c.x, c.y)));
+  const intakeOccupied = (x: number, y: number): boolean =>
+    fluidBuildingCells.has(nkey(x, y)) ||
+    groundPipeMap.has(nkey(x, y)) ||
+    deckPipeMap.has(nkey(x, y)) ||
+    pipePreviewCells.has(nkey(x, y));
 
   const drawBatchedBelts = (belts: Belt[], elev: boolean) => {
     // Batched belt strokes: one path per tier, centre-to-centre segments
@@ -4130,7 +4253,7 @@ export function drawWorld(
       for (const belt of groundPreview) previewMap.set(nkey(belt.x, belt.y), belt);
       for (const belt of groundPreview) {
         const p = worldToScreen(s, w, h, belt.x, belt.y);
-        drawBeltShape(ctx, previewMap, belt, p.x, p.y, cell, opts.time, true);
+        drawBeltShape(ctx, previewMap, belt, p.x, p.y, cell, opts.time, true, buildingCells);
       }
     } else {
       ctx.strokeStyle = "rgba(255,201,60,0.9)";
@@ -4162,7 +4285,7 @@ export function drawWorld(
       if (stride > 1 && seen % stride !== 0) continue;
       const belt = map.get(nkey(it.x, it.y));
       if (!belt) continue;
-      const pos = beltItemPos(map, belt, it.t);
+      const pos = beltItemPos(map, belt, it.t, buildingCells);
       const p = worldToScreen(s, w, h, pos.x, pos.y);
       // deck lift ramps in/out where the span meets the ground, so an
       // item climbing onto (or descending from) the elevador glides
@@ -4266,7 +4389,7 @@ export function drawWorld(
       if (lifted) ctx.globalAlpha = 0.45;
       const bp = nets?.byBuilding.get(b.id);
       const powered = bp ? bp.factor > 0 : b.burnLeft > 0;
-      drawBuilding(ctx, b, p.x, p.y, cell * footprint, opts.time, powered, b.id === opts.selectedId, solarFactor(s), opts.showBottlenecks !== false);
+      drawBuilding(ctx, b, p.x, p.y, cell * footprint, opts.time, powered, b.id === opts.selectedId, solarFactor(s), opts.showBottlenecks !== false, intakeOccupied);
       if (lifted) {
         ctx.globalAlpha = 1;
         ctx.strokeStyle = "rgba(255,217,112,0.9)";
@@ -4378,13 +4501,13 @@ export function drawWorld(
       // lifted belt shape with pale side rails
       ctx.save();
       ctx.translate(0, -cell * 0.1);
-      drawBeltShape(ctx, deckBeltMap, belt, p.x, p.y, cell, beltTime, false);
+      drawBeltShape(ctx, deckBeltMap, belt, p.x, p.y, cell, beltTime, false, buildingCells);
       ctx.restore();
       // pale deck edge rails only on straight spans: on a deck curve
       // or junction a straight rail would slice across the bend
       const px = -bdy;
       const py = bdx;
-      if (beltCurve(deckBeltMap, belt)) continue;
+      if (beltCurve(deckBeltMap, belt, buildingCells)) continue;
       ctx.strokeStyle = "rgba(220,232,242,0.85)";
       ctx.lineWidth = Math.max(1.4, cell * 0.045);
       ctx.lineCap = "round";
@@ -4403,7 +4526,7 @@ export function drawWorld(
       ctx.save();
       ctx.translate(0, -cell * 0.1);
       const previewMap = new Map(deckPreviewBelts.map((b) => [nkey(b.x, b.y), b]));
-      drawBeltShape(ctx, previewMap, belt, p.x, p.y, cell, opts.time, true);
+      drawBeltShape(ctx, previewMap, belt, p.x, p.y, cell, opts.time, true, buildingCells);
       ctx.restore();
     }
     if (opts.pipeBridgePreview) {
@@ -4926,6 +5049,17 @@ export function drawWorld(
     if (bp.rails?.length) {
       drawRails(bp.rails.map((r) => ({ x: bp.x + r.dx, y: bp.y + r.dy })), true);
     }
+    // blueprint intakes respect both the placed world and the blueprint's
+    // own pumps/pipes, so a pasted pair never previews joined together
+    const bpOccupiedCells = new Set<number>();
+    for (const b of bp.buildings) {
+      const size = buildingSize(b.kind);
+      for (let dy = 0; dy < size; dy++)
+        for (let dx = 0; dx < size; dx++) bpOccupiedCells.add(nkey(bp.x + b.dx + dx, bp.y + b.dy + dy));
+    }
+    for (const pp of bp.pipes ?? []) bpOccupiedCells.add(nkey(bp.x + pp.dx, bp.y + pp.dy));
+    const bpIntakeOccupied = (x: number, y: number): boolean =>
+      intakeOccupied(x, y) || bpOccupiedCells.has(nkey(x, y));
     for (const b of bp.buildings) {
       const bpPos = worldToScreen(s, w, h, bp.x + b.dx, bp.y + b.dy);
       drawBuilding(
@@ -4935,7 +5069,7 @@ export function drawWorld(
           input: {}, output: {}, storage: {}, fuel: 0, burnLeft: 0, progress: 0,
           crafting: null, recipe: null, splitIndex: 0, state: "parada", level: 1, oil: 0, fluid: null, charge: 0,
         },
-        bpPos.x, bpPos.y, cell * buildingSize(b.kind), opts.time, false, false,
+        bpPos.x, bpPos.y, cell * buildingSize(b.kind), opts.time, false, false, 0.7, true, bpIntakeOccupied,
       );
     }
     for (const cable of bp.cables ?? []) {
@@ -5023,7 +5157,7 @@ export function drawWorld(
           input: {}, output: {}, storage: {}, fuel: 0, burnLeft: 0, progress: 0,
           crafting: null, recipe: null, splitIndex: 0, state: "parada", level: 1, oil: 0, fluid: null, charge: 0,
         },
-        p.x, p.y, cell * ghostSize, opts.time, false, false,
+        p.x, p.y, cell * ghostSize, opts.time, false, false, 0.7, true, intakeOccupied,
       );
       ctx.globalAlpha = 1;
     }

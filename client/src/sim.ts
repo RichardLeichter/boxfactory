@@ -31,8 +31,10 @@ extractorSpeed,
 deliver,
 firstItem,
 fluidGeneratorAtSource,
+extractorAtSource,
 fluidSourcePurity,
 generatorYieldMap,
+hasSwitch,
 getIceWorld,
 getWorldSeed,
 makeRobot,
@@ -245,10 +247,16 @@ function tickMiner(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: num
 
 function pickRecipe(b: Building, recipes: Recipe[]): Recipe | null {
   if (b.recipe) {
+    // A selected recipe only starts with its REAL ingredients in the
+    // buffer. (The old fallback returned the recipe anyway, so a
+    // machine whose supply was cut kept producing, consuming its
+    // ingredients into negative counts until the buffer total hit
+    // zero — items from nothing.) No ingredients = wait, produce
+    // nothing; the cycle already paid for still finishes.
     const variants = recipes.filter((r) => r.out === b.recipe);
     return variants.find((r) =>
       Object.entries(r.inputs).every(([k, v]) => (b.input[k as ItemId] ?? 0) >= (v ?? 0)),
-    ) ?? variants[0] ?? null;
+    ) ?? null;
   }
   // automatic: first recipe whose inputs are all present
   for (const r of recipes) {
@@ -291,6 +299,13 @@ function tickCrafter(
     // (ingredients stay in the buffer, nothing is consumed or lost)
     if (b.kind === "particleAccelerator" && factor < 1) {
       b.state = "aguardando 100% de energia";
+      return;
+    }
+    // conservation guard: never consume ingredients that are not
+    // really there (a legacy save may carry negative counts from
+    // the old selected-recipe bug — those wait like empty)
+    if (Object.entries(recipe.inputs).some(([k, v]) => (b.input[k as ItemId] ?? 0) < (v ?? 0))) {
+      b.state = "esperando ingredientes";
       return;
     }
     for (const [k, v] of Object.entries(recipe.inputs)) {
@@ -439,6 +454,12 @@ function tickExtractor(s: GameState, idx: Index, b: Building, dt: number, factor
     b.state = factor < 1 ? "sobrecarga: lenta" : fluid === "water" ? "bombeando água" : "bombeando petróleo";
   }
   if (b.oil >= 20) return;
+  if (!extractorAtSource(b)) {
+    // off its lake/well (moved/blueprint edge): captures nothing —
+    // fluid only ever comes from the real source
+    b.state = fluid === "water" ? "fora da água" : "fora do petróleo";
+    return;
+  }
   b.progress += dt * factor * fluidSourcePurity(b.x, b.y, fluid) * extractorSpeed(b.level) * moduleSpeedFactor(b);
   if (b.progress >= 2) {
     b.progress -= 2;
@@ -923,7 +944,199 @@ function tickCentral(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: n
   }
 }
 
+/** Does this building push items into the belt cell (tx, ty) from its
+ *  own cell? Machines/splitter/merger/drone pad push out of their
+ *  arrow (splitter also sideways); silo/central/station feed out of
+ *  their arrow side. Chests are handled separately (any side). */
+function buildingFeedsCell(b: Building, tx: number, ty: number): boolean {
+  const [dx, dy] = DIR_VEC[b.dir] ?? [1, 0];
+  switch (b.kind) {
+    case "miner":
+    case "furnace":
+    case "constructor":
+    case "assembler":
+    case "advancedAssembler":
+    case "particleAccelerator":
+    case "crusher":
+    case "arcFurnace":
+    case "refinery":
+    case "merger":
+    case "dronePad":
+    case "storageTerminal":
+      return b.x + dx === tx && b.y + dy === ty;
+    case "trainStation":
+      return b.trainMode === "unload" && b.x + dx === tx && b.y + dy === ty;
+    case "splitter":
+      return (b.x + dx === tx && b.y + dy === ty) ||
+        (b.x + dy === tx && b.y - dx === ty) ||
+        (b.x - dy === tx && b.y + dx === ty);
+    case "silo": {
+      const sx = b.dir === 0 ? b.x + 2 : b.dir === 2 ? b.x - 1 : b.x;
+      const sy = b.dir === 1 ? b.y + 2 : b.dir === 3 ? b.y - 1 : b.y;
+      return sx === tx && sy === ty;
+    }
+    default:
+      return false;
+  }
+}
+
+/** Follow a belt line from a starting cell to the building it ends
+ *  in, mirroring how an item would travel (main exit first, layer
+ *  climb/descend where a line ends under/over the deck, overflow
+ *  alternatives where the line simply ends). Null when the line ends
+ *  nowhere or loops. Used by the chest so it only sends what the
+ *  destination machine actually accepts — the machine "pulls" from
+ *  the chest through the belt. */
+function beltDestination(
+  idx: Index,
+  startX: number,
+  startY: number,
+  startElev: boolean,
+): { building: Building; travelDir: Dir } | null {
+  let x = startX;
+  let y = startY;
+  let elev = startElev;
+  const visited = new Set<number>();
+  for (let step = 0; step < 128; step++) {
+    const belt = (elev ? idx.elevBelts : idx.belts).get(nkey(x, y));
+    if (!belt) return null;
+    const vk = nkey(x, y) * 2 + (elev ? 1 : 0);
+    if (visited.has(vk)) return null;
+    visited.add(vk);
+    const [dx, dy] = DIR_VEC[belt.dir] ?? [1, 0];
+    const nx = x + dx;
+    const ny = y + dy;
+    const front = idx.buildings.get(nkey(nx, ny));
+    if (front) return { building: front, travelDir: belt.dir };
+    const ground = idx.belts.get(nkey(nx, ny));
+    const deck = idx.elevBelts.get(nkey(nx, ny));
+    const nextElev = elev ? Boolean(deck) : !ground && Boolean(deck);
+    if (nextElev ? deck : ground) {
+      x = nx;
+      y = ny;
+      elev = nextElev;
+      continue;
+    }
+    // line ends here: an item would divert right, then left, then back
+    let diverted = false;
+    for (const dir of [((belt.dir + 1) % 4) as Dir, ((belt.dir + 3) % 4) as Dir, ((belt.dir + 2) % 4) as Dir]) {
+      const [vx, vy] = DIR_VEC[dir] ?? [0, 0];
+      const ax = x + vx;
+      const ay = y + vy;
+      const nb = (elev ? idx.elevBelts : idx.belts).get(nkey(ax, ay));
+      if (nb && nb.dir !== ((dir + 2) % 4)) {
+        x = ax;
+        y = ay;
+        diverted = true;
+        break;
+      }
+      const side = !nb && !elev ? idx.buildings.get(nkey(ax, ay)) : undefined;
+      if (side) return { building: side, travelDir: dir };
+    }
+    if (!diverted) return null;
+  }
+  return null;
+}
+
+/** Chest as a source: a belt that LEAVES the chest (adjacent belt not
+ *  pointing back into it, with no other belt/machine feeding that
+ *  cell — a line merely passing beside the chest never drains it)
+ *  carries items out to the machine at the end of the line. The
+ *  chest sends one item every 0.5s (belt entry spacing still caps
+ *  the real rate at the belt tier's throughput), only items the
+ *  destination accepts, balanced across ingredients, and holds
+ *  everything while the destination is full or the line leads
+ *  nowhere — nothing is duplicated or lost. A belt pointing INTO
+ *  the chest keeps storing into it exactly as before, so a chest
+ *  can receive on one side and feed a machine on another. Silo and
+ *  central keep their arrow-side feeding (central still toggled). */
+function tickChest(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number): void {
+  interface Exit { tx: number; ty: number; dir: Dir; elev: boolean }
+  const exits: Exit[] = [];
+  for (let d = 0; d < 4; d++) {
+    const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+    const tx = b.x + dx;
+    const ty = b.y + dy;
+    if (idx.buildings.has(nkey(tx, ty))) continue;
+    const ground = idx.belts.get(nkey(tx, ty));
+    const belt = ground ?? idx.elevBelts.get(nkey(tx, ty));
+    if (!belt) continue;
+    if (belt.dir === ((d + 2) % 4)) continue; // incoming line: stores into the chest
+    const elev = !ground;
+    const layer = elev ? idx.elevBelts : idx.belts;
+    let fedByOther = false;
+    for (let e = 0; e < 4 && !fedByOther; e++) {
+      const [vx, vy] = DIR_VEC[e] ?? [0, 0];
+      const nb = layer.get(nkey(tx - vx, ty - vy));
+      if (nb && nb.dir === e) fedByOther = true; // a passing line, not the chest's exit
+      const feeder = idx.buildings.get(nkey(tx - vx, ty - vy));
+      if (feeder && feeder.id !== b.id && feeder.kind !== "chest" && buildingFeedsCell(feeder, tx, ty)) {
+        fedByOther = true;
+      }
+    }
+    if (!fedByOther) exits.push({ tx, ty, dir: d as Dir, elev });
+  }
+  if (!exits.length) {
+    b.state = "armazenando";
+    b.progress = 0;
+    return;
+  }
+  if (totalOf(b.storage) === 0) {
+    b.state = "aguardando itens p/ a esteira";
+    b.progress = 0;
+    return;
+  }
+  b.progress += dt;
+  let sent = false;
+  let blocked = false;
+  while (b.progress >= 0.5) {
+    let did = false;
+    for (let k = 0; k < exits.length; k++) {
+      const exit = exits[(b.splitIndex + k) % exits.length];
+      if (!exit) continue;
+      const dest = beltDestination(idx, exit.tx, exit.ty, exit.elev);
+      if (!dest) { blocked = true; continue; }
+      // only what the destination accepts; among those, the
+      // ingredient it currently holds least of (balanced feeding)
+      let pick: ItemId | null = null;
+      let pickScore = Infinity;
+      for (const [k2, v] of Object.entries(b.storage)) {
+        if ((v ?? 0) <= 0) continue;
+        const item = k2 as ItemId;
+        const ok = dest.building.kind === "delivery"
+          ? item === s.delivery.item
+          : accepts(dest.building, item, dest.travelDir);
+        if (!ok) continue;
+        const score = dest.building.input[item] ?? 0;
+        if (score < pickScore) { pickScore = score; pick = item; }
+      }
+      if (!pick) { blocked = true; continue; }
+      if (pushTo(s, ev, idx, pick, exit.tx, exit.ty, exit.dir)) {
+        b.storage[pick] = (b.storage[pick] ?? 0) - 1;
+        b.splitIndex = (b.splitIndex + k + 1) % exits.length;
+        did = true;
+        sent = true;
+        break;
+      }
+      blocked = true;
+    }
+    if (!did) {
+      b.progress = Math.min(b.progress, 0.5);
+      break;
+    }
+    b.progress -= 0.5;
+  }
+  b.state = sent || !blocked ? "alimentando a esteira" : "saída aguardando a máquina";
+}
+
 function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: number, factor: number, noPower = "sem energia", yields: Map<number, GeneratorYield> = new Map()): void {
+  // power switch off: produces nothing, pulls/pushes nothing, burns
+  // nothing — progress and buffers stay exactly as they were, and
+  // switching back on resumes from the same point
+  if (b.off && hasSwitch(b.kind)) {
+    b.state = "desligada";
+    return;
+  }
   switch (b.kind) {
     case "miner": tickMiner(s, ev, idx, b, dt, factor, noPower); break;
     case "furnace": tickCrafter(s, ev, idx, b, dt, factor, FURNACE_RECIPES, noPower); break;
@@ -971,7 +1184,7 @@ function tickBuilding(s: GameState, ev: SimEvents, idx: Index, b: Building, dt: 
     case "refinery": tickRefinery(s, ev, idx, b, dt, factor, noPower); break;
     case "tank": b.state = `${b.fluid === "water" ? "água" : "petróleo"} ${Math.floor(b.oil)}/${TANK_CAPACITY}`; break;
     case "bigTank": b.state = `${b.fluid === "water" ? "água" : "petróleo"} ${Math.floor(b.oil)}/${BIG_TANK_CAPACITY}`; break;
-    case "chest": b.state = "armazenando"; break;
+    case "chest": tickChest(s, ev, idx, b, dt); break;
     case "trainStation": tickStation(s, ev, idx, b, dt); break;
     case "delivery": b.state = `pedido: ${s.delivery.delivered}/${s.delivery.need}`; break;
     case "lamp": b.state = "decorando"; break;
@@ -1207,7 +1420,9 @@ function robotFindTask(s: GameState, robot: Robot): void {
       }
     }
     const fuel = ROBOT_FUEL[b.kind];
-    if (fuel && b.fuel <= 2 && !takenTargets.has(b.id)) {
+    if (b.off) {
+      // switched off: robot neither feeds it nor empties it
+    } else if (fuel && b.fuel <= 2 && !takenTargets.has(b.id)) {
       hungry.push({ b, d: dist2To(b) });
     } else if (
       COLLECT_KINDS.includes(b.kind) && !takenSources.has(b.id) &&
@@ -1222,8 +1437,10 @@ function robotFindTask(s: GameState, robot: Robot): void {
   for (const { b: gen } of hungry) {
     const fuel = ROBOT_FUEL[gen.kind]!;
     const source = nearestSourceByItem.get(fuel.item)?.b;
-    const fromStock = s.creative; // normal worlds: fuel comes from a chest
-    if (!source && !fromStock) continue;
+    // fuel always comes from real storage (chest/silo/central), in
+    // creative too: cutting the supply must really stop the
+    // generator — the robot never conjures fuel from nothing
+    if (!source) continue;
     robot.task = "fuel";
     robot.carryItem = fuel.item;
     robot.carryCount = 0;
@@ -1606,7 +1823,7 @@ export function tick(s: GameState, ev: SimEvents, dt: number): void {
   // before any generator burns so reduced units consume proportionally
   const yields = generatorYieldMap(s);
   for (const b of s.buildings) {
-    if (b.kind === "generator" || b.kind === "fuelGenerator" || b.kind === "fusionReactor" || b.kind === "voidGenerator") tickGenerator(b, dt, yields.get(b.id));
+    if (!b.off && (b.kind === "generator" || b.kind === "fuelGenerator" || b.kind === "fusionReactor" || b.kind === "voidGenerator")) tickGenerator(b, dt, yields.get(b.id));
   }
   // separate wired networks: each balances on its own (overload, if any,
   // slows only that network); unconnected machines simply don't run
