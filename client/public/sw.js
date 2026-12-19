@@ -1,7 +1,7 @@
 // Service worker da versão pública: HTML sempre da rede primeiro (versão
 // nova nunca fica presa em cache velho); assets com hash ficam em cache
 // para abrir offline depois da primeira visita.
-const VERSION = "boxfactory-v20-bau-interruptor-bomba";
+const VERSION = "boxfactory-v21-texturas-todos-tiers";
 const CACHE = `boxfactory-${VERSION}`;
 
 self.addEventListener("install", (event) => {

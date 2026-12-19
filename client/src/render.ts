@@ -290,7 +290,21 @@ function drawTerrainCell(
     if (terrainAt(gx, gy + 1) !== "oilLake") ctx.fillRect(x, y + size - rim, size + 1, rim);
     if (terrainAt(gx - 1, gy) !== "oilLake") ctx.fillRect(x, y, rim, size + 1);
     if (terrainAt(gx + 1, gy) !== "oilLake") ctx.fillRect(x + size - rim, y, rim, size + 1);
-  } else speckle(ctx, x, y, size, gx, gy, ["#5f5f66", "#9a9aa2"], 5);
+  } else {
+    // speckle in the surface's own tones: the generic grey read as
+    // dirt on ice, sand nodes, crystals and the pale new ores
+    const tones: Partial<Record<string, string[]>> = {
+      ice: ["#ffffff", "#a8d8ec"],
+      sandNode: ["#fff6d8", "#d4b45e"],
+      bauxite: ["#b57a5c", "#7d4f38"],
+      lithium: ["#efe6b8", "#b3a05e"],
+      sulfur: ["#a68f52", "#6e5f36"],
+      energyCrystal: ["#9adfe8", "#5c7480"],
+      exoticMatter: ["#6a4a86", "#33254a"],
+      tree: ["#478c2e", "#63b544"],
+    };
+    speckle(ctx, x, y, size, gx, gy, tones[t] ?? ["#5f5f66", "#9a9aa2"], 5);
+  }
 
   if (t === "waterWell") {
     // blue well: stone ring + bright water with ripples
@@ -457,14 +471,14 @@ function drawTerrainCell(
     ctx.ellipse(cx + size * 0.08, cy + size * 0.16, size * 0.36, size * 0.2, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = "#6e4525";
-    ctx.fillRect(cx - size * 0.06, cy - size * 0.05, size * 0.12, size * 0.2);
+    ctx.fillRect(cx - size * 0.06, cy + size * 0.1, size * 0.12, size * 0.24);
     const greens = ["#2f7a26", "#388c2d", "#2a6e21", "#419c34"];
     for (let i = 0; i < 9; i++) {
       const a = (i / 9) * Math.PI * 2 + hash(gx, gy) * 2;
-      const rr = i === 8 ? 0 : size * 0.24;
+      const rr = i === 8 ? 0 : size * 0.22;
       ctx.fillStyle = greens[i % greens.length] ?? "#2f7a26";
       const s2 = size * (i === 8 ? 0.42 : 0.34);
-      ctx.fillRect(cx + Math.cos(a) * rr - s2 / 2, cy + Math.sin(a) * rr * 0.9 - s2 / 2 - size * 0.08, s2, s2);
+      ctx.fillRect(cx + Math.cos(a) * rr - s2 / 2, cy - size * 0.04 + Math.sin(a) * rr * 0.9 - s2 / 2, s2, s2);
     }
   }
 }
@@ -632,6 +646,78 @@ export function beltItemPos(
   return { x: belt.x + 0.5 + dx * (t - 0.5), y: belt.y + 0.5 + dy * (t - 0.5) };
 }
 
+/** Sides a belt cell's body reaches, for both the detailed shape and
+ *  the batched wide-zoom strokes, so the two zooms agree: exit, feeding
+ *  inputs, the back extension to a feeder/junction behind, and genuine
+ *  branch arms. A branch arm is ONLY drawn when the neighbouring belt's
+ *  body actually reaches the shared edge: a neighbouring CURVE cell
+ *  (fed from its own side, bending away) never reaches that edge, so an
+ *  arm into it ended in a notched stub against the arc — the circled
+ *  POCO photo bug. Likewise a genuine curve keeps its bend even when a
+ *  side lane points away from it (the overflow arm used to straighten
+ *  the bend into a T blob), and the back extension never reaches into
+ *  a curve behind. Sim overflow routing is unchanged; only the drawing
+ *  stops gluing independent lanes together. `frontOpen` = the exit
+ *  faces empty ground (end of line, gets a cap); `frontConnected`
+ *  covers a deck belt ahead the ground line climbs onto. */
+function beltDrawConns(
+  beltMap: Map<number, Belt>,
+  belt: Belt,
+  buildingCells: Map<number, Building> | undefined,
+  preview: boolean,
+  frontConnected = false,
+): {
+  conns: Array<[number, number]>;
+  curve: { entry: [number, number]; exit: [number, number] } | null;
+  frontOpen: boolean;
+} {
+  const [dx, dy] = DIR_VEC[belt.dir] ?? [1, 0];
+  const entrySides = beltEntrySides(beltMap, belt, buildingCells);
+  const curve = beltCurve(beltMap, belt, buildingCells);
+  const frontOpen = !frontConnected &&
+    !beltMap.has(nkey(belt.x + dx, belt.y + dy)) &&
+    !buildingCells?.has(nkey(belt.x + dx, belt.y + dy));
+  if (curve) return { conns: [curve.exit, curve.entry], curve, frontOpen };
+  const sides: Array<[number, number]> = [[dx, dy], ...entrySides];
+  // a machine right behind the belt feeds it: extend the track to that
+  // edge too, or the body stops short and the rails float over grass.
+  // Same for the branch cell of a T: the junction belt behind it runs
+  // perpendicular, and the branch body must reach it. A parallel belt
+  // behind (the lane behind in a queue of lanes) never extends, and a
+  // curve behind never reaches this edge (see above).
+  const backBelt = beltMap.get(nkey(belt.x - dx, belt.y - dy));
+  if ((buildingCells?.has(nkey(belt.x - dx, belt.y - dy)) ||
+      (backBelt && backBelt.dir % 2 !== belt.dir % 2 &&
+        !beltCurve(beltMap, backBelt, buildingCells))) &&
+      !sides.some(([sx, sy]) => sx === -dx && sy === -dy)) {
+    sides.push([-dx, -dy]);
+  }
+  // Junction overflow arms — ONLY a genuine branch: a side/back belt
+  // that leaves this cell straight out that side (a T/cross the player
+  // built), or a side/back machine when the line simply ends here and
+  // turns into it. A parallel neighbouring lane is NOT a branch, and a
+  // machine the belt merely runs alongside is not a junction either.
+  if (!preview) {
+    for (let d = 0; d < 4; d++) {
+      if (d === belt.dir) continue;
+      const [vx, vy] = DIR_VEC[d] ?? [0, 0];
+      // an entry side (feeder machine/chest/belt) is already drawn as
+      // a connection; counting it as an overflow arm would suppress
+      // the one-block curve into the line
+      if (entrySides.some(([sx, sy]) => sx === vx && sy === vy)) continue;
+      const nb = beltMap.get(nkey(belt.x + vx, belt.y + vy));
+      if (nb) {
+        if (nb.dir === d && !beltCurve(beltMap, nb, buildingCells)) sides.push([vx, vy]);
+        continue;
+      }
+      if (!frontOpen) continue;
+      const building = buildingCells?.get(nkey(belt.x + vx, belt.y + vy));
+      if (building && BELT_ACCEPTING.has(building.kind)) sides.push([vx, vy]);
+    }
+  }
+  return { conns: sides, curve: null, frontOpen };
+}
+
 function drawBeltShape(
   ctx: CanvasRenderingContext2D,
   beltMap: Map<number, Belt>,
@@ -642,51 +728,17 @@ function drawBeltShape(
   time: number,
   preview: boolean,
   buildingCells?: Map<number, Building>,
+  frontConnected = false,
 ) {
   const cx = x + size / 2;
   const cy = y + size / 2;
   const [dx, dy] = DIR_VEC[belt.dir] ?? [1, 0];
-  const entrySides = beltEntrySides(beltMap, belt, buildingCells);
-  const sides: Array<[number, number]> = [[dx, dy], ...entrySides];
-  // a machine right behind the belt feeds it: extend the track to that
-  // edge too, or the body stops short and the rails float over grass.
-  // Same for the branch cell of a T: the junction belt behind it runs
-  // perpendicular, and the branch body must reach it. A parallel belt
-  // behind (the lane behind in a queue of lanes) never extends.
-  const backBelt = beltMap.get(nkey(belt.x - dx, belt.y - dy));
-  if ((buildingCells?.has(nkey(belt.x - dx, belt.y - dy)) ||
-      (backBelt && backBelt.dir % 2 !== belt.dir % 2)) &&
-      !sides.some(([sx, sy]) => sx === -dx && sy === -dy)) {
-    sides.push([-dx, -dy]);
-  }
-  // Junction overflow arms — ONLY a genuine branch: a side/back belt
-  // that leaves this cell straight out that side (a T/cross the player
-  // built), or a side/back machine when the line simply ends here and
-  // turns into it. A parallel neighbouring lane is NOT a branch: drawing
-  // an arm into it glued two independent lines into one dark blob (the
-  // POCO photo bug), and a machine the belt merely runs alongside is
-  // not a junction either. Sim overflow routing is unchanged.
-  const overflowDirs: Array<[number, number]> = [];
-  if (!preview) {
-    const frontOpen = !beltMap.has(nkey(belt.x + dx, belt.y + dy)) &&
-      !buildingCells?.has(nkey(belt.x + dx, belt.y + dy));
-    for (let d = 0; d < 4; d++) {
-      if (d === belt.dir) continue;
-      const [vx, vy] = DIR_VEC[d] ?? [0, 0];
-      // an entry side (feeder machine/chest/belt) is already drawn as
-      // a connection; counting it as an overflow arm would suppress
-      // the one-block curve into the line
-      if (entrySides.some(([sx, sy]) => sx === vx && sy === vy)) continue;
-      const nb = beltMap.get(nkey(belt.x + vx, belt.y + vy));
-      if (nb) {
-        if (nb.dir === d) overflowDirs.push([vx, vy]);
-        continue;
-      }
-      if (!frontOpen) continue;
-      const building = buildingCells?.get(nkey(belt.x + vx, belt.y + vy));
-      if (building && BELT_ACCEPTING.has(building.kind)) overflowDirs.push([vx, vy]);
-    }
-  }
+  const { conns, curve, frontOpen } = beltDrawConns(beltMap, belt, buildingCells, preview, frontConnected);
+  // end of line on the ground: the track caps inside its own cell
+  // instead of running flat into the empty cell ahead (the deck keeps
+  // its ramp as the end treatment, so no cap up there)
+  const capped = frontOpen && belt.elev !== true;
+  const capDist = 0.42;
   const fast = belt.tier >= 2;
   const turbo = belt.tier === 3;
   const hyper = belt.tier === 4;
@@ -703,12 +755,7 @@ function drawBeltShape(
   // another lane where a curve/T meets a straight (the POCO photo bug:
   // arm edges/rails drawn from the cell centre sliced across the main
   // lane, and offset-bézier curve lines wandered off the band).
-  const conns: Array<[number, number]> = [...sides];
-  for (const arm of overflowDirs) {
-    if (!conns.some(([sx, sy]) => sx === arm[0] && sy === arm[1])) conns.push(arm);
-  }
   const hasConn = (vx: number, vy: number) => conns.some(([sx, sy]) => sx === vx && sy === vy);
-  const curve = overflowDirs.length === 0 ? beltCurve(beltMap, belt, buildingCells) : null;
   if (curve) {
     // ---- curved corner: a quarter-arc band around the inside corner,
     // exactly the straight track's width (0.72 cell), butt caps flush
@@ -744,6 +791,17 @@ function drawBeltShape(
       arc(radius);
       ctx.stroke();
     }
+    if (capped) {
+      // end-of-line cap bar across the band, just inside the exit edge
+      const bx = cx + exx * size * capDist;
+      const by = cy + exy * size * capDist;
+      ctx.strokeStyle = edgeColor;
+      ctx.lineWidth = Math.max(2, size * 0.07);
+      ctx.beginPath();
+      ctx.moveTo(bx + exy * size * 0.36, by - exx * size * 0.36);
+      ctx.lineTo(bx - exy * size * 0.36, by + exx * size * 0.36);
+      ctx.stroke();
+    }
     // chevrons riding the bend, tangent to travel, same spacing and
     // rhythm as the straight lanes (arc length = pi/4 cell), fading
     // at the edges so the flow reads continuous across the joint
@@ -777,8 +835,9 @@ function drawBeltShape(
   ctx.fillStyle = bodyColor;
   for (const [sx, sy] of conns) {
     const wdt = size * 0.72;
-    if (sx !== 0) ctx.fillRect(sx > 0 ? cx : x - 1, cy - wdt / 2, size / 2 + 1, wdt);
-    else ctx.fillRect(cx - wdt / 2, sy > 0 ? cy : y - 1, wdt, size / 2 + 1);
+    const reach = capped && sx === dx && sy === dy ? size * capDist : size / 2 + 1;
+    if (sx !== 0) ctx.fillRect(sx > 0 ? cx : cx - reach, cy - wdt / 2, reach, wdt);
+    else ctx.fillRect(cx - wdt / 2, sy > 0 ? cy : cy - reach, wdt, reach);
   }
   ctx.fillRect(cx - size * 0.36, cy - size * 0.36, size * 0.72, size * 0.72);
   // dark edges on the union's outer contour ONLY: each arm's side
@@ -798,14 +857,24 @@ function drawBeltShape(
   for (const [sx, sy] of conns) {
     const ex = -sy;
     const ey = sx;
+    const reach = capped && sx === dx && sy === dy ? capDist : 0.5;
     for (const sign of [-1, 1]) {
       seg(
         cx + sx * size * 0.36 + ex * sign * size * 0.36,
         cy + sy * size * 0.36 + ey * sign * size * 0.36,
-        cx + sx * size * 0.5 + ex * sign * size * 0.36,
-        cy + sy * size * 0.5 + ey * sign * size * 0.36,
+        cx + sx * size * reach + ex * sign * size * 0.36,
+        cy + sy * size * reach + ey * sign * size * 0.36,
       );
     }
+  }
+  if (capped) {
+    // cap bar closing the contour across the exit arm
+    seg(
+      cx + dx * size * capDist - dy * size * 0.36,
+      cy + dy * size * capDist + dx * size * 0.36,
+      cx + dx * size * capDist + dy * size * 0.36,
+      cy + dy * size * capDist - dx * size * 0.36,
+    );
   }
   for (let d = 0; d < 4; d++) {
     const [qx, qy] = DIR_VEC[d] ?? [0, 0];
@@ -829,12 +898,13 @@ function drawBeltShape(
   for (const [sx, sy] of conns) {
     const ex = -sy;
     const ey = sx;
+    const reach = capped && sx === dx && sy === dy ? capDist : 0.5;
     for (const sign of [-1, 1]) {
       seg(
         cx + sx * size * 0.36 + ex * sign * size * 0.33,
         cy + sy * size * 0.36 + ey * sign * size * 0.33,
-        cx + sx * size * 0.5 + ex * sign * size * 0.33,
-        cy + sy * size * 0.5 + ey * sign * size * 0.33,
+        cx + sx * size * reach + ex * sign * size * 0.33,
+        cy + sy * size * reach + ey * sign * size * 0.33,
       );
     }
   }
@@ -859,7 +929,7 @@ function drawBeltShape(
   const phase = (time * speed) % 0.5;
   for (let i = 0; i < 2; i++) {
     const t = -0.5 + phase + i * 0.5;
-    const fade = Math.min(1, Math.max(0, (0.5 - Math.abs(t)) / 0.16));
+    const fade = Math.min(1, Math.max(0, ((capped ? capDist - 0.07 : 0.5) - Math.abs(t)) / 0.16));
     if (fade <= 0) continue;
     ctx.globalAlpha = fade;
     const bx = cx + dx * t * size;
@@ -890,6 +960,39 @@ function drawBeltShape(
 // runs flush to the station wall.
 
 type Side = readonly [number, number];
+
+/** Parallel lines touching side by side (two rail tracks or pipe runs
+ *  one cell apart) used to draw as one glued slab with cross arms —
+ *  an oval racetrack instead of two lines. A side connection is
+ *  suppressed only when it is provably the seam between two parallel
+ *  runs: a complete 2×2 block beside it AND a run of 3+ cells along
+ *  the perpendicular axis. A genuine T branch (no parallel row), a
+ *  staircase curve (no complete block) and a deliberate 2×2 loop
+ *  (runs of 2) all keep their connections. Drawing only: the sim
+ *  graph (train pathing, pipe flow) is unchanged. */
+function parallelSeam(
+  has: (x: number, y: number) => boolean,
+  x: number,
+  y: number,
+  dx: number,
+  dy: number,
+): boolean {
+  const px = -dy;
+  const py = dx;
+  const block = (sign: number) =>
+    has(x + dx, y + dy) &&
+    has(x + px * sign, y + py * sign) &&
+    has(x + dx + px * sign, y + dy + py * sign);
+  if (!block(1) && !block(-1)) return false;
+  let run = 1;
+  for (const sign of [1, -1]) {
+    for (let i = 1; i <= 2; i++) {
+      if (!has(x + px * sign * i, y + py * sign * i)) break;
+      run += 1;
+    }
+  }
+  return run >= 3;
+}
 
 /** Arc stroke for a curve cell: centre at the inside corner, radius
  *  in cell units, from connection side d0 to side d1. */
@@ -1192,10 +1295,11 @@ function strokeBatchPaths(
   style: string,
   width: number,
   liftY = 0,
+  cap: CanvasLineCap = "round",
 ) {
   ctx.strokeStyle = style;
   ctx.lineWidth = width;
-  ctx.lineCap = "round";
+  ctx.lineCap = cap;
   ctx.lineJoin = "round";
   ctx.beginPath();
   for (const p of paths) {
@@ -2064,6 +2168,33 @@ export function drawItemShape(
     ctx.moveTo(cx - u * 0.16, cy + u * 0.1);
     ctx.lineTo(cx + u * 0.04, cy - u * 0.16);
     ctx.stroke();
+  } else if (item === "bauxite") {
+    // rusty aluminium-ore lumps, same read as the terrain node
+    for (const [ox, oy, r] of [[-0.16, 0.1, 0.22], [0.14, 0.14, 0.19], [0, -0.14, 0.24]] as const) {
+      ctx.fillStyle = "#8e4630";
+      ctx.beginPath();
+      ctx.arc(cx + ox * u, cy + oy * u, r * u, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#d98a63";
+      ctx.beginPath();
+      ctx.arc(cx + (ox - r * 0.3) * u, cy + (oy - r * 0.3) * u, r * u * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (item === "lithium") {
+    // pale yellow lithium crystals, same read as the terrain node
+    for (const [ox, oy, r] of [[-0.18, 0.08, 0.2], [0.16, 0.12, 0.17], [0.02, -0.16, 0.23]] as const) {
+      ctx.fillStyle = "#efe6b8";
+      ctx.strokeStyle = "#b3a05e";
+      ctx.beginPath();
+      ctx.moveTo(cx + ox * u, cy + (oy - r * 1.3) * u);
+      ctx.lineTo(cx + (ox + r) * u, cy + oy * u);
+      ctx.lineTo(cx + ox * u, cy + (oy + r * 1.3) * u);
+      ctx.lineTo(cx + (ox - r) * u, cy + oy * u);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
   } else {
     // copper wire / cable coil (cable is thicker and darker)
     ctx.lineWidth = Math.max(2, u * (item === "cable" ? 0.17 : 0.11));
@@ -2288,9 +2419,19 @@ function drawBuilding(
     }
     return;
   }
-  const inset = size * 0.06;
+  // one-cell unit for decorations: a 2×2 building's seals, module
+  // chip, tier badge and recipe icon keep 1×1 scale instead of
+  // doubling, and its inset matches its neighbours' gap
+  const foot = buildingSize(b.kind);
+  const u = size / foot;
+  const inset = u * 0.06;
   ctx.fillStyle = "rgba(0,0,0,0.28)";
-  ctx.fillRect(x + inset + size * 0.07, y + inset + size * 0.1, size - inset * 2, size - inset * 2);
+  // shadow stays inside the footprint: buildings touching in a row
+  // never paint over the neighbour drawn before them
+  ctx.fillRect(
+    x + inset + u * 0.07, y + inset + u * 0.1,
+    size - inset * 2 - u * 0.07, size - inset * 2 - u * 0.1,
+  );
   ctx.fillStyle = st.body;
   ctx.fillRect(x + inset, y + inset, size - inset * 2, size - inset * 2);
   ctx.fillStyle = "rgba(0,0,0,0.22)";
@@ -2327,7 +2468,7 @@ function drawBuilding(
     ctx.strokeStyle = "#4a4a50";
     ctx.lineWidth = Math.max(1, size * 0.04);
     ctx.stroke();
-    if (b.resource) drawItemShape(ctx, b.resource, x + size * 0.82, y + size * 0.2, size * 0.34);
+    if (b.resource) drawItemShape(ctx, b.resource, x + size - u * 0.2, y + u * 0.3, u * 0.3);
   } else if (b.kind === "furnace") {
     const flick = active ? 0.75 + Math.sin(time * 11 + b.id) * 0.25 : 0.15;
     ctx.fillStyle = "#2e2e33";
@@ -2370,7 +2511,7 @@ function drawBuilding(
         ctx.stroke();
       }
     }
-    if (b.recipe) drawItemShape(ctx, b.recipe, x + size * 0.82, y + size * 0.2, size * 0.36);
+    if (b.recipe) drawItemShape(ctx, b.recipe, x + size - u * 0.2, y + u * 0.3, u * 0.3);
   } else if (b.kind === "arcFurnace") {
     // furnace mouth with a blue-white electric arc crackling inside
     ctx.fillStyle = "#232a33";
@@ -2390,7 +2531,7 @@ function drawBuilding(
       ctx.lineTo(cx + side * size * 0.07, cy - size * 0.08);
       ctx.stroke();
     }
-    if (b.recipe) drawItemShape(ctx, b.recipe, x + size * 0.82, y + size * 0.2, size * 0.36);
+    if (b.recipe) drawItemShape(ctx, b.recipe, x + size - u * 0.2, y + u * 0.3, u * 0.3);
   } else if (b.kind === "constructor") {
     const a = active ? time * 3 : 0.4;
     ctx.fillStyle = "#d8dee6";
@@ -2409,7 +2550,7 @@ function drawBuilding(
     ctx.beginPath();
     ctx.arc(cx, cy, size * 0.09, 0, Math.PI * 2);
     ctx.fill();
-    if (b.recipe) drawItemShape(ctx, b.recipe, x + size * 0.82, y + size * 0.2, size * 0.36);
+    if (b.recipe) drawItemShape(ctx, b.recipe, x + size - u * 0.2, y + u * 0.3, u * 0.3);
   } else if (b.kind === "generator" || b.kind === "fuelGenerator") {
     ctx.fillStyle = "#4a4a50";
     ctx.beginPath();
@@ -2456,16 +2597,18 @@ function drawBuilding(
     ctx.beginPath();
     ctx.arc(cx, cy, size * 0.1, 0, Math.PI * 2);
     ctx.fill();
+    // arrows stay inside the cell (tip at 0.44) instead of poking
+    // into the neighbouring belt/building
     if (b.kind === "splitter") {
-      drawArrow(ctx, cx, cy, back, size, "#bfe3ff", 0.4); // input side marker (points out = entry)
-      drawArrow(ctx, cx, cy, front, size, "#ffc93c");
-      drawArrow(ctx, cx, cy, left, size, "#ffc93c");
-      drawArrow(ctx, cx, cy, right, size, "#ffc93c");
+      drawArrow(ctx, cx, cy, back, size, "#bfe3ff", 0.3); // input side marker (points out = entry)
+      drawArrow(ctx, cx, cy, front, size, "#ffc93c", 0.3);
+      drawArrow(ctx, cx, cy, left, size, "#ffc93c", 0.3);
+      drawArrow(ctx, cx, cy, right, size, "#ffc93c", 0.3);
     } else {
-      drawArrow(ctx, cx, cy, back, size, "#bfe3ff", 0.4);
-      drawArrow(ctx, cx, cy, left, size, "#bfe3ff", 0.4);
-      drawArrow(ctx, cx, cy, right, size, "#bfe3ff", 0.4);
-      drawArrow(ctx, cx, cy, front, size, "#ffc93c");
+      drawArrow(ctx, cx, cy, back, size, "#bfe3ff", 0.3);
+      drawArrow(ctx, cx, cy, left, size, "#bfe3ff", 0.3);
+      drawArrow(ctx, cx, cy, right, size, "#bfe3ff", 0.3);
+      drawArrow(ctx, cx, cy, front, size, "#ffc93c", 0.3);
     }
   } else if (b.kind === "extractor" || b.kind === "waterPump") {
     drawIntakePipe(ctx, b, x, y, size, time, b.kind === "waterPump" ? "water" : "oilLake", occupied);
@@ -2513,7 +2656,7 @@ function drawBuilding(
     ctx.font = `bold ${Math.max(10, size * 0.24)}px Verdana, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("⚡", x + size * 0.82, y + size * 0.2);
+    ctx.fillText("⚡", x + size - u * 0.18, y + u * 0.3);
   } else if (b.kind === "tank") {
     // riveted steel drum: bolted rim, fluid disc with a sheen, level ticks
     ctx.fillStyle = "#c7d0d9";
@@ -2550,11 +2693,15 @@ function drawBuilding(
       ctx.arc(cx + Math.cos(a) * size * 0.335, cy + Math.sin(a) * size * 0.335, Math.max(1.2, size * 0.032), 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = "rgba(255,255,255,0.85)";
-    ctx.font = `bold ${Math.max(9, size * 0.22)}px Verdana, sans-serif`;
+    const tankLabel = String(Math.floor(b.oil));
+    ctx.font = `bold ${Math.max(8, size * (tankLabel.length > 2 ? 0.17 : 0.22))}px Verdana, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(String(Math.floor(b.oil)), cx, cy);
+    ctx.strokeStyle = "rgba(20,24,28,0.85)";
+    ctx.lineWidth = Math.max(2, size * 0.05);
+    ctx.strokeText(tankLabel, cx, cy);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(tankLabel, cx, cy);
   } else if (b.kind === "refinery") {
     // two towers + flame
     for (const [ox, hh] of [[-0.2, 0.62], [0.16, 0.46]] as const) {
@@ -2573,7 +2720,7 @@ function drawBuilding(
       ctx.arc(cx - size * 0.2, cy - size * 0.42, size * 0.1, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (b.recipe) drawItemShape(ctx, b.recipe, x + size * 0.82, y + size * 0.2, size * 0.36);
+    if (b.recipe) drawItemShape(ctx, b.recipe, x + size - u * 0.2, y + u * 0.3, u * 0.3);
   } else if (b.kind === "dronePad") {
     // pair badge: ring + first letters of the pair name, in the pair's
     // colour — A with A, B with B reads straight off the map
@@ -2594,7 +2741,7 @@ function drawBuilding(
     if (waiting > 0) {
       ctx.fillStyle = "#fff";
       ctx.font = `bold ${Math.max(9, size * 0.2)}px Verdana, sans-serif`;
-      ctx.fillText(String(waiting), x + size * 0.84, y + size * 0.18);
+      ctx.fillText(String(waiting), x + size - u * 0.18, y + u * 0.34);
     }
   } else if (b.kind === "delivery") {
     ctx.fillStyle = "#f2e3b3";
@@ -2622,10 +2769,12 @@ function drawBuilding(
     ctx.lineWidth = Math.max(2, size * 0.05);
     ctx.stroke();
   } else if (b.kind === "fence") {
-    ctx.fillStyle = "#6e4f2e";
-    for (const ox of [-0.34, 0, 0.34]) ctx.fillRect(cx + ox * size - size * 0.05, y + size * 0.16, size * 0.1, size * 0.68);
+    // rails run edge to edge and posts sit on the borders, so a row
+    // of fences reads as one continuous fence with shared posts
     ctx.fillStyle = "#a9855a";
-    for (const oy of [0.3, 0.58]) ctx.fillRect(x + size * 0.06, y + oy * size, size * 0.88, size * 0.11);
+    for (const oy of [0.3, 0.58]) ctx.fillRect(x, y + oy * size, size + 1, size * 0.11);
+    ctx.fillStyle = "#6e4f2e";
+    for (const ox of [0, 0.5, 1]) ctx.fillRect(x + ox * size - size * 0.05, y + size * 0.16, size * 0.1, size * 0.68);
   } else if (b.kind === "sign") {
     ctx.fillStyle = "#6e4f2e";
     ctx.fillRect(cx - size * 0.045, cy + size * 0.02, size * 0.09, size * 0.34);
@@ -2655,7 +2804,7 @@ function drawBuilding(
       ctx.arc(cx + sign * size * 0.34, cy - size * 0.32, size * 0.09, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (b.recipe) drawItemShape(ctx, b.recipe, x + size * 0.82, y + size * 0.2, size * 0.36);
+    if (b.recipe) drawItemShape(ctx, b.recipe, x + size - u * 0.2, y + u * 0.3, u * 0.3);
   } else if (b.kind === "particleAccelerator") {
     // voxel collider ring: segmented torus, particles racing around it
     // while it crafts, antimatter core glowing in the middle
@@ -2699,7 +2848,7 @@ function drawBuilding(
     ctx.beginPath();
     ctx.arc(cx, cy, size * pulse * 0.45, 0, Math.PI * 2);
     ctx.fill();
-    drawItemShape(ctx, "antimatterCell", x + size * 0.82, y + size * 0.2, size * 0.36);
+    drawItemShape(ctx, "antimatterCell", x + size - u * 0.2, y + u * 0.3, u * 0.3);
   } else if (b.kind === "nuclearReactor") {
     // cooling tower + radiation core
     ctx.fillStyle = "#d8dee6";
@@ -2829,11 +2978,15 @@ function drawBuilding(
       ctx.fillRect(cx - size * 0.16, cy + size * 0.2 - i * size * 0.15, size * 0.32, size * 0.1);
     }
     if (fill > 0.02) {
-      ctx.fillStyle = "rgba(255,255,255,0.85)";
-      ctx.font = `bold ${Math.max(8, size * 0.17)}px Verdana, sans-serif`;
+      // percent on a dark plate inside the body, not spilling onto
+      // the building's bottom band
+      ctx.fillStyle = "rgba(18,20,24,0.82)";
+      ctx.fillRect(cx - size * 0.2, cy + size * 0.3, size * 0.4, size * 0.17);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `bold ${Math.max(8, size * 0.13)}px Verdana, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(`${Math.round(fill * 100)}%`, cx, cy + size * 0.42);
+      ctx.fillText(`${Math.round(fill * 100)}%`, cx, cy + size * 0.385);
     }
   } else if (b.kind === "storageTerminal") {
     ctx.strokeStyle = st.trim;
@@ -2903,11 +3056,15 @@ function drawBuilding(
     ctx.fill();
     ctx.strokeStyle = st.trim;
     ctx.stroke();
-    ctx.fillStyle = "rgba(20,24,28,0.85)";
-    ctx.font = `bold ${Math.max(10, size * 0.11)}px Verdana, sans-serif`;
+    const siloLabel = String(total);
+    ctx.font = `bold ${Math.max(9, size * (siloLabel.length > 3 ? 0.085 : 0.11))}px Verdana, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(String(total), cx, cy + size * 0.08);
+    ctx.strokeStyle = "rgba(255,255,255,0.75)";
+    ctx.lineWidth = Math.max(2, size * 0.02);
+    ctx.strokeText(siloLabel, cx, cy + size * 0.08);
+    ctx.fillStyle = "rgba(20,24,28,0.9)";
+    ctx.fillText(siloLabel, cx, cy + size * 0.08);
   } else if (b.kind === "bigTank") {
     // big round tank (2×2): fluid disc grows with the fill
     ctx.fillStyle = "#c7d0d9";
@@ -2944,11 +3101,15 @@ function drawBuilding(
       ctx.arc(cx + Math.cos(a) * size * 0.375, cy + Math.sin(a) * size * 0.375, Math.max(1.4, size * 0.016), 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = "rgba(255,255,255,0.9)";
-    ctx.font = `bold ${Math.max(10, size * 0.11)}px Verdana, sans-serif`;
+    const bigLabel = String(Math.floor(b.oil));
+    ctx.font = `bold ${Math.max(9, size * (bigLabel.length > 3 ? 0.085 : 0.11))}px Verdana, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(String(Math.floor(b.oil)), cx, cy);
+    ctx.strokeStyle = "rgba(20,24,28,0.85)";
+    ctx.lineWidth = Math.max(2, size * 0.02);
+    ctx.strokeText(bigLabel, cx, cy);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(bigLabel, cx, cy);
   } else if (b.kind === "trainStation") {
     // platform canopy + crates; gold stripe = load, cyan = unload
     ctx.fillStyle = "#3d434c";
@@ -2969,12 +3130,18 @@ function drawBuilding(
     ctx.strokeRect(cx - size * 0.3, cy + size * 0.02, size * 0.26, size * 0.26);
     ctx.strokeRect(cx + size * 0.02, cy + size * 0.08, size * 0.22, size * 0.22);
     ctx.fillStyle = b.trainMode === "unload" ? "#2ec4d6" : "#ffc93c";
-    ctx.fillRect(x + size * 0.08, y + size * 0.78, size * 0.84, size * 0.1);
-    ctx.fillStyle = "rgba(0,0,0,0.65)";
-    ctx.font = `bold ${Math.max(8, size * 0.17)}px Verdana, sans-serif`;
+    ctx.fillRect(x + size * 0.08, y + size * 0.74, size * 0.84, size * 0.17);
+    ctx.fillStyle = "rgba(0,0,0,0.72)";
+    const stationLabel = b.trainMode === "unload" ? "DESCARGA" : "CARGA";
+    let stationFont = size * 0.15;
+    ctx.font = `bold ${stationFont}px Verdana, sans-serif`;
+    while (stationFont > 7 && ctx.measureText(stationLabel).width > size * 0.78) {
+      stationFont -= 1;
+      ctx.font = `bold ${stationFont}px Verdana, sans-serif`;
+    }
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(b.trainMode === "unload" ? "DESCARGA" : "CARGA", cx, y + size * 0.83);
+    ctx.fillText(stationLabel, cx, y + size * 0.825);
   } else {
     ctx.strokeStyle = st.trim;
     ctx.lineWidth = Math.max(1.5, size * 0.05);
@@ -2991,112 +3158,112 @@ function drawBuilding(
   }
 
   if (b.kind === "miner" || b.kind === "furnace" || b.kind === "constructor" || b.kind === "refinery" || b.kind === "dronePad" || b.kind === "assembler" || b.kind === "advancedAssembler" || b.kind === "particleAccelerator" || b.kind === "nuclearReactor" || b.kind === "silo" || b.kind === "trainStation" || b.kind === "crusher" || b.kind === "arcFurnace" || (b.kind === "storageTerminal" && b.centralOutput)) {
-    drawArrow(ctx, cx, cy + size * 0.05, b.dir, size, "#ffc93c");
+    drawArrow(ctx, cx, cy + u * 0.05, b.dir, u, "#ffc93c", foot > 1 ? 0.82 : 0.42);
   }
   if (b.level >= 2) {
     // golden trim + II/III badge: upgraded tier reads at a glance
     // (III gets a cyan-gold trim so extractor N3 stands out)
     ctx.strokeStyle = b.level === 3 ? "#3ad6e8" : "#ffd94a";
-    ctx.lineWidth = Math.max(2.5, size * 0.07);
+    ctx.lineWidth = Math.max(2.5, u * 0.07);
     ctx.strokeRect(x + inset + 2, y + inset + 2, size - inset * 2 - 4, size - inset * 2 - 4);
     ctx.fillStyle = b.level === 3 ? "#3ad6e8" : "#ffd94a";
-    ctx.fillRect(x + size * 0.68, y + size * 0.7, size * 0.26, size * 0.2);
+    ctx.fillRect(x + size - u * 0.34, y + size - u * 0.3, u * 0.28, u * 0.21);
     ctx.fillStyle = "#5f4a00";
-    ctx.font = `bold ${Math.max(8, size * 0.16)}px Verdana, sans-serif`;
+    ctx.font = `bold ${Math.max(8, u * 0.16)}px Verdana, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(b.level === 3 ? "III" : "II", x + size * 0.81, y + size * 0.81);
+    ctx.fillText(b.level === 3 ? "III" : "II", x + size - u * 0.2, y + size - u * 0.195);
   }
 
   if (b.module) {
     // module chip, top-left: orange bolt = overclock, green arc = efficiency
-    const bx = x + size * 0.15;
-    const by = y + size * 0.15;
+    const bx = x + u * 0.17;
+    const by = y + u * 0.17;
     ctx.fillStyle = b.module === "overclock" ? "#e8762e" : "#3f9e4d";
-    ctx.fillRect(bx - size * 0.11, by - size * 0.11, size * 0.22, size * 0.22);
+    ctx.fillRect(bx - u * 0.11, by - u * 0.11, u * 0.22, u * 0.22);
     ctx.strokeStyle = "rgba(0,0,0,0.55)";
-    ctx.lineWidth = Math.max(1, size * 0.03);
-    ctx.strokeRect(bx - size * 0.11, by - size * 0.11, size * 0.22, size * 0.22);
+    ctx.lineWidth = Math.max(1, u * 0.03);
+    ctx.strokeRect(bx - u * 0.11, by - u * 0.11, u * 0.22, u * 0.22);
     ctx.fillStyle = "#ffffff";
-    ctx.font = `bold ${Math.max(8, size * 0.15)}px Verdana, sans-serif`;
+    ctx.font = `bold ${Math.max(8, u * 0.15)}px Verdana, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(b.module === "overclock" ? "»" : "−", bx, by + size * 0.01);
+    ctx.fillText(b.module === "overclock" ? "»" : "−", bx, by + u * 0.01);
   }
   if (b.off) {
     // switched off: muted veil + discreet grey power seal, top-right
     ctx.fillStyle = "rgba(18,20,24,0.38)";
     ctx.fillRect(x + inset, y + inset, size - inset * 2, size - inset * 2);
-    const bx = x + size * 0.85;
-    const by = y + size * 0.15;
+    const bx = x + size - u * 0.17;
+    const by = y + u * 0.17;
     ctx.fillStyle = "#3a3f47";
     ctx.beginPath();
-    ctx.arc(bx, by, size * 0.15, 0, Math.PI * 2);
+    ctx.arc(bx, by, u * 0.14, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = "rgba(0,0,0,0.55)";
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.strokeStyle = "#c9d1da";
-    ctx.lineWidth = Math.max(1.6, size * 0.04);
+    ctx.lineWidth = Math.max(1.6, u * 0.04);
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.arc(bx, by + size * 0.02, size * 0.075, Math.PI * 0.75, Math.PI * 2.25);
+    ctx.arc(bx, by + u * 0.02, u * 0.075, Math.PI * 0.75, Math.PI * 2.25);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(bx, by - size * 0.09);
-    ctx.lineTo(bx, by + size * 0.01);
+    ctx.moveTo(bx, by - u * 0.09);
+    ctx.lineTo(bx, by + u * 0.01);
     ctx.stroke();
   } else if (b.state === "sem ligação") {
     // amber badge with a crossed bolt: no pole/cable reaching this machine
-    const bx = x + size * 0.85;
-    const by = y + size * 0.15;
+    const bx = x + size - u * 0.17;
+    const by = y + u * 0.17;
     ctx.fillStyle = "#f08c2e";
     ctx.beginPath();
-    ctx.arc(bx, by, size * 0.15, 0, Math.PI * 2);
+    ctx.arc(bx, by, u * 0.14, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = "rgba(0,0,0,0.45)";
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.fillStyle = "#fff";
     ctx.beginPath();
-    ctx.moveTo(bx + size * 0.035, by - size * 0.1);
-    ctx.lineTo(bx - size * 0.055, by + size * 0.015);
-    ctx.lineTo(bx - size * 0.005, by + size * 0.015);
-    ctx.lineTo(bx - size * 0.035, by + size * 0.1);
-    ctx.lineTo(bx + size * 0.055, by - size * 0.015);
-    ctx.lineTo(bx + size * 0.005, by - size * 0.015);
+    ctx.moveTo(bx + u * 0.035, by - u * 0.1);
+    ctx.lineTo(bx - u * 0.055, by + u * 0.015);
+    ctx.lineTo(bx - u * 0.005, by + u * 0.015);
+    ctx.lineTo(bx - u * 0.035, by + u * 0.1);
+    ctx.lineTo(bx + u * 0.055, by - u * 0.015);
+    ctx.lineTo(bx + u * 0.005, by - u * 0.015);
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = "#c22e35";
-    ctx.lineWidth = Math.max(1.6, size * 0.035);
+    ctx.lineWidth = Math.max(1.6, u * 0.035);
     ctx.beginPath();
-    ctx.moveTo(bx - size * 0.1, by + size * 0.1);
-    ctx.lineTo(bx + size * 0.1, by - size * 0.1);
+    ctx.moveTo(bx - u * 0.1, by + u * 0.1);
+    ctx.lineTo(bx + u * 0.1, by - u * 0.1);
     ctx.stroke();
   } else if (b.state.includes("do tipo)")) {
     // amber badge with %: generating at reduced yield (4th+ of its type)
     ctx.fillStyle = "#f0a832";
     ctx.beginPath();
-    ctx.arc(x + size * 0.85, y + size * 0.15, size * 0.15, 0, Math.PI * 2);
+    ctx.arc(x + size - u * 0.17, y + u * 0.17, u * 0.14, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = "rgba(0,0,0,0.45)";
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.fillStyle = "#fff";
-    ctx.font = `bold ${Math.max(9, size * 0.19)}px Verdana, sans-serif`;
+    ctx.font = `bold ${Math.max(9, u * 0.19)}px Verdana, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("%", x + size * 0.85, y + size * 0.16);
+    ctx.fillText("%", x + size - u * 0.17, y + u * 0.18);
   } else if (b.state.startsWith("sem ")) {
     ctx.fillStyle = "#e5484d";
     ctx.beginPath();
-    ctx.arc(x + size * 0.85, y + size * 0.15, size * 0.14, 0, Math.PI * 2);
+    ctx.arc(x + size - u * 0.17, y + u * 0.17, u * 0.14, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = "#fff";
-    ctx.font = `bold ${Math.max(9, size * 0.2)}px Verdana, sans-serif`;
+    ctx.font = `bold ${Math.max(9, u * 0.2)}px Verdana, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("!", x + size * 0.85, y + size * 0.16);
+    ctx.fillText("!", x + size - u * 0.17, y + u * 0.18);
   } else if (
     showBottlenecks &&
     (b.state === "saída cheia" || b.state === "resíduo aguardando saída" ||
@@ -3107,16 +3274,16 @@ function drawBuilding(
     // or slowed by overload) — discreet, one small dot per machine
     ctx.fillStyle = "#f0a832";
     ctx.beginPath();
-    ctx.arc(x + size * 0.85, y + size * 0.15, size * 0.14, 0, Math.PI * 2);
+    ctx.arc(x + size - u * 0.17, y + u * 0.17, u * 0.14, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = "rgba(0,0,0,0.45)";
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.fillStyle = "#fff";
-    ctx.font = `bold ${Math.max(9, size * 0.2)}px Verdana, sans-serif`;
+    ctx.font = `bold ${Math.max(9, u * 0.2)}px Verdana, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("!", x + size * 0.85, y + size * 0.16);
+    ctx.fillText("!", x + size - u * 0.17, y + u * 0.18);
   }
 
   if (selected) {
@@ -3151,7 +3318,7 @@ function drawNightLights(
       : b.kind === "lamp" ? true
       : b.kind === "powerPole" || b.kind === "bigPowerPole" ? b.state.includes("MW") && !b.state.includes(" 0/")
       : hot ? b.state === "trabalhando" || b.state === "refinando" || b.burnLeft > 0
-      : b.kind !== "chest" && b.kind !== "fence" && b.kind !== "sign" && b.kind !== "tank" && b.kind !== "bigTank" && b.kind !== "silo" && b.kind !== "wasteStorage" && b.kind !== "storageTerminal";
+      : b.kind !== "chest" && b.kind !== "fence" && b.kind !== "sign" && b.kind !== "tank" && b.kind !== "bigTank" && b.kind !== "silo" && b.kind !== "wasteStorage" && b.kind !== "storageTerminal" && b.kind !== "solarPanel" && b.kind !== "accumulator" && b.kind !== "batteryBank" && b.kind !== "batteryBank2" && b.kind !== "dronePad" && b.kind !== "splitter" && b.kind !== "merger" && b.kind !== "delivery" && b.kind !== "trainStation";
     if (!lit) continue;
     drawn += 1;
     const radius = cell * (b.kind === "lamp" ? 1.5 : hot ? 1.15 : 0.75);
@@ -3161,11 +3328,19 @@ function drawNightLights(
     grad.addColorStop(1, "rgba(255,170,60,0)");
     ctx.fillStyle = grad;
     ctx.fillRect(p.x - radius, p.y - radius, radius * 2, radius * 2);
-    // two lit windows
-    ctx.fillStyle = `rgba(255,220,130,${0.95 * strength})`;
-    const ww = Math.max(3, cell * 0.11);
-    ctx.fillRect(p.x - cell * 0.24, p.y + cell * 0.08, ww, ww);
-    ctx.fillRect(p.x + cell * 0.13, p.y + cell * 0.08, ww, ww);
+    // two lit windows, only on buildings that have windows: the
+    // generic pair used to stamp over solar panels, batteries, drone
+    // pads, splitters and stations, covering their own glyphs
+    const windowed = b.kind === "miner" || b.kind === "furnace" || b.kind === "constructor" ||
+      b.kind === "crusher" || b.kind === "arcFurnace" || b.kind === "assembler" ||
+      b.kind === "advancedAssembler" || b.kind === "refinery" || b.kind === "generator" ||
+      b.kind === "fuelGenerator" || b.kind === "extractor" || b.kind === "waterPump";
+    if (windowed) {
+      ctx.fillStyle = `rgba(255,220,130,${0.95 * strength})`;
+      const ww = Math.max(3, cell * 0.11);
+      ctx.fillRect(p.x - cell * 0.24, p.y + cell * 0.08, ww, ww);
+      ctx.fillRect(p.x + cell * 0.13, p.y + cell * 0.08, ww, ww);
+    }
   }
 }
 
@@ -3237,7 +3412,9 @@ function drawIronBackdrop(ctx: CanvasRenderingContext2D, s: GameState, w: number
   const simple = cell < 8; // far zoom: flat plates, no rivets/braces
   ctx.fillStyle = "#202329";
   ctx.fillRect(0, 0, w, h);
-  const plate = Math.min(168, Math.max(56, cell * 4));
+  // fixed 4-cell plates: clamping the pixel size made plates jump
+  // scale/position mid-zoom when the clamp engaged
+  const plate = cell * 4;
   const origin = worldToScreen(s, w, h, 0, 0);
   const i0 = Math.floor(-origin.x / plate);
   const i1 = Math.ceil((w - origin.x) / plate);
@@ -3622,7 +3799,10 @@ export function trainVisualPose(
   const dirs: Side[] = [];
   for (let d = 0; d < 4; d++) {
     const [dx, dy] = DIR_VEC[d] ?? [0, 0];
-    if (railSet.has(nkey(cellX + dx, cellY + dy))) dirs.push([dx, dy]);
+    if (railSet.has(nkey(cellX + dx, cellY + dy)) &&
+        !parallelSeam((hx, hy) => railSet.has(nkey(hx, hy)), cellX, cellY, dx, dy)) {
+      dirs.push([dx, dy]);
+    }
   }
   if (
     dirs.length === 2 &&
@@ -3801,6 +3981,7 @@ export function drawWorld(
         ctx.fill();
       }
     } else {
+      const floorSet = new Set(s.floors);
       for (const c of cells) {
         if (c.x < x0 || c.x > x1 || c.y < y0 || c.y > y1) continue;
         const p = worldToScreen(s, w, h, c.x, c.y);
@@ -3809,8 +3990,12 @@ export function drawWorld(
         ctx.strokeStyle = "rgba(0,0,0,0.35)";
         ctx.lineWidth = 1;
         ctx.strokeRect(p.x + 0.5, p.y + 0.5, cell, cell);
-        ctx.fillStyle = "rgba(255,201,60,0.5)";
-        ctx.fillRect(p.x, p.y + cell - Math.max(2, cell * 0.06), cell, Math.max(2, cell * 0.06));
+        // gold trim only on the floor area's outer south edge; on
+        // every tile it striped the whole floor with gold lines
+        if (!floorSet.has(`${c.x},${c.y + 1}`)) {
+          ctx.fillStyle = "rgba(255,201,60,0.5)";
+          ctx.fillRect(p.x, p.y + cell - Math.max(2, cell * 0.06), cell, Math.max(2, cell * 0.06));
+        }
       }
     }
   }
@@ -3830,8 +4015,10 @@ export function drawWorld(
     const stationDirs: Side[] = [];
     for (let d = 0; d < 4; d++) {
       const [dx, dy] = DIR_VEC[d] ?? [0, 0];
-      if (all.has(nkey(r.x + dx, r.y + dy))) dirs.push([dx, dy]);
-      else if (stationCells.has(nkey(r.x + dx, r.y + dy))) stationDirs.push([dx, dy]);
+      if (all.has(nkey(r.x + dx, r.y + dy))) {
+        // two parallel tracks one cell apart stay two lines
+        if (!parallelSeam((hx, hy) => all.has(nkey(hx, hy)), r.x, r.y, dx, dy)) dirs.push([dx, dy]);
+      } else if (stationCells.has(nkey(r.x + dx, r.y + dy))) stationDirs.push([dx, dy]);
     }
     // track runs flush to the station wall only beyond an end of line
     let stationDir: Side | null = null;
@@ -3960,9 +4147,10 @@ export function drawWorld(
   for (const pp of s.pipes) {
     (pp.elev === true ? deckPipeMap : groundPipeMap).set(nkey(pp.x, pp.y), pp);
   }
-  // footprint cells for junction overflow arrows (detailed zoom only)
+  // footprint cells for belt connections (detailed + batched zooms;
+  // below item-drawing zoom the batched strokes no longer need them)
   const buildingCells = new Map<number, Building>();
-  if (beltDetail) {
+  if (cell >= 9) {
     for (const b of s.buildings) {
       const size = buildingSize(b.kind);
       for (let dy = 0; dy < size; dy++)
@@ -3989,51 +4177,81 @@ export function drawWorld(
     deckPipeMap.has(nkey(x, y)) ||
     pipePreviewCells.has(nkey(x, y));
 
-  const drawBatchedBelts = (belts: Belt[], elev: boolean) => {
-    // Batched belt strokes: one path per tier, centre-to-centre segments
-    // with round caps — corners read as real curves at any wide zoom,
-    // and thousands of belts cost a handful of stroke calls. Deck belts
-    // ride lifted (offset up, pale rails) over the ground line.
-    const tierColors = ["#59616c", "#f08c2e", "#2ec4d6", "#8a4fd0"];
-    const segments: Array<Array<[number, number, number, number]>> = [[], [], [], []];
+  // Batched belt strokes at wide zoom: the SAME union geometry as the
+  // detailed shape (beltDrawConns) — curve cells are true arcs, arms
+  // run centre-to-edge with butt caps, end of line caps inside its
+  // cell — grouped per tier so thousands of belts cost a handful of
+  // stroke calls. The old centre-to-centre round-cap segments bulged
+  // half a cell past every end and glued parallel lanes into a blob
+  // exactly in the 15–19px band a pinch-out lands in.
+  const beltBatchPaths = (
+    belts: Belt[],
+    map: Map<number, Belt>,
+    preview: boolean,
+  ): BatchPath[][] => {
+    const byTier: BatchPath[][] = [[], [], [], []];
     for (const belt of belts) {
       if (belt.x < x0 - 1 || belt.x > x1 + 1 || belt.y < y0 - 1 || belt.y > y1 + 1) continue;
       const [bdx, bdy] = DIR_VEC[belt.dir] ?? [1, 0];
+      const frontConnected = belt.elev === true
+        ? false
+        : deckBeltMap.has(nkey(belt.x + bdx, belt.y + bdy));
+      const { conns, curve, frontOpen } = beltDrawConns(map, belt, buildingCells, preview, frontConnected);
       const p = worldToScreen(s, w, h, belt.x + 0.5, belt.y + 0.5);
-      const lift = elev ? Math.max(1.5, cell * 0.14) : 0;
-      segments[belt.tier - 1]?.push([p.x, p.y - lift, p.x + bdx * cell, p.y + bdy * cell - lift]);
+      const paths = byTier[belt.tier - 1] ?? [];
+      if (curve) {
+        const [enx, eny] = curve.entry;
+        const [exx, exy] = curve.exit;
+        paths.push({
+          kind: "arc",
+          cx: p.x + (enx + exx) * cell * 0.5,
+          cy: p.y + (eny + exy) * cell * 0.5,
+          r: cell * 0.5,
+          a0: Math.atan2(-exy, -exx),
+          a1: Math.atan2(-eny, -enx),
+          ccw: (-exx) * (-eny) - (-exy) * (-enx) < 0,
+        });
+        continue;
+      }
+      for (const [sx, sy] of conns) {
+        const reach = frontOpen && belt.elev !== true && sx === bdx && sy === bdy ? 0.42 : 0.5;
+        paths.push({
+          kind: "line",
+          x1: p.x, y1: p.y,
+          x2: p.x + sx * cell * reach, y2: p.y + sy * cell * reach,
+        });
+      }
     }
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    const passes = cell < 6 ? 1 : 2;
-    for (let pass = 0; pass < passes; pass++) {
-      ctx.lineWidth = Math.max(1.2, cell * (passes === 1 ? 0.7 : pass === 0 ? 0.84 : 0.62));
+    return byTier;
+  };
+  const drawBatchedBelts = (belts: Belt[], elev: boolean) => {
+    const tierColors = ["#59616c", "#f08c2e", "#2ec4d6", "#8a4fd0"];
+    const byTier = beltBatchPaths(belts, elev ? deckBeltMap : beltMap, false);
+    const lift = elev ? Math.max(1.5, cell * 0.14) : 0;
+    // dark edge, dark body, tier stripe down the middle — the detailed
+    // belt's language, instead of a solid tier-coloured slab
+    const passes: Array<{ width: number; color: (tier: number) => string }> = cell < 6
+      ? [{ width: 0.7, color: (tier) => tierColors[tier - 1] ?? "#59616c" }]
+      : [
+          { width: 0.8, color: () => (elev ? "rgba(0,0,0,0.45)" : "#20232a") },
+          { width: 0.72, color: () => "#343942" },
+          { width: 0.3, color: (tier) => tierColors[tier - 1] ?? "#59616c" },
+        ];
+    for (const pass of passes) {
       for (let tier = 1; tier <= 4; tier++) {
-        const segs = segments[tier - 1] ?? [];
-        if (!segs.length) continue;
-        ctx.strokeStyle = passes === 2 && pass === 0
-          ? (elev ? "rgba(0,0,0,0.45)" : "#20232a")
-          : (tierColors[tier - 1] ?? "#59616c");
-        ctx.beginPath();
-        for (const [ax, ay, bx, by] of segs) {
-          ctx.moveTo(ax, ay);
-          ctx.lineTo(bx, by);
-        }
-        ctx.stroke();
+        const paths = byTier[tier - 1] ?? [];
+        if (!paths.length) continue;
+        strokeBatchPaths(ctx, paths, pass.color(tier), Math.max(1.2, cell * pass.width), lift, "butt");
       }
     }
     if (elev && cell >= 8) {
-      // pale deck edge so the raised line reads above the crossing
-      ctx.strokeStyle = "rgba(220,232,242,0.75)";
-      ctx.lineWidth = Math.max(1, cell * 0.1);
-      ctx.beginPath();
-      for (const segs of segments) {
-        for (const [ax, ay, bx, by] of segs) {
-          ctx.moveTo(ax, ay - cell * 0.3);
-          ctx.lineTo(bx, by - cell * 0.3);
+      // pale deck edge so the raised line reads above the crossing,
+      // following the same arcs/arms instead of slicing across bends
+      for (const paths of byTier) {
+        if (paths.length) {
+          strokeBatchPaths(ctx, paths, "rgba(220,232,242,0.75)", Math.max(1, cell * 0.09), lift + cell * 0.3, "butt");
         }
       }
-      ctx.stroke();
     }
   };
 
@@ -4044,7 +4262,11 @@ export function drawWorld(
       if (belt.elev === true) continue; // deck draws after buildings
       if (belt.x < x0 || belt.x > x1 || belt.y < y0 || belt.y > y1) continue;
       const p = worldToScreen(s, w, h, belt.x, belt.y);
-      drawBeltShape(ctx, beltMap, belt, p.x, p.y, cell, beltTime, false, buildingCells);
+      const [bdx, bdy] = DIR_VEC[belt.dir] ?? [1, 0];
+      drawBeltShape(
+        ctx, beltMap, belt, p.x, p.y, cell, beltTime, false, buildingCells,
+        deckBeltMap.has(nkey(belt.x + bdx, belt.y + bdy)),
+      );
     }
   }
 
@@ -4071,7 +4293,12 @@ export function drawWorld(
     }
     for (let d = 0; d < 4; d++) {
       const [dx, dy] = DIR_VEC[d] ?? [0, 0];
-      if (groundPipeMap.has(nkey(pp.x + dx, pp.y + dy))) conns.push({ dx, dy, kind: "pipe" });
+      if (groundPipeMap.has(nkey(pp.x + dx, pp.y + dy))) {
+        // two parallel pipe runs one cell apart stay two tubes
+        if (!parallelSeam((hx, hy) => groundPipeMap.has(nkey(hx, hy)), pp.x, pp.y, dx, dy)) {
+          conns.push({ dx, dy, kind: "pipe" });
+        }
+      }
       else if (fluidBuildingCells.has(nkey(pp.x + dx, pp.y + dy))) conns.push({ dx, dy, kind: "building" });
       else {
         // a deck span ending on this ground pipe joins from above
@@ -4185,6 +4412,11 @@ export function drawWorld(
         const dirs: BatchEntry["dirs"] = [];
         for (let d = 0; d < 4; d++) {
           const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+          const seam = parallelSeam(
+            (hx, hy) => previewSet.has(nkey(hx, hy)) || groundPipeMap.has(nkey(hx, hy)),
+            c.x, c.y, dx, dy,
+          );
+          if (seam) continue;
           if (previewSet.has(nkey(c.x + dx, c.y + dy))) dirs.push({ dx, dy });
           else if (groundPipeMap.has(nkey(c.x + dx, c.y + dy))) dirs.push({ dx, dy, target: true });
           else if (fluidBuildingCells.has(nkey(c.x + dx, c.y + dy))) dirs.push({ dx, dy, target: true });
@@ -4230,6 +4462,11 @@ export function drawWorld(
         const conns: PipeConn[] = [];
         for (let d = 0; d < 4; d++) {
           const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+          const seam = parallelSeam(
+            (hx, hy) => previewSet.has(nkey(hx, hy)) || groundPipeMap.has(nkey(hx, hy)),
+            c.x, c.y, dx, dy,
+          );
+          if (seam) continue;
           if (previewSet.has(nkey(c.x + dx, c.y + dy))) conns.push({ dx, dy, kind: "preview" });
           else if (groundPipeMap.has(nkey(c.x + dx, c.y + dy))) conns.push({ dx, dy, kind: "pipe" });
           else if (fluidBuildingCells.has(nkey(c.x + dx, c.y + dy))) conns.push({ dx, dy, kind: "building" });
@@ -4253,20 +4490,20 @@ export function drawWorld(
       for (const belt of groundPreview) previewMap.set(nkey(belt.x, belt.y), belt);
       for (const belt of groundPreview) {
         const p = worldToScreen(s, w, h, belt.x, belt.y);
-        drawBeltShape(ctx, previewMap, belt, p.x, p.y, cell, opts.time, true, buildingCells);
+        const [bdx, bdy] = DIR_VEC[belt.dir] ?? [1, 0];
+        drawBeltShape(
+          ctx, previewMap, belt, p.x, p.y, cell, opts.time, true, buildingCells,
+          deckBeltMap.has(nkey(belt.x + bdx, belt.y + bdy)),
+        );
       }
     } else {
-      ctx.strokeStyle = "rgba(255,201,60,0.9)";
-      ctx.lineWidth = Math.max(1.6, cell * 0.62);
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      for (const belt of groundPreview) {
-        const [bdx, bdy] = DIR_VEC[belt.dir] ?? [1, 0];
-        const p = worldToScreen(s, w, h, belt.x + 0.5, belt.y + 0.5);
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(p.x + bdx * cell, p.y + bdy * cell);
+      const previewMap = new Map(beltMap);
+      for (const belt of groundPreview) previewMap.set(nkey(belt.x, belt.y), belt);
+      for (const paths of beltBatchPaths(groundPreview, previewMap, true)) {
+        if (paths.length) {
+          strokeBatchPaths(ctx, paths, "rgba(255,201,60,0.9)", Math.max(1.6, cell * 0.62), 0, "butt");
+        }
       }
-      ctx.stroke();
     }
   }
 
@@ -4442,17 +4679,16 @@ export function drawWorld(
     if (deckBelts.length) drawBatchedBelts(deckBelts, true);
     drawBatchedPipes(true);
     if (deckPreviewBelts.length) {
-      ctx.strokeStyle = "rgba(255,201,60,0.9)";
-      ctx.lineWidth = Math.max(1.6, cell * 0.62);
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      for (const belt of deckPreviewBelts) {
-        const [bdx, bdy] = DIR_VEC[belt.dir] ?? [1, 0];
-        const p = worldToScreen(s, w, h, belt.x + 0.5, belt.y + 0.5);
-        ctx.moveTo(p.x, p.y - cell * 0.14);
-        ctx.lineTo(p.x + bdx * cell, p.y + bdy * cell - cell * 0.14);
+      const previewMap = new Map(deckBeltMap);
+      for (const belt of deckPreviewBelts) previewMap.set(nkey(belt.x, belt.y), belt);
+      for (const paths of beltBatchPaths(deckPreviewBelts, previewMap, true)) {
+        if (paths.length) {
+          strokeBatchPaths(
+            ctx, paths, "rgba(255,201,60,0.9)",
+            Math.max(1.6, cell * 0.62), Math.max(1.5, cell * 0.14), "butt",
+          );
+        }
       }
-      ctx.stroke();
     }
     if (opts.pipeBridgePreview) {
       ctx.strokeStyle = "rgba(255,201,60,0.9)";
@@ -4504,14 +4740,17 @@ export function drawWorld(
       drawBeltShape(ctx, deckBeltMap, belt, p.x, p.y, cell, beltTime, false, buildingCells);
       ctx.restore();
       // pale deck edge rails only on straight spans: on a deck curve
-      // or junction a straight rail would slice across the bend
+      // a straight rail would slice across the bend, and at a junction
+      // the rail breaks where a branch opens on that side
       const px = -bdy;
       const py = bdx;
-      if (beltCurve(deckBeltMap, belt, buildingCells)) continue;
+      const deckConns = beltDrawConns(deckBeltMap, belt, buildingCells, false);
+      if (deckConns.curve) continue;
       ctx.strokeStyle = "rgba(220,232,242,0.85)";
       ctx.lineWidth = Math.max(1.4, cell * 0.045);
       ctx.lineCap = "round";
       for (const side of [-1, 1]) {
+        if (deckConns.conns.some(([sx, sy]) => sx === px * side && sy === py * side)) continue;
         ctx.beginPath();
         ctx.moveTo(cxp - bdx * cell * 0.5 + px * side * cell * 0.42, cyp - cell * 0.1 - bdy * cell * 0.5 + py * side * cell * 0.42);
         ctx.lineTo(cxp + bdx * cell * 0.5 + px * side * cell * 0.42, cyp - cell * 0.1 + bdy * cell * 0.5 + py * side * cell * 0.42);
@@ -4852,9 +5091,9 @@ export function drawWorld(
     ctx.strokeRect(-u * 0.31, -u * 0.26, u * 0.62, u * 0.52);
     ctx.fillStyle = "#22262c";
     for (const wx of [-0.16, 0.16]) {
-      for (const wy of [-0.3, 0.3]) {
+      for (const wy of [-0.17, 0.17]) {
         ctx.beginPath();
-        ctx.arc(wx * u, wy * u, u * 0.1, 0, Math.PI * 2);
+        ctx.arc(wx * u, wy * u, u * 0.09, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -4867,17 +5106,18 @@ export function drawWorld(
     ctx.beginPath();
     ctx.ellipse(u * 0.1, u * 0.3, u * 0.55, u * 0.2, 0, 0, Math.PI * 2);
     ctx.fill();
+    // body sits inside the track bed, wheels on the steel (±0.17)
     ctx.fillStyle = "#3a3f47";
-    ctx.fillRect(-u * 0.34, -u * 0.3, u * 0.78, u * 0.6);
+    ctx.fillRect(-u * 0.34, -u * 0.26, u * 0.78, u * 0.52);
     ctx.fillStyle = "#565d68";
-    ctx.fillRect(-u * 0.34, -u * 0.3, u * 0.78, u * 0.18);
+    ctx.fillRect(-u * 0.34, -u * 0.26, u * 0.78, u * 0.16);
     ctx.fillStyle = "#b55255";
-    ctx.fillRect(u * 0.3, -u * 0.34, u * 0.3, u * 0.68);
+    ctx.fillRect(u * 0.3, -u * 0.28, u * 0.3, u * 0.56);
     ctx.fillStyle = "#8e3a3e";
-    ctx.fillRect(u * 0.3, -u * 0.34, u * 0.3, u * 0.2);
+    ctx.fillRect(u * 0.3, -u * 0.28, u * 0.3, u * 0.18);
     ctx.strokeStyle = "rgba(0,0,0,0.5)";
     ctx.lineWidth = Math.max(1.4, u * 0.04);
-    ctx.strokeRect(-u * 0.34, -u * 0.3, u * 0.94, u * 0.64);
+    ctx.strokeRect(-u * 0.34, -u * 0.26, u * 0.94, u * 0.52);
     ctx.fillStyle = "#22262c";
     ctx.beginPath();
     ctx.arc(u * 0.08, 0, u * 0.13, 0, Math.PI * 2);
@@ -4888,7 +5128,7 @@ export function drawWorld(
     ctx.fill();
     ctx.fillStyle = "#22262c";
     for (const wx of [-0.15, 0.2, 0.45]) {
-      for (const wy of [-0.3, 0.3]) {
+      for (const wy of [-0.17, 0.17]) {
         ctx.beginPath();
         ctx.arc(wx * u, wy * u, u * 0.1, 0, Math.PI * 2);
         ctx.fill();
@@ -5005,20 +5245,38 @@ export function drawWorld(
       };
       (belt.elev === true ? bpDeckMap : bpBeltMap).set(nkey(placedBelt.x, placedBelt.y), placedBelt);
     }
+    // blueprint buildings feed/cap its belts exactly like placed ones,
+    // so a belt ending at the blueprint's chest meets it instead of
+    // capping short, and a one-block belt bends off its machine
+    const bpBuildingCells = new Map(buildingCells);
+    for (const b of bp.buildings) {
+      const size = buildingSize(b.kind);
+      const fake: Building = {
+        id: -1, kind: b.kind, x: bp.x + b.dx, y: bp.y + b.dy, dir: b.dir, resource: null,
+        input: {}, output: {}, storage: {}, fuel: 0, burnLeft: 0, progress: 0,
+        crafting: null, recipe: null, splitIndex: 0, state: "parada", level: 1, oil: 0, fluid: null, charge: 0,
+      };
+      for (let dy = 0; dy < size; dy++)
+        for (let dx = 0; dx < size; dx++) bpBuildingCells.set(nkey(fake.x + dx, fake.y + dy), fake);
+    }
     for (const belt of bp.belts) {
       const bpPos = worldToScreen(s, w, h, bp.x + belt.dx, bp.y + belt.dy);
       const placedBelt: Belt = {
         x: bp.x + belt.dx, y: bp.y + belt.dy, dir: belt.dir, tier: belt.tier,
         elev: belt.elev === true ? true : undefined,
       };
+      const [bdx, bdy] = DIR_VEC[belt.dir] ?? [1, 0];
       if (belt.elev === true) {
         drawDeckSupports(ctx, bpPos.x, bpPos.y, cell, belt.dir, true);
         ctx.save();
         ctx.translate(0, -cell * 0.1);
-        drawBeltShape(ctx, bpDeckMap, placedBelt, bpPos.x, bpPos.y, cell, opts.time, true);
+        drawBeltShape(ctx, bpDeckMap, placedBelt, bpPos.x, bpPos.y, cell, opts.time, true, bpBuildingCells);
         ctx.restore();
       } else {
-        drawBeltShape(ctx, bpBeltMap, placedBelt, bpPos.x, bpPos.y, cell, opts.time, true);
+        drawBeltShape(
+          ctx, bpBeltMap, placedBelt, bpPos.x, bpPos.y, cell, opts.time, true, bpBuildingCells,
+          bpDeckMap.has(nkey(placedBelt.x + bdx, placedBelt.y + bdy)),
+        );
       }
     }
     if (bp.pipes?.length) {
@@ -5037,6 +5295,7 @@ export function drawWorld(
         } else {
           for (let d = 0; d < 4; d++) {
             const [dx, dy] = DIR_VEC[d] ?? [0, 0];
+            if (parallelSeam((hx, hy) => bpPipeSet.has(nkey(hx, hy)), wx, wy, dx, dy)) continue;
             if (bpPipeSet.has(nkey(wx + dx, wy + dy))) conns.push({ dx, dy, kind: "preview" });
           }
         }

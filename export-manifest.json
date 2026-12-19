@@ -1,15 +1,15 @@
 {
   "game": "BoxFactory",
-  "version": "v20-bau-interruptor-bomba",
+  "version": "v21-texturas-todos-tiers",
   "source": "artifact jogo-de-fabrica (exportClientManifest)",
   "originalFiles": 21,
   "binaryAssets": 0,
-  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css verbatim do artifact (sha256 conferidos; App sem SDK com safe-area env(), theme com #root); manual.tsx fora da lista de exportação — linha do baú atualizada (máquina puxa itens do baú por esteira); api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage 6 slots, slot 1 = chave antiga, migração segura no deserialize).",
+  "note": "App.tsx/game.ts/sim.ts/render.ts/audio.ts/gamepad.ts/theme.css verbatim do artifact (sha256 conferidos; App sem SDK com safe-area env(), theme com #root); manual.tsx fora da lista de exportação; api.ts/main.tsx/index.html/globals.d.ts adaptados só na camada pública (save localStorage 6 slots, slot 1 = chave antiga, migração segura no deserialize). Varredura de texturas em todos os tiers: só render.ts mudou.",
   "originalSha256": {
     "client/src/App.tsx": "520c02e5ef3b2b9b9f2a9a2ba2a12cde4ddb377aa7b1d230955fd039fa164e52",
     "client/src/game.ts": "2cba927b0abe63adbf71452e68a474b85c5e203225c44e2e007c507c93ae1dfe",
     "client/src/sim.ts": "6387ef12a12d5b7ac825feb6b424fb300b16aa4055a60937a4dc425e2e15f8b1",
-    "client/src/render.ts": "addbbf874d79b6c2c5cf50262e499e57aa8fac93dfbb3f75761600ce9b52f2d9",
+    "client/src/render.ts": "69faa50a1b80c0bd7bfd768819be7a429fd59f6a3339024033d6556e7cf1c71c",
     "client/src/audio.ts": "b2686b3fe05f35a76672eb3f2b8a62cc3116f44da7f2e633bfe3e9352a2d7d81",
     "client/src/theme.css": "8a814c6d9a2ac8b6c96928e10275dd5c6b686d1cb78eb6fa763e23ce542da995",
     "client/src/gamepad.ts": "e270875aaa9ba7301896a9ec752c63fa4efc1e2ac85dccbb52bb091b6db6a44f",
